@@ -22,17 +22,12 @@ archive/web-engine/package-lock.json
 archive/web-engine/tools/_probe.mjs
 archive/web-engine/vendor/
 
-# 引擎源码研究（部分克隆，仅本地参考，不入库）
-engine-study/filament/
-engine-study/bevy/
+# 引擎源码研究：整个目录仅本地参考，不入库
+engine-study/
 
 # Native Engine 构建产物
 native-engine/target/
 native-engine/dist/
-
-# 引擎源码研究下载物（不完整，仅本地临时）
-engine-study/*.zip
-engine-study/filament-src/
 
 # Native Engine MCP 工具生成的场景产物（测试时自动重建）
 native-engine/projects/

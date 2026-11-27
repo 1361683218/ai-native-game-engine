@@ -7,7 +7,7 @@
 | 目录 | 定位 | 状态 |
 |---|---|---|
 | [`native-engine/`](native-engine/) | **当前主线**：Rust + wgpu 从零写的 3D 引擎，6 pass 渲染、glTF PBR 模型、macOS 原生窗口、MCP 工具层 | 持续推进 |
-| [`engine-study/`](engine-study/) | **参考资料**：读 UE 5.6 / Filament / Bevy 真实源码的笔记（317 行源码实证）。`native-engine` 的 ACES 常量、pass 顺序、PBR 公式依据都在这里 | 保留参考，不是代码项目 |
+| `engine-study/`（仅本地） | 读 UE 5.6 / Filament / Bevy 源码的笔记，是 `native-engine` 的 ACES 常量、pass 顺序、PBR 公式依据；纯参考，不入库 | 本地保留，GitHub 上不可见 |
 | [`archive/ai-engine/`](archive/ai-engine/) | 第一代：L0 逻辑内核（Python），只做"生成→运行→验证→反馈"机器闭环，不追求画面 | 已归档 |
 | [`archive/ai-engine-rs/`](archive/ai-engine-rs/) | 第一代：同一内核的 Rust 实现，与 Python 版用状态哈希做跨语言一致性验证 | 已归档 |
 | [`archive/web-engine/`](archive/web-engine/) | 第二代：Web 3D 引擎，AI 通过工具搭网页游戏 | 已归档 |
