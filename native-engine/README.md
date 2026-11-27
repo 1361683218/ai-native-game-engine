@@ -22,8 +22,8 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 |---|---|---|
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
 | 程序化几何 | `src/geometry.rs` | 立方体/平面/球/圆柱/圆锥/圆环（带 UV），支持柱廊、尖塔、光环等布景 |
-| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：accessor/bufferView/纹理/节点变换，不依赖 gltf crate** |
-| 模型资产 | `assets/models/DamagedHelmet/` | Khronos 官方 PBR 测试模型（CC-BY 4.0），15K 顶点/5 张 PBR 纹理 |
+| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：accessor/bufferView/纹理/节点变换，不依赖 gltf crate；u16/u32 索引统一升 u32，支持 7 万顶点高模** |
+| 模型资产 | `assets/models/` | **5 个 CC0 PBR 模型 + 1 个旧样例**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet），新资产纹理压到 1024px，每个目录附 `LICENSE.txt` |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
@@ -101,14 +101,14 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 | 工具 | 作用 |
 |---|---|
 | `list_capabilities` | 形状/场景字段/预设/模型/上限、工作流、相机配方 |
-| **`scene_templates` / `load_template`** | **3 个完整场景蓝图（shrine / showcase / void-garden），一键加载可渲染成品** |
+| **`scene_templates` / `load_template`** | **4 个完整场景蓝图（shrine / showcase / void-garden / asset-gallery），一键加载可渲染成品** |
 | **`fog_presets` / `apply_fog_preset`** | **5 个体积雾语义预设（morning_mist / god_rays / night_fog...），AI 一句切换得成品雾效，不用推裸参数** |
 | `new_scene` | 建场景，preset 选视觉基调（mist-mountain/sunset/night/studio） |
 | `set_scene` | 单字段设置（点分路径）；多字段请用 `patch_scene` |
 | **`patch_scene`** | **批量原子修改：一次设多字段+加实体/模型/灯+删实体；失败不留半成品** |
 | **`undo`** | **撤销上次变更，最多回溯 32 步（改坏了放心试）** |
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
-| **`add_model`** | **加载 glTF PBR 模型（内置 damaged-helmet），自动转正坐标系** |
+| **`add_model`** | **6 个内置 CC0 模型按名字加载，自动转正坐标系并套默认缩放（不同模型原始单位差 1000 倍）** |
 | **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
 | `validate` | 校验实体数/形状/字段 |
 | **`render`** | **画面（image content）+ 构图诊断 + `suggested_patch`（可直接喂给 patch_scene）；`preview={...}` 临时试参不改当前场景** |
@@ -160,7 +160,20 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 **电影级演示**：`scenes/cinematic_shrine_v2.json` 用圆柱廊柱 + 锥形发光水晶 + 竖立光环 + `arc_reveal` 运镜（yaw −42°→+22°，距离 12→6.3）。`python3 tools/render_video.py scenes/cinematic_shrine_v2.json output/demo.mp4 --frames 72 --fps 24` 逐帧离屏渲染后 ffmpeg 编码 H.264 MP4；老场景没有 `camera.path` 时脚本会回退到内置轨道。
 
-**验证**：35 项 Python 回归全过（含运镜插值、预设/覆盖、MCP 工具、patch 原子性、undo 往返、preview 不污染），Rust 6/6。首/中/尾三帧均已抽查，镜头真实推进且主体未穿模。
+**资产库（5 个 CC0 模型 + 1 个旧样例）**：全部来自 Khronos 官方 `glTF-Sample-Assets`，许可证随模型存在 `assets/models/<Name>/LICENSE.txt`：
+
+| AI 名字 | 模型 | 特点 |
+|---|---|---|
+| `damaged-helmet` | DamagedHelmet | 15K 顶点、5 张 PBR 贴图（原样例，含 CC BY-NC 部分，商用请换 CC0 模型） |
+| `scifi-helmet` | SciFiHelmet | **70K 顶点、4 张 1024px PBR 贴图**，本轮新增的高模验证 |
+| `corset` | Corset | 织物材质，11K 顶点 |
+| `water-bottle` | WaterBottle | 透明/金属混合材质 |
+| `boombox` | BoomBox | 复杂多材质工业品 |
+| `avocado` | Avocado | 小型静物，适合近景 |
+
+原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），AI 用 `add_model(id, model="corset")` 时会自动套 `MODEL_SCALES` 归一到 0.8~2 个世界单位。场景模板 `asset-gallery` 一次摆出 5 个模型。为兼容 7 万顶点高模，解析器与渲染链路把索引从 u16 统一升到 u32（`wgpu::IndexFormat::Uint32`），并修正了此前把 u32 索引先转 f32 再截断的溢出 bug。
+
+**验证**：Python 回归含运镜插值、预设/覆盖、MCP 工具、patch 原子性、undo、preview 与资产库；Rust 含几何拓扑与全量模型解析（索引越界回归）。首/中/尾三帧均已抽查，镜头真实推进且主体未穿模。
 
 **仓库卫生**：验收截图只留在本地 `output/`，已从 git 移除并加忽略规则——二进制证据不入库，仓库只放代码、文档和运行必需资产（DamagedHelmet 纹理）。
 

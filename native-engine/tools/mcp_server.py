@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
-    MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
+    MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, MODEL_SCALES, PRESETS, SCENE_FIELDS, SHAPES,
     apply_patch, blank_scene, build_template, fog_preset_fields, fog_preset_names,
     new_entity, new_light, set_field, template_names, validate,
 )
@@ -412,7 +412,11 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "shapes": list(SHAPES),
             "scene_fields": SCENE_FIELDS,
             "presets": list(PRESETS),
-            "models": list(MODELS),
+            "models": [
+                {"name": n, "path": p, "default_scale": MODEL_SCALES.get(n, 1.0),
+                 "rotation": MODEL_ROTATIONS.get(n, [0.0, 0.0, 0.0])}
+                for n, p in MODELS.items()
+            ],
             "templates": template_names(),
             "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
@@ -588,11 +592,17 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         # 内置名字 → 路径；自定义路径直接用
         path = MODELS.get(model_key, model_key)
         rotation = args.get("rotation", MODEL_ROTATIONS.get(model_key, [0.0, 0.0, 0.0]))
+        scale = args.get("scale")
+        if scale is None and model_key in MODEL_SCALES:
+            s = MODEL_SCALES[model_key]
+            scale = [s, s, s]
+        extra = {k: v for k, v in args.items() if k not in ("id", "model", "rotation", "scale")}
+        if scale is not None:
+            extra["scale"] = scale
         try:
             ent = new_entity(
                 args["id"], "cube",  # shape 只是占位，引擎读 model 字段
-                model=path, rotation=rotation,
-                **{k: v for k, v in args.items() if k not in ("id", "model", "rotation")},
+                model=path, rotation=rotation, **extra,
             )
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}

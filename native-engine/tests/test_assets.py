@@ -1,0 +1,89 @@
+"""资产库回归：CC0 模型全部可加载、AI 加模型自动缩放、陈列馆模板可渲染。"""
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from scene_model import (  # noqa: E402
+    MODELS, MODEL_ROTATIONS, MODEL_SCALES, apply_patch, blank_scene,
+    build_template, template_names, validate,
+)
+
+
+class TestAssetLibrary(unittest.TestCase):
+    def test_bundled_assets_exist(self):
+        self.assertGreaterEqual(len(MODELS), 6)
+        for name, rel in MODELS.items():
+            path = ROOT / rel
+            self.assertTrue(path.exists(), f"缺少模型 {name}: {path}")
+            self.assertEqual(path.suffix, ".gltf")
+            license_path = path.parent / "LICENSE.txt"
+            self.assertTrue(license_path.exists(), f"缺少 {name} 的许可证声明")
+            text = license_path.read_text(encoding="utf-8")
+            self.assertTrue("CC0" in text or "Creative Commons" in text,
+                            f"{name} 许可证未声明授权类型")
+
+    def test_gltf_references_resolve(self):
+        for name, rel in MODELS.items():
+            path = ROOT / rel
+            gltf = json.loads(path.read_text(encoding="utf-8"))
+            uris = [b["uri"] for b in gltf.get("buffers", []) if b.get("uri")]
+            uris += [i["uri"] for i in gltf.get("images", []) if i.get("uri")]
+            for uri in uris:
+                self.assertTrue((path.parent / uri).exists(), f"{name} 缺资源 {uri}")
+
+    def test_ai_add_model_auto_scale(self):
+        scene = blank_scene("model-test")
+        patched = apply_patch(scene, {"add_entities": [
+            {"id": "scifi", "model": "scifi-helmet"},
+            {"id": "bottle", "model": "water-bottle"},
+        ]})
+        self.assertFalse(validate(patched))
+        by_id = {e["id"]: e for e in patched["entities"]}
+        self.assertEqual(by_id["scifi"]["scale"],
+                         [MODEL_SCALES["scifi-helmet"]] * 3)
+        self.assertEqual(by_id["bottle"]["rotation"], MODEL_ROTATIONS["water-bottle"])
+        self.assertIn("SciFiHelmet", by_id["scifi"]["model"])
+
+    def test_gallery_template(self):
+        self.assertIn("asset-gallery", template_names())
+        scene = build_template("asset-gallery")
+        self.assertFalse(validate(scene))
+        models = [e for e in scene["entities"] if e.get("model")]
+        self.assertGreaterEqual(len(models), 5)
+
+    def test_all_models_render(self):
+        """逐个加进场景渲染，确认高模 u32 索引与纹理路径都能跑通。"""
+        bin_path = ROOT / "target" / "release" / "native-engine"
+        if not bin_path.exists():
+            self.skipTest("未编译 release 二进制")
+        for name in MODELS:
+            with self.subTest(model=name):
+                scene = blank_scene("asset-probe", "studio")
+                scene["entities"] = [e for e in scene["entities"] if e["id"] == "ground"]
+                s = MODEL_SCALES.get(name, 1.0)
+                scene["entities"].append({
+                    "id": "hero", "shape": "cube", "model": MODELS[name],
+                    "position": [0, 1.0, 0], "scale": [s, s, s],
+                    "rotation": MODEL_ROTATIONS.get(name, [0, 0, 0]),
+                    "metallic": 0.0, "roughness": 0.5, "emissive": 0.0, "spin": 0.0,
+                })
+                scene_path = ROOT / "projects" / "_asset_probe.json"
+                if not scene_path.parent.exists():
+                    scene_path.parent.mkdir()
+                scene_path.write_text(json.dumps(scene), encoding="utf-8")
+                out = ROOT / "projects" / "_asset_probe.png"
+                r = subprocess.run(
+                    [str(bin_path), str(out), str(scene_path), "1.5"],
+                    cwd=ROOT, capture_output=True, text=True, timeout=90,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
+                self.assertIn("加载 glTF 模型", r.stdout)
+                self.assertGreater(out.stat().st_size, 10_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

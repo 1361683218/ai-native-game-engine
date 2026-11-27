@@ -1,0 +1,5 @@
+BoomBox
+Source: KhronosGroup/glTF-Sample-Assets
+https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox
+License: Creative Commons Zero v1.0 Universal (CC0 1.0)
+https://creativecommons.org/publicdomain/zero/1.0/

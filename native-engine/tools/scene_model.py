@@ -95,11 +95,32 @@ MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）
 MODELS: dict[str, str] = {
     "damaged-helmet": "assets/models/DamagedHelmet/DamagedHelmet.gltf",
+    "scifi-helmet": "assets/models/SciFiHelmet/SciFiHelmet.gltf",
+    "corset": "assets/models/Corset/Corset.gltf",
+    "water-bottle": "assets/models/WaterBottle/WaterBottle.gltf",
+    "boombox": "assets/models/BoomBox/BoomBox.gltf",
+    "avocado": "assets/models/Avocado/Avocado.gltf",
 }
 
 # 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）
 MODEL_ROTATIONS: dict[str, list[float]] = {
     "damaged-helmet": [90.0, 0.0, 0.0],
+    "scifi-helmet": [90.0, 180.0, 0.0],  # 源节点四元数把模型转成侧躺；实测此角度机械面罩朝镜头
+    "corset": [0.0, 0.0, 0.0],
+    "water-bottle": [0.0, 0.0, 0.0],
+    "boombox": [0.0, 0.0, 0.0],
+    "avocado": [0.0, 0.0, 0.0],
+}
+
+# 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），
+# AI 用名字加模型时自动套这个缩放，落到场景里约 0.8~2 个世界单位。
+MODEL_SCALES: dict[str, float] = {
+    "damaged-helmet": 1.2,
+    "scifi-helmet": 0.7,
+    "corset": 24.0,
+    "water-bottle": 5.8,
+    "boombox": 60.0,
+    "avocado": 13.0,
 }
 
 
@@ -234,6 +255,9 @@ def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         if model:
             kwargs["model"] = MODELS.get(model, model)
             kwargs.setdefault("rotation", MODEL_ROTATIONS.get(model, [0.0, 0.0, 0.0]))
+            scale = MODEL_SCALES.get(model)
+            if scale is not None:
+                kwargs.setdefault("scale", [scale, scale, scale])
         try:
             ent = new_entity(spec["id"], shape, **kwargs)
         except ValueError as exc:
@@ -382,10 +406,42 @@ def _template_void_garden() -> dict[str, Any]:
     return s
 
 
+def _template_asset_gallery() -> dict[str, Any]:
+    s = blank_scene("asset-gallery", "studio")
+    s["description"] = "资产陈列馆：5 个 CC0 glTF PBR 模型一字排开，逐个展台 + 冷暖补光"
+    s["camera"] = {"distance": 11.5, "height": 2.4, "target_y": 1.25, "fov": 45.0,
+                   "yaw": 0.0, "orbit_speed": 0.0}
+    s["post"].update({
+        "dof_enabled": False, "auto_exposure": True, "bloom_intensity": 0.5,
+        "sky_horizon": [0.24, 0.27, 0.34], "sky_zenith": [0.06, 0.08, 0.14],
+        "ambient_sky": [0.34, 0.38, 0.46], "ambient_ground": [0.10, 0.10, 0.12],
+    })
+    s["entities"] = [e for e in s["entities"] if e["id"] == "ground"]
+    s["entities"][0]["color"] = [0.14, 0.15, 0.18]
+    lineup = ["damaged-helmet", "scifi-helmet", "corset", "water-bottle", "boombox"]
+    for i, key in enumerate(lineup):
+        x = (i - 2) * 3.0
+        s["entities"].append(new_entity(
+            f"pedestal_{i}", "cylinder", position=[x, 0.25, 0], scale=[0.9, 0.45, 0.9],
+            color=[0.20, 0.22, 0.26], metallic=0.25, roughness=0.45,
+        ))
+        sc = MODEL_SCALES[key]
+        s["entities"].append(new_entity(
+            key, "cube", model=MODELS[key], position=[x, 1.05, 0],
+            scale=[sc, sc, sc], rotation=MODEL_ROTATIONS[key], spin=0.0,
+        ))
+    s["lights"] = [
+        new_light([-4, 3.2, 3], [0.65, 0.82, 1.0], 10.0, 5.0),
+        new_light([4, 3.2, 3], [1.0, 0.72, 0.42], 10.0, 5.0),
+    ]
+    return s
+
+
 SCENE_TEMPLATES = {
     "shrine": _template_shrine,
     "showcase": _template_showcase,
     "void-garden": _template_void_garden,
+    "asset-gallery": _template_asset_gallery,
 }
 
 

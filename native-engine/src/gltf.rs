@@ -25,7 +25,7 @@ pub struct ModelMaterial {
 pub struct Model {
     pub name: String,
     pub vertices: Vec<Vertex>,
-    pub indices: Vec<u16>,
+    pub indices: Vec<u32>,     // u16/u32 统一升为 u32：支持 >65535 顶点的高模（SciFiHelmet 等）
     pub transform: Mat4,       // 节点变换（含 glTF→引擎坐标）
     pub material: ModelMaterial,
 }
@@ -71,7 +71,7 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
         Some(i) => read_accessor_vec2(accessors, views, &bin, i as usize)?,
         None => vec![[0.0, 0.0]; positions.len()],
     };
-    let indices = read_accessor_u16(accessors, views, &bin, idx_idx)?;
+    let indices = read_accessor_indices(accessors, views, &bin, idx_idx)?;
 
     if positions.len() != normals.len() || positions.len() != uvs.len() {
         return Err(format!("顶点属性数量不一致: pos={} nrm={} uv={}",
@@ -234,15 +234,66 @@ fn read_accessor_vec2(accessors: &[Value], views: &[Value], bin: &[u8], idx: usi
     Ok(data.chunks(2).map(|c| [c[0], c[1]]).collect())
 }
 
-fn read_accessor_u16(accessors: &[Value], views: &[Value], bin: &[u8], idx: usize) -> Result<Vec<u16>, String> {
-    let (data, nc) = read_accessor(accessors, views, bin, idx)?;
-    if nc != 1 { return Err(format!("accessor {} 不是 SCALAR", idx)); }
-    Ok(data.into_iter().map(|v| v as u16).collect())
+/// 索引统一读成 u32：直接按 componentType 取原始整数，避免先转 f32 再截断造成大索引溢出。
+/// 支持 UBYTE(5121)/USHORT(5123)/UINT(5125) 三种 glTF 索引格式。
+fn read_accessor_indices(accessors: &[Value], views: &[Value], bin: &[u8], idx: usize) -> Result<Vec<u32>, String> {
+    let acc = accessors.get(idx).ok_or(format!("accessor {} 不存在", idx))?;
+    if acc.get("type").and_then(Value::as_str) != Some("SCALAR") {
+        return Err(format!("accessor {} 索引不是 SCALAR", idx));
+    }
+    let comp_type = acc.get("componentType").and_then(Value::as_u64).ok_or("索引缺 componentType")?;
+    let count = acc.get("count").and_then(Value::as_u64).ok_or("索引缺 count")? as usize;
+    let view_idx = acc.get("bufferView").and_then(Value::as_u64).ok_or("索引缺 bufferView")? as usize;
+    let view = views.get(view_idx).ok_or("索引 bufferView 越界")?;
+    let base = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let stride = view.get("byteStride").and_then(Value::as_u64).map(|s| s as usize)
+        .unwrap_or(match comp_type { 5121 => 1, 5123 => 2, 5125 => 4, _ => 4 });
+    let off = acc.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let p = base + off + i * stride;
+        let v = match comp_type {
+            5121 => *bin.get(p).ok_or("索引越界")? as u32,
+            5123 => u16::from_le_bytes([*bin.get(p).ok_or("索引越界")?,
+                                        *bin.get(p+1).ok_or("索引越界")?]) as u32,
+            5125 => u32::from_le_bytes([*bin.get(p).ok_or("索引越界")?,
+                                        *bin.get(p+1).ok_or("索引越界")?,
+                                        *bin.get(p+2).ok_or("索引越界")?,
+                                        *bin.get(p+3).ok_or("索引越界")?]),
+            other => return Err(format!("不支持的索引 componentType {}", other)),
+        };
+        out.push(v);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_all_bundled_models() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/models");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&base).unwrap() {
+            let dir = entry.unwrap().path();
+            if !dir.is_dir() { continue; }
+            let name = dir.file_name().unwrap().to_string_lossy().to_string();
+            let gltf = dir.join(format!("{}.gltf", name));
+            if !gltf.exists() { continue; }
+            let model = load_model(&gltf).unwrap_or_else(|e| panic!("解析 {} 失败: {}", name, e));
+            assert!(!model.vertices.is_empty(), "{} 没有顶点", name);
+            assert!(!model.indices.is_empty(), "{} 没有索引", name);
+            assert!(model.indices.iter().all(|&i| (i as usize) < model.vertices.len()),
+                "{} 索引超出顶点范围（u16 截断 bug 回归）", name);
+            count += 1;
+            println!("  {}: {} 顶点 / {} 索引 / {} 纹理", name,
+                model.vertices.len(), model.indices.len(),
+                [&model.material.base_color_texture, &model.material.normal_texture,
+                 &model.material.metallic_roughness_texture].iter().filter(|x| x.is_some()).count());
+        }
+        assert!(count >= 2, "至少应有 DamagedHelmet 和一个新模型");
+    }
 
     #[test]
     fn parses_damaged_helmet() {

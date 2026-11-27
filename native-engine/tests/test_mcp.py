@@ -108,7 +108,8 @@ class TestTools(unittest.TestCase):
         self.assertIn("post.dof_enabled", r["scene_fields"])
         self.assertIn("camera.yaw", r["scene_fields"])
         self.assertIn("post.sky_horizon", r["scene_fields"])
-        self.assertIn("damaged-helmet", r["models"])
+        self.assertIn("damaged-helmet", [m["name"] for m in r["models"]])
+        self.assertIn("scifi-helmet", [m["name"] for m in r["models"]])
         self.assertEqual(r["max_entities"], 16)
         self.assertTrue(r["workflow"], "应给 AI 工作流引导")
         self.assertIn("camera_recipes", r)
@@ -280,7 +281,7 @@ class TestIterationTools(unittest.TestCase):
             req(2, "load_template", {"name": "shrine"}),
             req(3, "validate"),
         ])]
-        self.assertEqual(len(results[0]["templates"]), 3)
+        self.assertEqual(len(results[0]["templates"]), 4)
         self.assertEqual(results[1]["scene"]["name"], "shrine")
         self.assertGreaterEqual(len(results[1]["scene"]["entities"]), 5)
         self.assertTrue(results[2]["passed"], results[2].get("problems"))

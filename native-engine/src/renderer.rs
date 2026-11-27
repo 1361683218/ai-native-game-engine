@@ -1212,7 +1212,9 @@ impl Renderer {
                     }
                     Err(err) => {
                         eprintln!("glTF 加载失败 {}: {}（退回立方体）", model_path, err);
-                        (cube_data.0.clone(), cube_data.1.clone(), Mat4::identity(), false, Vec::new(), None)
+                        (cube_data.0.clone(),
+                         cube_data.1.iter().map(|&x| x as u32).collect(),
+                         Mat4::identity(), false, Vec::new(), None)
                     }
                 }
             } else {
@@ -1232,7 +1234,8 @@ impl Renderer {
                     "torus" => torus_data.clone(),
                     _ => cube_data.clone(),
                 };
-                (vv, ii, Mat4::identity(), false, Vec::new(), None)
+                // 程序化几何是 u16；统一升到 u32，与 glTF 高模共用一个索引格式
+                (vv, ii.into_iter().map(|x| x as u32).collect(), Mat4::identity(), false, Vec::new(), None)
             };
 
             // 2. 纹理视图（glTF 实体加载真实纹理，否则 dummy）
@@ -1774,7 +1777,7 @@ impl Renderer {
                 let offset = ((i * 2 + 1) * UNIFORM_STRIDE) as u32;
                 pass.set_bind_group(0, &self.shadow_bg, &[offset]);
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
@@ -1809,7 +1812,7 @@ impl Renderer {
                 let offset = ((i * 2) * UNIFORM_STRIDE) as u32;
                 pass.set_bind_group(0, &self.meshes[i].pbr_bind_group, &[offset]);
                 pass.set_vertex_buffer(0, self.meshes[i].vertex_buffer.slice(..));
-                pass.set_index_buffer(self.meshes[i].index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_index_buffer(self.meshes[i].index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.meshes[i].index_count, 0, 0..1);
             }
         }
