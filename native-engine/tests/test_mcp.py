@@ -46,7 +46,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 18)
+        self.assertEqual(len(tools), 21)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "render", "validate", "package"):
@@ -87,7 +87,7 @@ class TestMCPProtocol(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "iterate_scene"}},
         ])
         self.assertIn("prompts", responses[0]["result"]["capabilities"])
-        self.assertEqual(len(responses[1]["result"]["prompts"]), 2)
+        self.assertEqual(len(responses[1]["result"]["prompts"]), 3)
         text = responses[2]["result"]["messages"][0]["content"]["text"]
         self.assertIn("preview", text)
         self.assertIn("undo", text)
@@ -101,7 +101,7 @@ class TestTools(unittest.TestCase):
     def test_capabilities(self):
         r = tool_result(run_requests([req(1, "list_capabilities")])[0])
         self.assertTrue(r["ok"])
-        self.assertEqual(r["shapes"], ["plane", "cube", "sphere"])
+        self.assertEqual(r["shapes"], ["plane", "cube", "sphere", "cylinder", "cone", "torus"])
         self.assertIn("fog.density", r["scene_fields"])
         self.assertIn("shrine", r["templates"])
         self.assertIn("post.ao_intensity", r["scene_fields"])

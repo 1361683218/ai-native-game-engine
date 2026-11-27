@@ -8,8 +8,12 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from camera_path import (
+    build_camera_path, camera_path_preset_names, validate_path,
+)
+
 # 引擎支持的形状（与 geometry.rs / scene.rs 对齐）
-SHAPES = ("plane", "cube", "sphere")
+SHAPES = ("plane", "cube", "sphere", "cylinder", "cone", "torus")
 
 # 场景级可设置参数：路径 → 默认值 / 类型说明
 SCENE_FIELDS: dict[str, Any] = {
@@ -19,6 +23,8 @@ SCENE_FIELDS: dict[str, Any] = {
     "camera.fov": 50.0,
     "camera.orbit_speed": 0.0,
     "camera.yaw": 0.0,
+    "camera.path_duration": 3.0,
+    "camera.path_loop": False,
     "light.direction": [0.5, 0.85, 0.3],
     "light.color": [1.0, 0.93, 0.84],
     "light.intensity": 4.2,
@@ -138,6 +144,11 @@ def new_entity(entity_id: str, shape: str = "cube", **kwargs: Any) -> dict[str, 
         e["size"] = 10.0
     if shape == "sphere":
         e["radius"] = 0.8
+    if shape in ("cylinder", "cone"):
+        e["radius"] = 1.0
+        e["height"] = 2.0
+    if shape == "torus":
+        e["radius"] = 1.0  # 主轴半径（引擎用 unit torus × scale）
     e.update(kwargs)
     return e
 
@@ -174,6 +185,9 @@ def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
       add_lights: [光源 dict]       批量加点光源
       remove_ids: [id]              按 id 删除实体
       camera_recipe: 名字           套用相机配方（在 set 之前应用，set 可覆盖）
+      camera_path_preset: 名字       套用运镜预设（arc_reveal/dolly_in/crane_up/...）
+      camera_path: [...]            直接给出关键帧数组（优先于预设）
+      camera_path_overrides: {}     对预设整轨平移通道或改 duration/loop
 
     原子性：任何一步抛 ValueError 都丢弃整个副本，调用方拿不到半成品。
     """
@@ -189,6 +203,22 @@ def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
                 set_field(out, key, value)
             except ValueError as exc:
                 errors.append(str(exc))
+
+    # 运镜：预设 → 关键帧数组（后者显式给出时覆盖预设）
+    preset_name = patch.get("camera_path_preset")
+    if preset_name:
+        try:
+            built = build_camera_path(preset_name, patch.get("camera_path_overrides"))
+            out.setdefault("camera", {}).update(built)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if patch.get("camera_path") is not None:
+        path_errors = validate_path(patch["camera_path"])
+        if path_errors:
+            errors.extend(path_errors)
+        else:
+            from camera_path import normalize_path
+            out.setdefault("camera", {})["path"] = normalize_path(patch["camera_path"])
     for key, value in (patch.get("set") or {}).items():
         try:
             set_field(out, key, value)
@@ -270,7 +300,7 @@ def validate(scene: dict[str, Any]) -> list[str]:
         for vec_key in ("position", "scale", "color", "rotation"):
             if vec_key in e and (not isinstance(e[vec_key], list) or len(e[vec_key]) != 3):
                 problems.append(f"实体 {eid} 的 {vec_key} 必须是三元数组")
-        for num_key in ("metallic", "roughness", "emissive", "spin", "size", "radius"):
+        for num_key in ("metallic", "roughness", "emissive", "spin", "size", "radius", "height"):
             if num_key in e and not isinstance(e[num_key], (int, float)):
                 problems.append(f"实体 {eid} 的 {num_key} 必须是数字")
         if 0.0 <= e.get("metallic", 0.0) <= 1.0:
@@ -282,6 +312,8 @@ def validate(scene: dict[str, Any]) -> list[str]:
         problems.append("camera.fov 应在 (0, 180)")
     if cam.get("distance", 13) <= 0:
         problems.append("camera.distance 必须 > 0")
+    if cam.get("path"):
+        problems.extend(validate_path(cam["path"]))
     if scene.get("post", {}).get("exposure", 1.0) <= 0:
         problems.append("post.exposure 必须 > 0")
     return problems

@@ -29,6 +29,10 @@ from scene_model import (  # noqa: E402
     apply_patch, blank_scene, build_template, fog_preset_fields, fog_preset_names,
     new_entity, new_light, set_field, template_names, validate,
 )
+from camera_path import (  # noqa: E402
+    CAMERA_PATH_PRESETS, CHANNELS, EASINGS, build_camera_path,
+    camera_at_time, camera_path_preset_names, describe_path,
+)
 
 PROTOCOL = "2024-11-05"
 SERVER_NAME = "native-game-engine"
@@ -185,7 +189,7 @@ TOOLS = [
     },
     {
         "name": "add_entity",
-        "description": "添加实体。shape: plane/cube/sphere；emissive>0 触发 bloom；metallic=1 是金属。",
+        "description": "添加实体。shape: plane/cube/sphere/cylinder/cone/torus；radius/height 控柱锥尺寸；emissive>0 触发 bloom。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -199,7 +203,8 @@ TOOLS = [
                 "emissive": {"type": "number"},
                 "spin": {"type": "number"},
                 "size": {"type": "number", "description": "plane 半边长"},
-                "radius": {"type": "number", "description": "sphere 半径"},
+                "radius": {"type": "number", "description": "sphere/cylinder/cone 半径"},
+                "height": {"type": "number", "description": "cylinder/cone 高度（默认 2）"},
             },
             "required": ["id", "shape"],
         },
@@ -270,6 +275,37 @@ TOOLS = [
         },
     },
     {
+        "name": "camera_path_presets",
+        "description": "列出电影运镜预设（arc_reveal/dolly_in/crane_up/orbit_hero/hold_push），含时长与通道含义。做演示视频前先看。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "apply_camera_path",
+        "description": (
+            "一键给场景装运镜轨道：选预设名，可整轨平移 yaw/distance/height/target_y/fov 或改 duration/loop。"
+            "引擎按 render(time) 或视频逐帧自动求值；自动快照可 undo。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "camera_path_presets 列出的预设名"},
+                "overrides": {"type": "object", "description": "如 {'distance': -2, 'duration': 4.0, 'loop': true}"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "describe_camera_path",
+        "description": "检查当前运镜轨道：返回关键帧表、采样点、俯视轨迹 SVG。用 render(time=...) 抽查首中尾帧。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "samples": {"type": "integer", "description": "采样点数，默认 8"},
+                "time": {"type": "number", "description": "可选：给出该时刻的相机值"},
+            },
+        },
+    },
+    {
         "name": "patch_scene",
         "description": (
             "批量原子修改场景：一次设置多字段+加实体/模型/灯+删实体。"
@@ -284,6 +320,9 @@ TOOLS = [
                 "add_lights": {"type": "array", "items": {"type": "object"}, "description": "点光源列表"},
                 "remove_ids": {"type": "array", "items": {"type": "string"}, "description": "要删除的实体 id"},
                 "camera_recipe": {"type": "string", "description": "套用相机配方（set 可覆盖）"},
+                "camera_path_preset": {"type": "string", "description": "套用运镜预设（在 set 之前）"},
+                "camera_path": {"type": "array", "items": {"type": "object"}, "description": "直接给关键帧数组，优先于预设"},
+                "camera_path_overrides": {"type": "object", "description": "预设整轨覆盖项"},
             },
         },
     },
@@ -381,6 +420,12 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → SSR → VolumetricFog → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
+            "camera_path_presets": [
+                {"name": n, "description": v["description"], "duration": v["duration"]}
+                for n, v in CAMERA_PATH_PRESETS.items()
+            ],
+            "camera_path_channels": list(CHANNELS),
+            "camera_path_easings": list(EASINGS),
             "diagnosis_fields": ["avg_luma", "grid_luma(3x3)", "tone[shadow,mid,highlight]", "dominant(top4)"],
         }
 
@@ -431,6 +476,49 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         _last_diagnosis = None
         return {"ok": True, "scene": loaded, "next": "render 看画面；或 patch_scene 继续调"}
 
+    if name == "camera_path_presets":
+        return {
+            "ok": True,
+            "presets": [
+                {"name": n, "description": v["description"], "duration": v["duration"],
+                 "keyframes": len(v["keys"]())}
+                for n, v in CAMERA_PATH_PRESETS.items()
+            ],
+            "channels": list(CHANNELS),
+            "easings": list(EASINGS),
+            "next": "apply_camera_path(name, overrides) 装轨道；describe_camera_path 检查；render(time=...) 抽查",
+        }
+
+    if name == "apply_camera_path":
+        preset = args.get("name")
+        try:
+            built = build_camera_path(preset, args.get("overrides"))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        _snapshot()
+        scene.setdefault("camera", {}).update(built)
+        return {
+            "ok": True, "preset": preset, "camera": scene["camera"],
+            "next": "describe_camera_path 看轨迹；render(time=0/duration/中间) 抽查首中尾帧；undo 回退",
+        }
+
+    if name == "describe_camera_path":
+        path = scene.get("camera", {}).get("path")
+        if not path:
+            return {"ok": False, "error": "当前场景没有运镜轨道，先用 apply_camera_path"}
+        try:
+            info = describe_path(path, int(args.get("samples", 8)))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        duration = float(scene["camera"].get("path_duration", 3.0))
+        info["duration"] = duration
+        info["loop"] = bool(scene["camera"].get("path_loop", False))
+        if "time" in args:
+            info["at_time"] = {k: round(v, 3) for k, v in
+                               (camera_at_time(scene, float(args["time"])) or {}).items()}
+        info["next"] = f"render(time=0), render(time={duration/2:.2f}), render(time={duration:.2f}) 抽查三帧"
+        return {"ok": True, **info}
+
     if name == "patch_scene":
         try:
             new_scene = apply_patch(scene, args)  # 纯函数：失败不改原场景
@@ -450,6 +538,8 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "added_lights": len(args.get("add_lights") or []),
                 "removed_ids": args.get("remove_ids") or [],
                 "camera_recipe": args.get("camera_recipe"),
+                "camera_path_preset": args.get("camera_path_preset"),
+                "camera_path_keys": len(new_scene["camera"].get("path", [])),
             },
             "entity_count": len(new_scene["entities"]),
             "light_count": len(new_scene.get("lights", [])),
@@ -659,6 +749,7 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
         return rpc_result(rid, {"prompts": [
             {"name": "build_scene", "description": "从零搭一个可渲染场景的标准工作流（含工具调用顺序）"},
             {"name": "iterate_scene", "description": "看渲染诊断后用 patch/preview/undo 迭代画面"},
+            {"name": "cinematic_video", "description": "给场景装数据化运镜轨道并抽查首中尾帧，生成演示视频"},
         ]})
     if method == "prompts/get":
         name = request.get("params", {}).get("name")
@@ -667,6 +758,17 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 "用 native-engine 工具从零搭场景：\n" + "\n".join(WORKFLOW) +
                 "\n更快的方式：scene_templates 选一个模板 → load_template → render 看画面 → patch_scene 微调。"
                 "\n相机不确定时直接套 camera_recipes（model_closeup / wide_scene / low_angle）。"
+            )
+        elif name == "cinematic_video":
+            text = (
+                "做电影运镜演示：\n"
+                "1) camera_path_presets 看有哪些轨道（arc_reveal / dolly_in / crane_up / orbit_hero / hold_push）\n"
+                "2) apply_camera_path(name, overrides) 装轨道；overrides 可整轨平移 distance/yaw 或改 duration\n"
+                "3) describe_camera_path(samples=8, time=...) 看轨迹与关键帧表，确认不会穿模\n"
+                "4) render(time=0)、render(time=duration/2)、render(time=duration) 抽查首中尾三帧；"
+                "不满意就 undo 换预设\n"
+                "5) 用 tools/render_video.py 直接渲染场景自带的 camera.path → MP4；"
+                "也可打开 tools/camera_editor.html 人工拖动关键帧后导出 JSON"
             )
         elif name == "iterate_scene":
             text = (

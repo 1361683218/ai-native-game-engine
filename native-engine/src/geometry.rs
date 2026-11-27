@@ -88,3 +88,115 @@ pub fn sphere(radius: f32, segments: u32, rings: u32) -> (Vec<Vertex>, Vec<u16>)
     }
     (vertices, indices)
 }
+
+/// 圆柱（半径 1，高 2，含上下盖）——柱子/底座/道具
+pub fn cylinder(radius: f32, height: f32, segments: u32) -> (Vec<Vertex>, Vec<u16>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::PI * 2.0;
+        let (c, s) = (a.cos(), a.sin());
+        for y in [-height * 0.5, height * 0.5] {
+            vertices.push(Vertex::new([c * radius, y, s * radius], [c, 0.0, s]));
+        }
+    }
+    for i in 0..segments {
+        let b = (i * 2) as u16; // bottom_i
+        let t = b + 1;         // top_i
+        indices.extend_from_slice(&[b, t, b + 2, t, t + 2, b + 2]);
+    }
+    // 上盖（+Y）与下盖（-Y）
+    for (y, ny, flip) in [(height * 0.5, 1.0, true), (-height * 0.5, -1.0, false)] {
+        let center = vertices.len() as u16;
+        vertices.push(Vertex::new([0.0, y, 0.0], [0.0, ny, 0.0]));
+        for i in 0..=segments {
+            let a = i as f32 / segments as f32 * std::f32::consts::PI * 2.0;
+            vertices.push(Vertex::new([a.cos() * radius, y, a.sin() * radius], [0.0, ny, 0.0]));
+        }
+        for i in 0..segments {
+            let r0 = center + 1 + i as u16;
+            let r1 = r0 + 1;
+            if flip { indices.extend_from_slice(&[center, r1, r0]); }
+            else { indices.extend_from_slice(&[center, r0, r1]); }
+        }
+    }
+    (vertices, indices)
+}
+
+/// 圆锥（底半径 1，高 2，含底盖）——尖顶/水晶/塔尖
+pub fn cone(radius: f32, height: f32, segments: u32) -> (Vec<Vertex>, Vec<u16>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let slope = radius / height;
+    let apex = height * 0.5;
+    let base = -height * 0.5;
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::PI * 2.0;
+        let (c, s) = (a.cos(), a.sin());
+        let n = Vec3::new(c, slope, s).normalize();
+        vertices.push(Vertex::new([c * radius, base, s * radius], n.as_array()));
+    }
+    let apex_idx = vertices.len() as u16;
+    vertices.push(Vertex::new([0.0, apex, 0.0], [0.0, 1.0, 0.0]));
+    for i in 0..segments {
+        indices.extend_from_slice(&[i as u16, apex_idx, i as u16 + 1]);
+    }
+    let center = vertices.len() as u16;
+    vertices.push(Vertex::new([0.0, base, 0.0], [0.0, -1.0, 0.0]));
+    for i in 0..=segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::PI * 2.0;
+        vertices.push(Vertex::new([a.cos() * radius, base, a.sin() * radius], [0.0, -1.0, 0.0]));
+    }
+    for i in 0..segments {
+        indices.extend_from_slice(&[center, center + 1 + i as u16, center + 2 + i as u16]);
+    }
+    (vertices, indices)
+}
+
+/// 圆环（主轴半径 1，管半径 0.3）——拱门/光环/装饰
+pub fn torus(major: f32, minor: f32, major_segments: u32, minor_segments: u32) -> (Vec<Vertex>, Vec<u16>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for i in 0..=major_segments {
+        let a = i as f32 / major_segments as f32 * std::f32::consts::PI * 2.0;
+        let (ca, sa) = (a.cos(), a.sin());
+        for j in 0..=minor_segments {
+            let b = j as f32 / minor_segments as f32 * std::f32::consts::PI * 2.0;
+            let (cb, sb) = (b.cos(), b.sin());
+            let n = Vec3::new(cb * ca, sb, cb * sa);
+            let p = Vec3::new((major + minor * cb) * ca, minor * sb, (major + minor * cb) * sa);
+            vertices.push(Vertex::new(p.as_array(), n.as_array()));
+        }
+    }
+    let stride = minor_segments + 1;
+    for i in 0..major_segments {
+        for j in 0..minor_segments {
+            let a = (i * stride + j) as u16;
+            let b = a + stride as u16;
+            let c = a + 1;
+            let d = b + 1;
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    (vertices, indices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn procedural_shapes_have_valid_topology() {
+        for (v, i) in [
+            cylinder(1.0, 2.0, 32),
+            cone(1.0, 2.0, 32),
+            torus(1.0, 0.3, 40, 12),
+        ] {
+            assert!(!v.is_empty() && !i.is_empty());
+            assert!(i.len() % 3 == 0);
+            assert!(i.iter().all(|&x| (x as usize) < v.len()));
+            assert!(v.iter().all(|p| p.position.iter().all(|x| x.is_finite())));
+            assert!(v.iter().all(|p| p.normal.iter().all(|x| x.is_finite())));
+        }
+    }
+}

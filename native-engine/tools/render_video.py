@@ -5,8 +5,9 @@
   python3 tools/render_video.py scenes/cinematic_shrine.json output/demo.mp4
   python3 tools/render_video.py scenes/cinematic_shrine.json output/demo.mp4 --frames 90 --fps 30
 
-运镜轨迹（可编辑 CAMERA_PATH）：一串关键帧 (t, yaw_deg, distance, height, target_y, fov)，
-中间用 smoothstep 插值。每帧改 scene.json 的 camera 字段 → 调引擎离屏渲染 → 编码。
+运镜轨迹优先读 scene.json 的 camera.path（由 camera_editor.html / AI 工具生成，
+引擎与 Python 共用三次 Hermite 插值）；老场景没有 path 时回退到本文件 CAMERA_PATH。
+每帧只改 time 参数 → 引擎自己求值相机 → 编码。
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from camera_path import camera_at_time, normalize_path, sample_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "target" / "release" / "native-engine"
@@ -33,21 +37,18 @@ CAMERA_PATH: list[tuple[float, float, float, float, float, float]] = [
 ]
 
 
-def smoothstep(t: float) -> float:
-    return t * t * (3.0 - 2.0 * t)
-
-
-def camera_at(u: float) -> dict[str, float]:
-    """按归一化时间 u∈[0,1] 在关键帧间 smoothstep 插值。"""
-    u = max(0.0, min(1.0, u))
-    for i in range(len(CAMERA_PATH) - 1):
-        a, b = CAMERA_PATH[i], CAMERA_PATH[i + 1]
-        if a[0] <= u <= b[0]:
-            t = smoothstep((u - a[0]) / max(b[0] - a[0], 1e-6))
-            keys = ("yaw", "distance", "height", "target_y", "fov")
-            return {k: a[j + 1] * (1 - t) + b[j + 1] * t for j, k in enumerate(keys)}
-    last = CAMERA_PATH[-1]
-    return dict(zip(("yaw", "distance", "height", "target_y", "fov"), last[1:]))
+def ensure_path(scene: dict[str, Any]) -> float:
+    """确保场景带 camera.path；老场景注入默认轨道。返回轨道时长（秒）。"""
+    cam = scene.setdefault("camera", {})
+    if not cam.get("path"):
+        names = ("yaw", "distance", "height", "target_y", "fov")
+        cam["path"] = normalize_path([
+            {"t": row[0], **dict(zip(names, row[1:])), "easing": "smooth"}
+            for row in CAMERA_PATH
+        ])
+        cam["path_duration"] = 3.0
+        cam["path_loop"] = False
+    return float(cam.get("path_duration", 3.0))
 
 
 def render_frame(scene: dict[str, Any], frame_path: Path, tmp_scene: Path, time: float) -> bool:
@@ -83,6 +84,7 @@ def main() -> int:
         return 1
 
     scene = json.loads(scene_path.read_text())
+    duration = ensure_path(scene)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="native_video_") as td:
@@ -91,10 +93,10 @@ def main() -> int:
         # 渲染帧序列
         for i in range(args.frames):
             u = i / max(args.frames - 1, 1)
-            cam = camera_at(u)
-            scene["camera"].update(cam)
+            t = u * duration
+            cam = camera_at_time(scene, t) or sample_path(scene["camera"]["path"], u)
             frame = td_path / f"frame_{i:04d}.png"
-            if not render_frame(scene, frame, tmp_scene, 1.5 + u * 0.5):
+            if not render_frame(scene, frame, tmp_scene, t):
                 print(f"第 {i} 帧渲染失败", file=sys.stderr)
                 return 1
             if (i + 1) % 12 == 0 or i == 0:

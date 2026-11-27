@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native Engine · 电影运镜关键帧编辑器</title>
+<style>
+  :root {
+    --bg: #f5f7fa; --panel: #ffffff; --ink: #182230; --muted: #64748b;
+    --line: #e2e8f0; --accent: #2563eb; --accent-soft: #dbeafe;
+    --warm: #f59e0b; --cyan: #0891b2; --danger: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 22px;
+           display: flex; align-items: center; gap: 14px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+                border-radius: 999px; padding: 2px 9px; }
+  .wrap { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; padding: 16px 22px 28px; max-width: 1440px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 14px 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  .card h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); font-weight: 650;
+             letter-spacing: .02em; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button, select, input, textarea { font: inherit; }
+  button { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
+           border-radius: 7px; padding: 6px 11px; cursor: pointer; font-weight: 600; }
+  button:hover { filter: brightness(.96); }
+  button.primary { background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--muted); }
+  button.danger { background: #fee2e2; color: var(--danger); }
+  input[type=number], select { border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px;
+           width: 92px; background: #fff; color: var(--ink); }
+  input[type=range] { accent-color: var(--accent); }
+  textarea { width: 100%; min-height: 92px; border: 1px solid var(--line); border-radius: 8px;
+             padding: 9px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+             resize: vertical; color: var(--ink); background: #fcfdff; }
+  #stage { width: 100%; height: 340px; border-radius: 8px; background: #f8fafc; border: 1px solid var(--line); }
+  #curves { width: 100%; height: 168px; border-radius: 8px; background: #f8fafc; border: 1px solid var(--line); }
+  .timeline { display: flex; gap: 7px; overflow-x: auto; padding: 6px 2px 10px; }
+  .key { min-width: 112px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px;
+         background: #fff; cursor: pointer; text-align: left; }
+  .key.active { border-color: var(--accent); background: var(--accent-soft); }
+  .key b { display: block; font-size: 12px; }
+  .key span { font-size: 11px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; margin-top: 8px; }
+  .grid label { font-size: 11px; color: var(--muted); display: block; }
+  .grid input, .grid select { width: 100%; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 8px; }
+  .status { font-size: 12px; color: var(--accent); min-height: 18px; margin-top: 6px; }
+  .legend { display: flex; gap: 12px; font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  code { background: #eef2f7; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>电影运镜关键帧编辑器</h1>
+  <span class="tag">与 Rust / Python 共用三次 Hermite 插值</span>
+  <span class="tag">camera.path ⇄ JSON</span>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h2>俯视轨迹 · 相机绕主体运动</h2>
+      <svg id="stage" viewBox="0 0 640 340"></svg>
+      <div class="legend">
+        <span><i class="dot" style="background:#2563eb"></i>关键帧</span>
+        <span><i class="dot" style="background:#f59e0b"></i>主体</span>
+        <span><i class="dot" style="background:#0891b2"></i>当前时间</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>时间轴 · 点击选帧</h2>
+      <div id="timeline" class="timeline"></div>
+      <div class="row">
+        <button id="addKey">+ 复制当前帧</button>
+        <button id="delKey" class="danger">删除当前帧</button>
+        <button id="play" class="ghost">▶ 预览</button>
+        <span style="font-size:12px;color:#64748b">t =</span>
+        <input id="timeRange" type="range" min="0" max="1" step="0.002" value="0" style="flex:1">
+        <input id="timeNum" type="number" min="0" max="1" step="0.01" value="0">
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>通道曲线 · yaw / distance / height / fov</h2>
+      <svg id="curves" viewBox="0 0 640 168"></svg>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>选中关键帧</h2>
+      <div class="grid">
+        <div><label>t（0~1）</label><input id="f_t" type="number" min="0" max="1" step="0.01"></div>
+        <div><label>yaw 度</label><input id="f_yaw" type="number" step="1"></div>
+        <div><label>distance</label><input id="f_distance" type="number" step="0.1"></div>
+        <div><label>height</label><input id="f_height" type="number" step="0.1"></div>
+        <div><label>target_y</label><input id="f_target" type="number" step="0.1"></div>
+        <div><label>fov</label><input id="f_fov" type="number" step="1"></div>
+        <div style="grid-column:1/-1"><label>easing</label>
+          <select id="f_easing">
+            <option value="cubic">cubic · 自动切线（UE 默认，最顺）</option>
+            <option value="smooth">smooth · 零切线（起停稳）</option>
+            <option value="linear">linear · 匀速</option>
+            <option value="hold">hold · 保持到下一帧（硬切）</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint">字段与 <code>scene.json → camera.path</code> 完全一致；改完自动重绘。</div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>场景 JSON</h2>
+      <textarea id="sceneJson" spellcheck="false" placeholder="粘贴场景 JSON，或点下面的示例按钮"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="loadJson" class="primary">载入 →</button>
+        <button id="example" class="ghost">示例场景</button>
+        <button id="export" class="primary">导出场景 JSON ↓</button>
+        <button id="copyPath" class="ghost">复制 path</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="hint">
+        载入含 <code>camera.path</code> 的场景即可编辑；没有 path 时会补一条默认轨道。
+        导出后交给 <code>tools/render_video.py scene.json out.mp4</code> 渲染，或让 AI 用
+        <code>patch_scene(camera_path=...)</code> 继续调整。
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>AI 协作提示</h2>
+      <div class="hint" style="font-size:12px;line-height:1.7">
+        1. 让 AI 先 <code>camera_path_presets</code>，再 <code>apply_camera_path</code> 生成初稿。<br>
+        2. 把 <code>scene_state</code> 返回的 JSON 粘到这里，人工拖动关键帧微调。<br>
+        3. 点「复制 path」贴回对话，说“按这个 path 渲染视频”。<br>
+        4. 引擎按 <code>time / camera.path_duration</code> 求值，所以截图和视频用同一条轨道。
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CHANNELS = ["yaw","distance","height","target_y","fov"];
+const EASINGS = ["cubic","smooth","linear","hold"];
+let scene = null, keys = [], selected = 0, playTimer = null;
+
+function normalize(raw) {
+  if (!Array.isArray(raw)) throw new Error("camera.path 必须是数组");
+  let ks = raw.map((k,i) => {
+    const o = {t: Number(k.t ?? i/Math.max(raw.length-1,1))};
+    for (const c of CHANNELS) o[c] = Number(k[c] ?? ({yaw:0,distance:10,height:2,target_y:1.5,fov:45}[c]));
+    o.easing = EASINGS.includes(k.easing) ? k.easing : "cubic";
+    return o;
+  });
+  ks.sort((a,b)=>a.t-b.t);
+  if (ks.length < 2) throw new Error("至少需要 2 个关键帧");
+  if (ks[0].t !== 0 || ks[ks.length-1].t !== 1) {
+    const t0 = ks[0].t, span = ks[ks.length-1].t - t0;
+    if (span <= 1e-6) throw new Error("时间必须递增");
+    ks.forEach(k => k.t = (k.t-t0)/span);
+  }
+  for (let i=1;i<ks.length;i++) if (ks[i].t-ks[i-1].t <= 1e-5) throw new Error("关键帧时间重合");
+  return ks;
+}
+
+function tangent(keys, i, ch) {
+  const n = keys.length;
+  const v = j => keys[j][ch];
+  if (i === 0) return (v(1)-v(0))/Math.max(keys[1].t-keys[0].t,1e-5);
+  if (i === n-1) return (v(n-1)-v(n-2))/Math.max(keys[n-1].t-keys[n-2].t,1e-5);
+  const p=v(i-1), c=v(i), q=v(i+1);
+  if ((c>p&&c>q)||(c<p&&c<q)) return 0; // UE ClampTangent：极值压平
+  const dp=(c-p)/Math.max(keys[i].t-keys[i-1].t,1e-5);
+  const dq=(q-c)/Math.max(keys[i+1].t-keys[i].t,1e-5);
+  return dp*dq<=0 ? 0 : 2*dp*dq/(dp+dq);
+}
+function hermite(p0,m0,p1,m1,x,dt) {
+  const x2=x*x, x3=x2*x;
+  return (2*x3-3*x2+1)*p0 + (x3-2*x2+x)*dt*m0 + (-2*x3+3*x2)*p1 + (x3-x2)*dt*m1;
+}
+function sample(keys, u) {
+  u = Math.max(0, Math.min(1, u));
+  let idx=0;
+  for (let i=0;i<keys.length-1;i++){ if(u<=keys[i+1].t){idx=i;break;} idx=i; }
+  const a=keys[idx], b=keys[Math.min(idx+1,keys.length-1)];
+  const dt=Math.max(b.t-a.t,1e-5), x=Math.max(0,Math.min(1,(u-a.t)/dt));
+  const out={};
+  for (const ch of CHANNELS) {
+    if (a.easing==="hold") out[ch]=a[ch];
+    else if (a.easing==="linear") out[ch]=a[ch]+(b[ch]-a[ch])*x;
+    else if (a.easing==="smooth") out[ch]=a[ch]+(b[ch]-a[ch])*x*x*(3-2*x);
+    else out[ch]=hermite(a[ch],tangent(keys,idx,ch),b[ch],tangent(keys,idx+1,ch),x,dt);
+  }
+  return out;
+}
+
+function setStatus(msg) { document.getElementById("status").textContent = msg; }
+
+function loadScene(text) {
+  try {
+    scene = JSON.parse(text);
+  } catch(e) { setStatus("JSON 解析失败: "+e.message); return; }
+  scene.camera = scene.camera || {};
+  if (!scene.camera.path) {
+    scene.camera.path = [
+      {t:0,yaw:-40,distance:14,height:2.4,target_y:1.7,fov:44,easing:"cubic"},
+      {t:0.5,yaw:0,distance:10,height:1.9,target_y:1.6,fov:42,easing:"cubic"},
+      {t:1,yaw:25,distance:7,height:2.1,target_y:1.5,fov:38,easing:"smooth"}
+    ];
+    scene.camera.path_duration = scene.camera.path_duration || 3.0;
+  }
+  try { keys = normalize(scene.camera.path); }
+  catch(e) { setStatus("运镜轨道无效: "+e.message); return; }
+  scene.camera.path = keys;
+  scene.camera.path_duration = scene.camera.path_duration || 3.0;
+  selected = 0;
+  document.getElementById("sceneJson").value = JSON.stringify(scene,null,2);
+  setStatus(`已载入 ${keys.length} 个关键帧 · 时长 ${scene.camera.path_duration}s`);
+  redraw();
+}
+
+function redraw() {
+  drawStage(); drawTimeline(); drawCurves(); fillForm();
+}
+
+function drawStage() {
+  const svg = document.getElementById("stage");
+  const W=640,H=340,cx=W/2,cy=H/2;
+  const pts = keys.map(k => {
+    const r=k.yaw*Math.PI/180;
+    return [Math.sin(r)*k.distance, Math.cos(r)*k.distance];
+  });
+  const m = Math.max(1, ...pts.flatMap(p=>[Math.abs(p[0]),Math.abs(p[1])]))*1.18;
+  const X=x=>cx+x/m*(W/2-34), Y=z=>cy+z/m*(H/2-30);
+  let s = `<rect width="${W}" height="${H}" fill="#f8fafc"/>`;
+  for (let i=1;i<=4;i++) {
+    const rr=(W/2-34)*i/4;
+    s+=`<ellipse cx="${cx}" cy="${cy}" rx="${rr}" ry="${(H/2-30)*i/4}" fill="none" stroke="#e2e8f0"/>`;
+  }
+  s+=`<line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="#e2e8f0"/>`;
+  s+=`<line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="#e2e8f0"/>`;
+  s+=`<circle cx="${cx}" cy="${cy}" r="7" fill="#f59e0b"/>`;
+  s+=`<text x="${cx+11}" y="${cy-10}" font-size="12" fill="#92400e">主体 / target</text>`;
+  const poly=pts.map(p=>`${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ");
+  s+=`<polyline points="${poly}" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-dasharray="6 4"/>`;
+  // 采样轨迹（细线，体现真实插值）
+  const fine=[];
+  for(let i=0;i<=80;i++){ const c=sample(keys,i/80),r=c.yaw*Math.PI/180;
+    fine.push(`${X(Math.sin(r)*c.distance).toFixed(1)},${Y(Math.cos(r)*c.distance).toFixed(1)}`); }
+  s+=`<polyline points="${fine.join(' ')}" fill="none" stroke="#0891b2" stroke-width="1.3" opacity=".65"/>`;
+  pts.forEach((p,i)=>{
+    s+=`<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${i===selected?7:5}" fill="${i===selected?'#2563eb':'#fff'}" stroke="#2563eb" stroke-width="2"/>`;
+    s+=`<text x="${(X(p[0])+9).toFixed(1)}" y="${(Y(p[1])-8).toFixed(1)}" font-size="11" fill="#334155">K${i}</text>`;
+  });
+  const u=Number(document.getElementById("timeRange").value),c=sample(keys,u),r=c.yaw*Math.PI/180;
+  const mx=X(Math.sin(r)*c.distance),my=Y(Math.cos(r)*c.distance);
+  s+=`<line x1="${mx}" y1="${my}" x2="${cx}" y2="${cy}" stroke="#0891b2" stroke-width="1" opacity=".5"/>`;
+  s+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="6" fill="#0891b2" stroke="#fff" stroke-width="2"/>`;
+  s+=`<text x="12" y="20" font-size="11" fill="#64748b">t=${u.toFixed(2)} · yaw=${c.yaw.toFixed(1)}° · dist=${c.distance.toFixed(1)} · fov=${c.fov.toFixed(1)}°</text>`;
+  svg.innerHTML=s;
+}
+
+function drawTimeline() {
+  const box=document.getElementById("timeline");
+  box.innerHTML = keys.map((k,i)=>
+    `<button class="key ${i===selected?'active':''}" data-i="${i}"><b>K${i} · t=${k.t.toFixed(2)}</b>`+
+    `<span>yaw ${k.yaw.toFixed(0)}° · d ${k.distance.toFixed(1)}</span><br>`+
+    `<span>${k.easing}</span></button>`).join("");
+  box.querySelectorAll(".key").forEach(b=>b.onclick=()=>{
+    selected=Number(b.dataset.i);
+    document.getElementById("timeRange").value=keys[selected].t;
+    document.getElementById("timeNum").value=keys[selected].t;
+    redraw();
+  });
+}
+
+function drawCurves() {
+  const svg=document.getElementById("curves"),W=640,H=168,pad=18;
+  const colors={yaw:"#2563eb",distance:"#0891b2",height:"#f59e0b",fov:"#dc2626"};
+  let s=`<rect width="${W}" height="${H}" fill="#f8fafc"/>`;
+  for(const [i,ch] of ["yaw","distance","height","fov"].entries()) {
+    let vals=keys.map(k=>k[ch]);
+    let lo=Math.min(...vals),hi=Math.max(...vals);
+    if(hi-lo<1e-3){hi+=1;lo-=1;}
+    const y=v=>pad+(1-(v-lo)/(hi-lo))*(H-2*pad);
+    const pts=[];
+    for(let j=0;j<=120;j++){const u=j/120;pts.push(`${(pad+u*(W-2*pad)).toFixed(1)},${y(sample(keys,u)[ch]).toFixed(1)}`);}
+    s+=`<polyline points="${pts.join(" ")}" fill="none" stroke="${colors[ch]}" stroke-width="2" opacity=".85"/>`;
+    s+=`<text x="${pad+4}" y="${14+i*15}" font-size="10" fill="${colors[ch]}">${ch} ${lo.toFixed(0)}~${hi.toFixed(0)}</text>`;
+  }
+  const u=Number(document.getElementById("timeRange").value);
+  const x=pad+u*(W-2*pad);
+  s+=`<line x1="${x.toFixed(1)}" y1="0" x2="${x.toFixed(1)}" y2="${H}" stroke="#64748b" stroke-dasharray="3 3"/>`;
+  svg.innerHTML=s;
+}
+
+function fillForm() {
+  const k=keys[selected];
+  for(const id of ["t","yaw","distance","height","target","fov"]) {
+    const el=document.getElementById("f_"+id);
+    el.value = (id==="target"? k.target_y : k[id]).toFixed(id==="t"?3:2);
+  }
+  document.getElementById("f_easing").value=k.easing;
+}
+
+function bindForm() {
+  const map={f_t:"t",f_yaw:"yaw",f_distance:"distance",f_height:"height",f_target:"target_y",f_fov:"fov",f_easing:"easing"};
+  for(const [id,field] of Object.entries(map)) {
+    document.getElementById(id).addEventListener("change", e=>{
+      const k=keys[selected];
+      let v = field==="easing" ? e.target.value : Number(e.target.value);
+      if (!Number.isFinite(v)) { fillForm(); return; }
+      if (field==="t") v=Math.max(0,Math.min(1,v));
+      if (field==="distance" && v<=0.1) { setStatus("distance 必须 > 0.1"); fillForm(); return; }
+      if (field==="fov" && (v<=0||v>=180)) { setStatus("fov 应在 (0,180)"); fillForm(); return; }
+      k[field]=v;
+      keys=normalize(keys); selected=Math.min(selected,keys.length-1);
+      scene.camera.path=keys;
+      document.getElementById("sceneJson").value=JSON.stringify(scene,null,2);
+      setStatus("已更新 K"+selected+" · "+field);
+      redraw();
+    });
+  }
+}
+
+document.getElementById("loadJson").onclick=()=>loadScene(document.getElementById("sceneJson").value);
+document.getElementById("example").onclick=()=>{
+  const demo = {
+    name:"cinematic-shrine", camera:{distance:10.5,height:2,target_y:1.7,fov:40,
+      path_duration:3.0,path:null},
+    light:{direction:[-0.6,0.45,0.65],color:[1,0.72,0.45],intensity:2.6},
+    post:{dof_enabled:true,dof_focus_distance:10,dof_aperture:5},
+    entities:[{id:"hero",shape:"cube",position:[0,1.5,0]}]
+  };
+  document.getElementById("sceneJson").value=JSON.stringify(demo,null,2);
+  loadScene(JSON.stringify(demo));
+};
+document.getElementById("export").onclick=()=>{
+  if(!scene) return;
+  scene.camera.path=keys;
+  const blob=new Blob([JSON.stringify(scene,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=(scene.name||"scene")+"_camera.json";
+  a.click(); URL.revokeObjectURL(a.href);
+  setStatus("已导出，交给 render_video.py 渲染即可");
+};
+document.getElementById("copyPath").onclick=async()=>{
+  const text=JSON.stringify(keys,null,2);
+  try { await navigator.clipboard.writeText(text); setStatus("camera.path 已复制，可贴回对话"); }
+  catch(e) { document.getElementById("sceneJson").value=text; setStatus("剪贴板不可用，path 已写入下方文本框"); }
+};
+document.getElementById("addKey").onclick=()=>{
+  const k=JSON.parse(JSON.stringify(keys[selected]));
+  k.t=Math.min(1,k.t+0.12);
+  keys.push(k); keys=normalize(keys);
+  scene.camera.path=keys; selected=keys.length-1;
+  document.getElementById("sceneJson").value=JSON.stringify(scene,null,2);
+  setStatus("已复制关键帧"); redraw();
+};
+document.getElementById("delKey").onclick=()=>{
+  if(keys.length<=2){setStatus("至少保留 2 帧");return;}
+  keys.splice(selected,1); keys=normalize(keys);
+  scene.camera.path=keys; selected=Math.min(selected,keys.length-1);
+  document.getElementById("sceneJson").value=JSON.stringify(scene,null,2);
+  setStatus("已删除关键帧"); redraw();
+};
+document.getElementById("timeRange").oninput=e=>{
+  document.getElementById("timeNum").value=Number(e.target.value).toFixed(2);
+  drawStage(); drawCurves();
+};
+document.getElementById("timeNum").onchange=e=>{
+  const v=Math.max(0,Math.min(1,Number(e.target.value)||0));
+  document.getElementById("timeRange").value=v;
+  e.target.value=v.toFixed(2); drawStage(); drawCurves();
+};
+document.getElementById("play").onclick=e=>{
+  if(playTimer){clearInterval(playTimer);playTimer=null;e.target.textContent="▶ 预览";return;}
+  e.target.textContent="⏸ 暂停";
+  const dur=Number(scene?.camera?.path_duration||3);
+  let start=performance.now();
+  playTimer=setInterval(()=>{
+    const u=((performance.now()-start)/1000/dur)%1;
+    document.getElementById("timeRange").value=u;
+    document.getElementById("timeNum").value=u.toFixed(2);
+    drawStage(); drawCurves();
+  },33);
+};
+bindForm();
+loadScene(JSON.stringify({
+  name:"untitled", camera:{distance:12,height:2,target_y:1.6,fov:42,path_duration:3},
+  entities:[], lights:[]
+}));
+</script>
+</body>
+</html>

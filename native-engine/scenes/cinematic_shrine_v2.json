@@ -1,0 +1,642 @@
+{
+  "name": "cinematic-shrine-v2",
+  "description": "第二版电影场景：数据化运镜 + 圆柱廊柱 + 锥形水晶 + 发光光环",
+  "camera": {
+    "distance": 10.5,
+    "height": 2.0,
+    "target_y": 1.7,
+    "fov": 40.0,
+    "orbit_speed": 0.0,
+    "yaw": 0.0,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -42.0,
+        "distance": 12.0,
+        "height": 2.4,
+        "target_y": 1.75,
+        "fov": 44.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -15.0,
+        "distance": 9.5,
+        "height": 2.1,
+        "target_y": 1.7,
+        "fov": 42.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": 8.0,
+        "distance": 7.699999999999999,
+        "height": 1.9,
+        "target_y": 1.65,
+        "fov": 40.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 22.0,
+        "distance": 6.300000000000001,
+        "height": 2.2,
+        "target_y": 1.6,
+        "fov": 38.0,
+        "easing": "smooth"
+      }
+    ],
+    "path_duration": 3.0,
+    "path_loop": false
+  },
+  "light": {
+    "direction": [
+      -0.6,
+      0.45,
+      0.65
+    ],
+    "color": [
+      1.0,
+      0.72,
+      0.45
+    ],
+    "intensity": 2.6,
+    "sun_disc": 3.0
+  },
+  "fog": {
+    "color": [
+      0.68,
+      0.77,
+      0.84
+    ],
+    "density": 0.018
+  },
+  "post": {
+    "bloom_threshold": 1.6,
+    "bloom_intensity": 0.8,
+    "exposure": 1.15,
+    "fog_density": 0.035,
+    "fog_height_falloff": 0.15,
+    "fog_color": [
+      0.62,
+      0.68,
+      0.78
+    ],
+    "fog_scatter_g": 0.75,
+    "fog_inscatter": 2.2,
+    "fog_start": 3.0,
+    "fog_max_distance": 60.0,
+    "fog_steps": 20,
+    "dof_enabled": true,
+    "dof_focus_distance": 8.5,
+    "dof_aperture": 4.5,
+    "dof_max_coc": 10.0,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.16,
+      0.12,
+      0.2
+    ],
+    "sky_zenith": [
+      0.03,
+      0.04,
+      0.1
+    ],
+    "ambient_sky": [
+      0.14,
+      0.16,
+      0.26
+    ],
+    "ambient_ground": [
+      0.05,
+      0.04,
+      0.06
+    ],
+    "ssr_intensity": 0.45,
+    "ssr_max_roughness": 0.35
+  },
+  "lights": [
+    {
+      "position": [
+        -2.2,
+        1.7,
+        0.6
+      ],
+      "radius": 6.0,
+      "color": [
+        0.25,
+        0.85,
+        1.0
+      ],
+      "intensity": 5.0
+    },
+    {
+      "position": [
+        2.2,
+        1.7,
+        0.6
+      ],
+      "radius": 6.0,
+      "color": [
+        1.0,
+        0.55,
+        0.18
+      ],
+      "intensity": 5.0
+    },
+    {
+      "position": [
+        -1.4,
+        1.5,
+        -3.2
+      ],
+      "radius": 6.0,
+      "color": [
+        0.35,
+        0.75,
+        1.0
+      ],
+      "intensity": 5.0
+    },
+    {
+      "position": [
+        1.4,
+        1.5,
+        -3.2
+      ],
+      "radius": 6.0,
+      "color": [
+        1.0,
+        0.6,
+        0.25
+      ],
+      "intensity": 5.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "size": 30.0,
+      "position": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "color": [
+        0.1,
+        0.12,
+        0.15
+      ],
+      "metallic": 0.0,
+      "roughness": 0.85,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "dais",
+      "shape": "cube",
+      "position": [
+        0,
+        0.25,
+        0
+      ],
+      "scale": [
+        3.2,
+        0.5,
+        2.2
+      ],
+      "color": [
+        0.12,
+        0.13,
+        0.16
+      ],
+      "metallic": 0.0,
+      "roughness": 0.7,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "hero",
+      "shape": "cube",
+      "position": [
+        0,
+        1.55,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/DamagedHelmet/DamagedHelmet.gltf"
+    },
+    {
+      "id": "pillar0",
+      "shape": "cylinder",
+      "position": [
+        -3.2,
+        1.6,
+        1.2
+      ],
+      "scale": [
+        0.55,
+        3.2,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar1",
+      "shape": "cylinder",
+      "position": [
+        3.2,
+        1.6,
+        1.2
+      ],
+      "scale": [
+        0.55,
+        3.2,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar2",
+      "shape": "cylinder",
+      "position": [
+        -2.6,
+        1.3,
+        -2.5
+      ],
+      "scale": [
+        0.55,
+        2.6,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar3",
+      "shape": "cylinder",
+      "position": [
+        2.6,
+        1.3,
+        -2.5
+      ],
+      "scale": [
+        0.55,
+        2.6,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar4",
+      "shape": "cylinder",
+      "position": [
+        -2.0,
+        1.1,
+        -5.5
+      ],
+      "scale": [
+        0.55,
+        2.2,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar5",
+      "shape": "cylinder",
+      "position": [
+        2.0,
+        1.1,
+        -5.5
+      ],
+      "scale": [
+        0.55,
+        2.2,
+        0.55
+      ],
+      "color": [
+        0.3,
+        0.32,
+        0.36
+      ],
+      "metallic": 0.15,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal0",
+      "shape": "cone",
+      "position": [
+        -2.2,
+        1.4,
+        0.6
+      ],
+      "scale": [
+        0.12,
+        1.4,
+        0.12
+      ],
+      "color": [
+        0.25,
+        0.85,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.1,
+      "emissive": 3.5,
+      "spin": 0.4,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal1",
+      "shape": "cone",
+      "position": [
+        2.2,
+        1.4,
+        0.6
+      ],
+      "scale": [
+        0.12,
+        1.4,
+        0.12
+      ],
+      "color": [
+        1.0,
+        0.55,
+        0.18
+      ],
+      "metallic": 0.0,
+      "roughness": 0.1,
+      "emissive": 3.5,
+      "spin": 0.4,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal2",
+      "shape": "cone",
+      "position": [
+        -1.4,
+        1.2,
+        -3.2
+      ],
+      "scale": [
+        0.12,
+        1.4,
+        0.12
+      ],
+      "color": [
+        0.35,
+        0.75,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.1,
+      "emissive": 3.5,
+      "spin": 0.4,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal3",
+      "shape": "cone",
+      "position": [
+        1.4,
+        1.2,
+        -3.2
+      ],
+      "scale": [
+        0.12,
+        1.4,
+        0.12
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.25
+      ],
+      "metallic": 0.0,
+      "roughness": 0.1,
+      "emissive": 3.5,
+      "spin": 0.4,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "frame_l",
+      "shape": "cylinder",
+      "position": [
+        -4.5,
+        2.5,
+        3.5
+      ],
+      "scale": [
+        0.9,
+        5,
+        0.9
+      ],
+      "color": [
+        0.06,
+        0.07,
+        0.1
+      ],
+      "metallic": 0.0,
+      "roughness": 0.8,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "frame_r",
+      "shape": "cylinder",
+      "position": [
+        4.5,
+        2.5,
+        3.5
+      ],
+      "scale": [
+        0.9,
+        5,
+        0.9
+      ],
+      "color": [
+        0.06,
+        0.07,
+        0.1
+      ],
+      "metallic": 0.0,
+      "roughness": 0.8,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "halo",
+      "shape": "torus",
+      "position": [
+        0.0,
+        1.85,
+        -1.35
+      ],
+      "scale": [
+        1.35,
+        1.35,
+        1.35
+      ],
+      "color": [
+        0.22,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.45,
+      "roughness": 0.28,
+      "emissive": 0.9,
+      "spin": 0.0,
+      "rotation": [
+        90.0,
+        0.0,
+        0.0
+      ]
+    }
+  ]
+}

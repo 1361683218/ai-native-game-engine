@@ -21,10 +21,10 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 模块 | 文件 | 说明 |
 |---|---|---|
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
-| 程序化几何 | `src/geometry.rs` | 立方体/平面/球（带 UV） |
+| 程序化几何 | `src/geometry.rs` | 立方体/平面/球/圆柱/圆锥/圆环（带 UV），支持柱廊、尖塔、光环等布景 |
 | **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：accessor/bufferView/纹理/节点变换，不依赖 gltf crate** |
 | 模型资产 | `assets/models/DamagedHelmet/` | Khronos 官方 PBR 测试模型（CC-BY 4.0），15K 顶点/5 张 PBR 纹理 |
-| **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码** |
+| **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
@@ -38,8 +38,10 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 渲染器 | `src/renderer.rs` | 13 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
-| **AI 工具层** | `tools/mcp_server.py` | 12 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
+| **AI 工具层** | `tools/mcp_server.py` | 21 个 MCP 工具，AI 不写 Rust 就能建场景/运镜/渲染/打包 |
 | 场景模型 | `tools/scene_model.py` | Python 侧场景 schema、预设、校验（对齐 Rust scene.rs） |
+| **数据化运镜** | `tools/camera_path.py` | 三次 Hermite 自动切线（UE Sequencer 简化版）+ 5 个运镜预设 + 俯视轨迹 SVG |
+| **可视化编辑器** | `tools/camera_editor.html` | 浏览器里拖动关键帧/看通道曲线/导出 `camera.path`，AI 生成初稿后人工微调 |
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
@@ -78,18 +80,21 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) �
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
 - [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
-- [x] MCP 工具层（12 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] MCP 工具层（21 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
 - [x] glTF 2.0 模型接入（自研解析器 + PBR 纹理采样 + AI add_model 工具）
+- [x] 数据化电影运镜（`camera.path` + UE Sequencer 式三次 Hermite 自动切线 + 5 个语义预设）
+- [x] 可视化关键帧编辑器（浏览器拖帧、曲线预览、导出场景 JSON）
 
 ---
 
 ## AI 工具层（MCP）—— 为 AI 而生
 
-**AI 不写一行 Rust，通过 18 个结构化工具 + 2 个 prompt 调完整引擎**：
+**AI 不写一行 Rust，通过 21 个结构化工具 + 3 个 prompt 调完整引擎**：
 
 ```
 scene_templates → load_template（一键成品场景）→ render（看图+诊断+结构化 patch）
     → patch_scene（批量原子改参）→ preview（试参不污染场景）→ undo（改坏回退）
+    → apply_camera_path（装运镜轨道）→ describe_camera_path（查轨迹）→ render(time=...) 抽查
     → 满意后 launch_window / package(dmg)
 ```
 
@@ -107,6 +112,8 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 | **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
 | `validate` | 校验实体数/形状/字段 |
 | **`render`** | **画面（image content）+ 构图诊断 + `suggested_patch`（可直接喂给 patch_scene）；`preview={...}` 临时试参不改当前场景** |
+| **`camera_path_presets` / `apply_camera_path`** | **5 个运镜预设（绕拍推进/推轨/升降/环绕/硬切），可整轨平移参数；一键装轨道，可 undo** |
+| **`describe_camera_path`** | **关键帧表 + 采样点 + 俯视轨迹 SVG；`time=` 可查任意时刻相机值** |
 | `scene_state` | 场景 JSON + 渲染历史 + 上次诊断 |
 | `launch_window` | 启动原生窗口交互 |
 | `package` | 打包 dmg |
@@ -132,11 +139,28 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 - **无污染预览**：`render(preview={...})` 临时套参渲染，当前场景不动——A/B 测试不用手动记原值
 - **成品模板**：3 个完整场景（不是只有光雾预设），从零起步变成"加载再微调"
 
-另外暴露了 MCP `prompts/list`（`build_scene` / `iterate_scene`），AI 客户端可直接拉取工作流，不只靠工具 description。
+另外暴露了 MCP `prompts/list`（`build_scene` / `iterate_scene` / `cinematic_video`），AI 客户端可直接拉取工作流，不只靠工具 description。
 
-**电影级演示**：`scenes/cinematic_shrine.json` 是一个设计过的场景（暗紫黄昏 + 冷暖晶体 + 柱廊纵深 + 前景画框 + 景深聚焦）。`python3 tools/render_video.py scenes/cinematic_shrine.json output/demo.mp4` 一键生成运镜视频——关键帧相机路径（yaw 绕拍 + 推进 + 抬升）逐帧渲染，ffmpeg 编码 H.264 MP4。场景的 `camera.yaw`、`post.sky_*`、`post.ambient_*` 都可被 AI 用 `patch_scene` 调。
+**数据化运镜（本轮重点）**：以前运镜轨迹写死在 `render_video.py` 的 Python 常量里，AI 改不了、人工也看不见。现在关键帧是场景数据 `camera.path`：
 
-**验证**：26 项 Python 回归全过（含 patch 原子性、undo 往返、preview 不污染、prompts 协议），Rust 5/5。
+```json
+"camera": {
+  "path_duration": 3.0,
+  "path": [
+    {"t": 0,    "yaw": -42, "distance": 12, "height": 2.4, "target_y": 1.75, "fov": 44, "easing": "cubic"},
+    {"t": 0.35, "yaw": -15, "distance": 9.5, "height": 2.1, "target_y": 1.70, "fov": 42, "easing": "cubic"},
+    {"t": 1,    "yaw": 22,  "distance": 6.3, "height": 2.2, "target_y": 1.60, "fov": 38, "easing": "smooth"}
+  ]
+}
+```
+
+插值内核来自 UE5.6 Sequencer 源码：`MovieSceneInterpolation.h:237` 的三次 Hermite、`MovieSceneFloatChannel.cpp:24` 的 `RCIM_Cubic`、`MovieSceneCurveChannelImpl.cpp:604-657` 的 `CalcSmartTangent` 自动切线（极值压平防过冲）。`easing` 支持 `cubic`（默认，最顺）/ `smooth`（零切线）/ `linear` / `hold`（硬切）。**Rust 引擎与 Python 工具共用同一套公式**——`render(time=...)` 和 `render_video.py` 看到的是同一条轨道。
+
+`tools/camera_editor.html` 是配套的浏览器编辑器：载入场景 JSON → 俯视图拖关键帧、看四条通道曲线 → 导出 JSON；AI 先用 `apply_camera_path` 出初稿，人工微调后把 `camera.path` 贴回对话。
+
+**电影级演示**：`scenes/cinematic_shrine_v2.json` 用圆柱廊柱 + 锥形发光水晶 + 竖立光环 + `arc_reveal` 运镜（yaw −42°→+22°，距离 12→6.3）。`python3 tools/render_video.py scenes/cinematic_shrine_v2.json output/demo.mp4 --frames 72 --fps 24` 逐帧离屏渲染后 ffmpeg 编码 H.264 MP4；老场景没有 `camera.path` 时脚本会回退到内置轨道。
+
+**验证**：35 项 Python 回归全过（含运镜插值、预设/覆盖、MCP 工具、patch 原子性、undo 往返、preview 不污染），Rust 6/6。首/中/尾三帧均已抽查，镜头真实推进且主体未穿模。
 
 **仓库卫生**：验收截图只留在本地 `output/`，已从 git 移除并加忽略规则——二进制证据不入库，仓库只放代码、文档和运行必需资产（DamagedHelmet 纹理）。
 

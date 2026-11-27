@@ -12,7 +12,8 @@ pub struct Entity {
     pub position: [f32; 3],
     pub scale: [f32; 3],
     pub size: f32,           // plane 半边长
-    pub radius: f32,         // sphere 半径
+    pub radius: f32,         // sphere / cylinder / cone 半径
+    pub height: f32,         // cylinder / cone 高度（默认 2）
     pub color: [f32; 3],
     pub metallic: f32,
     pub roughness: f32,
@@ -31,6 +32,19 @@ pub struct PointLight {
     pub intensity: f32,
 }
 
+/// 运镜关键帧：t∈[0,1]，其余为相机通道；easing 对齐 UE Sequencer
+/// （cubic=RCIM_Cubic+Auto 切线，smooth=零切线，linear=RCIM_Linear，hold=RCIM_Constant）
+#[derive(Clone, Debug)]
+pub struct CameraKey {
+    pub t: f32,
+    pub yaw: f32,
+    pub distance: f32,
+    pub height: f32,
+    pub target_y: f32,
+    pub fov: f32,
+    pub easing: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub name: String,
@@ -38,6 +52,9 @@ pub struct Scene {
     pub camera_height: f32,
     pub camera_target_y: f32,
     pub camera_yaw: f32,  // 绕 Y 轴角度（度），演示运镜用
+    pub camera_path: Vec<CameraKey>, // 数据化运镜；有值时 Camera::from_scene_at 按 time 求值
+    pub camera_path_duration: f32,
+    pub camera_path_loop: bool,
     pub fov: f32,
     pub orbit_speed: f32,
     pub light_dir: [f32; 3],
@@ -125,6 +142,7 @@ impl Scene {
                     scale: f32_arr(e, "scale", [1.0, 1.0, 1.0]),
                     size: f32_val(e, "size", 10.0),
                     radius: f32_val(e, "radius", 0.8),
+                    height: f32_val(e, "height", 2.0),
                     color: f32_arr(e, "color", [0.8, 0.8, 0.8]),
                     metallic: f32_val(e, "metallic", 0.0),
                     roughness: f32_val(e, "roughness", 0.5),
@@ -136,12 +154,40 @@ impl Scene {
             }
         }
 
+        // 数据化运镜：把关键帧读进来并归一化 t 到 [0,1]（Python 工具层已归一化，这里兜底）
+        let mut camera_path: Vec<CameraKey> = Vec::new();
+        if let Some(arr) = camera.get("path").and_then(Value::as_array) {
+            for (i, k) in arr.iter().enumerate() {
+                camera_path.push(CameraKey {
+                    t: f32_val(k, "t", i as f32 / arr.len().saturating_sub(1).max(1) as f32),
+                    yaw: f32_val(k, "yaw", 0.0),
+                    distance: f32_val(k, "distance", 10.0),
+                    height: f32_val(k, "height", 2.0),
+                    target_y: f32_val(k, "target_y", 1.5),
+                    fov: f32_val(k, "fov", 45.0),
+                    easing: k.get("easing").and_then(Value::as_str)
+                        .unwrap_or("cubic").to_string(),
+                });
+            }
+            camera_path.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+            if camera_path.len() >= 2 {
+                let t0 = camera_path[0].t;
+                let span = (camera_path[camera_path.len() - 1].t - t0).max(1e-6);
+                for k in &mut camera_path {
+                    k.t = (k.t - t0) / span;
+                }
+            }
+        }
+
         Ok(Self {
             name: root.get("name").and_then(Value::as_str).unwrap_or("scene").to_string(),
             camera_distance: f32_val(&camera, "distance", 13.0),
             camera_height: f32_val(&camera, "height", 6.0),
             camera_target_y: f32_val(&camera, "target_y", 2.0),
             camera_yaw: f32_val(&camera, "yaw", 0.0),
+            camera_path,
+            camera_path_duration: f32_val(&camera, "path_duration", 3.0).max(0.001),
+            camera_path_loop: camera.get("path_loop").and_then(Value::as_bool).unwrap_or(false),
             fov: f32_val(&camera, "fov", 50.0),
             orbit_speed: f32_val(&camera, "orbit_speed", 0.0),
             light_dir: f32_arr(&light, "direction", [0.5, 0.85, 0.3]),
@@ -193,5 +239,55 @@ impl Scene {
                 }).take(4).collect()).unwrap_or_default(),
             entities,
         })
+    }
+
+    /// 按 time 采样运镜轨道，返回 (yaw°, distance, height, target_y, fov)。
+    /// 无轨道返回 None。插值与 tools/camera_path.py 保持一致：
+    /// cubic = 自动切线三次 Hermite（UE 默认），smooth = 零切线，linear / hold。
+    pub fn sample_camera_path(&self, time: f32) -> Option<(f32, f32, f32, f32, f32)> {
+        let keys = &self.camera_path;
+        if keys.len() < 2 { return None; }
+        let mut u = time / self.camera_path_duration;
+        if self.camera_path_loop { u = u.rem_euclid(1.0); }
+        let u = u.clamp(0.0, 1.0);
+        let mut idx = 0usize;
+        for i in 0..keys.len() - 1 {
+            if u <= keys[i + 1].t { idx = i; break; }
+            idx = i;
+        }
+        let a = &keys[idx];
+        let b = &keys[(idx + 1).min(keys.len() - 1)];
+        let dt = (b.t - a.t).max(1e-5);
+        let x = ((u - a.t) / dt).clamp(0.0, 1.0);
+        let ch = |k: &CameraKey, name: &str| match name {
+            "yaw" => k.yaw, "distance" => k.distance, "height" => k.height,
+            "target_y" => k.target_y, _ => k.fov,
+        };
+        let tangent = |i: usize, name: &str| -> f32 {
+            let n = keys.len();
+            if i == 0 { return (ch(&keys[1], name) - ch(&keys[0], name)) / (keys[1].t - keys[0].t).max(1e-5); }
+            if i == n - 1 { return (ch(&keys[n-1], name) - ch(&keys[n-2], name)) / (keys[n-1].t - keys[n-2].t).max(1e-5); }
+            let (p, c, q) = (ch(&keys[i-1], name), ch(&keys[i], name), ch(&keys[i+1], name));
+            if (c > p && c > q) || (c < p && c < q) { return 0.0; } // UE ClampTangent：极值压平
+            let dp = (c - p) / (keys[i].t - keys[i-1].t).max(1e-5);
+            let dq = (q - c) / (keys[i+1].t - keys[i].t).max(1e-5);
+            if dp * dq <= 0.0 { 0.0 } else { 2.0 * dp * dq / (dp + dq) }
+        };
+        let hermite = |p0: f32, m0: f32, p1: f32, m1: f32, x: f32, dt: f32| -> f32 {
+            let (x2, x3) = (x * x, x * x * x);
+            (2.0*x3 - 3.0*x2 + 1.0) * p0 + (x3 - 2.0*x2 + x) * dt * m0
+                + (-2.0*x3 + 3.0*x2) * p1 + (x3 - x2) * dt * m1
+        };
+        let mut out = [0.0f32; 5];
+        for (j, name) in ["yaw", "distance", "height", "target_y", "fov"].iter().enumerate() {
+            let (p0, p1) = (ch(a, name), ch(b, name));
+            out[j] = match a.easing.as_str() {
+                "hold" => p0,
+                "linear" => p0 + (p1 - p0) * x,
+                "smooth" => p0 + (p1 - p0) * (x * x * (3.0 - 2.0 * x)),
+                _ => hermite(p0, tangent(idx, name), p1, tangent(idx + 1, name), x, dt),
+            };
+        }
+        Some((out[0], out[1], out[2], out[3], out[4]))
     }
 }

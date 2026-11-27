@@ -2,7 +2,7 @@
 //! 支持两种输出：离屏纹理（截图自测）与窗口 surface（交互）。
 //! pass 链：ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap。
 
-use crate::geometry::{cube, plane, sphere, Vertex};
+use crate::geometry::{cone, cube, cylinder, plane, sphere, torus, Vertex};
 use crate::gltf;
 use crate::math::{Mat4, Vec3};
 use crate::scene::Scene;
@@ -203,6 +203,18 @@ impl Camera {
             distance: scene.camera_distance,
             target: Vec3::new(0.0, scene.camera_target_y, 0.0),
             fov: scene.fov,
+        }
+    }
+    /// 场景带 camera.path 时按 time 求值运镜；否则退回静态相机。
+    pub fn from_scene_at(scene: &Scene, time: f32) -> Self {
+        if let Some((yaw, distance, height, target_y, fov)) = scene.sample_camera_path(time) {
+            let pitch = (height / distance.max(0.01)).atan().clamp(0.05, 1.2);
+            Self {
+                yaw: yaw.to_radians(), pitch, distance,
+                target: Vec3::new(0.0, target_y, 0.0), fov,
+            }
+        } else {
+            Self::from_scene(scene)
         }
     }
     pub fn reset(&mut self, scene: &Scene) {
@@ -1187,6 +1199,9 @@ impl Renderer {
 
         let cube_data = cube();
         let sphere_data = sphere(1.0, 32, 24);
+        let cylinder_data = cylinder(1.0, 2.0, 32);
+        let cone_data = cone(1.0, 2.0, 32);
+        let torus_data = torus(1.0, 0.3, 40, 12);
         let meshes: Vec<Mesh> = scene.entities.iter().map(|e| {
             // 1. 几何：glTF 模型 or 程序化
             let (v, idx, model_transform, use_tex, mut textures, mat) = if let Some(model_path) = &e.model {
@@ -1204,6 +1219,17 @@ impl Renderer {
                 let (vv, ii) = match e.shape.as_str() {
                     "plane" => plane(e.size),
                     "sphere" => sphere_data.clone(),
+                    "cylinder" => if e.radius == 1.0 && e.height == 2.0 {
+                        cylinder_data.clone()
+                    } else {
+                        cylinder(e.radius, e.height, 32)
+                    },
+                    "cone" => if e.radius == 1.0 && e.height == 2.0 {
+                        cone_data.clone()
+                    } else {
+                        cone(e.radius, e.height, 32)
+                    },
+                    "torus" => torus_data.clone(),
                     _ => cube_data.clone(),
                 };
                 (vv, ii, Mat4::identity(), false, Vec::new(), None)
@@ -1713,8 +1739,11 @@ impl Renderer {
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
     pub fn render(&mut self, final_view: &wgpu::TextureView, time: f32) {
-        // 场景可选自动环绕（orbit_speed > 0 时生效；用户拖拽仍可叠加）
-        if self.scene.orbit_speed != 0.0 {
+        // 运镜优先级：数据化关键帧轨道 > 自动环绕 > 静态相机
+        // 有 path 时每帧按 time 重建相机（电影回放，用户拖拽不参与）
+        if !self.scene.camera_path.is_empty() {
+            self.camera = Camera::from_scene_at(&self.scene, time);
+        } else if self.scene.orbit_speed != 0.0 {
             self.camera.yaw += self.scene.orbit_speed * 0.016;
         }
         // TAA jitter：Halton(2/3) ∈ [-0.5,0.5] 像素，换算成 NDC 偏移要 ×2/分辨率
@@ -2035,6 +2064,7 @@ mod tests {
         let scene = crate::scene::Scene {
             name: "test".into(),
             camera_distance: 20.0, camera_height: 8.0, camera_target_y: 3.0, camera_yaw: 0.0,
+            camera_path: vec![], camera_path_duration: 3.0, camera_path_loop: false,
             fov: 60.0, orbit_speed: 0.0,
             light_dir: [0.5, 0.85, 0.3], light_color: [1.0; 3], light_intensity: 4.0,
             sun_disc: 1.0, fog_color: [0.7; 3], fog_density: 0.02,
