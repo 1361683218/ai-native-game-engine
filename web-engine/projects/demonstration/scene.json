@@ -1,0 +1,16 @@
+{
+  "title": "雾锁山门",
+  "atmosphere": "mist-mountain",
+  "terrain": "rolling-hills",
+  "water": "mountain-lake",
+  "foliage": ["wind-grass", "pine-forest"],
+  "postfx": "cinematic",
+  "feel": "action",
+  "clearRadius": 12,
+  "goal": "穿过云雾山谷，寻找山门",
+  "controls": "WASD 移动 · 鼠标拖动转视角 · 空格跳跃",
+  "entities": [
+    { "id": "player", "shape": "humanoid", "color": "#c8a070", "x": 0, "y": 3, "z": 8 },
+    { "id": "goal_orb", "shape": "orb", "color": "#ffd9a0", "x": 12, "y": 6, "z": -14, "radius": 1.2 }
+  ]
+}

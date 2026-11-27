@@ -15,3 +15,9 @@ Cargo.lock
 # 编辑器 / 系统
 .DS_Store
 *.swp
+
+# Node / Web Engine
+web-engine/node_modules/
+web-engine/package-lock.json
+web-engine/tools/_probe.mjs
+web-engine/vendor/
