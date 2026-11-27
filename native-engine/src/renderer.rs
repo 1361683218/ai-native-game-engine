@@ -145,6 +145,17 @@ struct Mesh {
     base_color_factor: [f32; 4],     // glTF pbrMetallicRoughness 因子
     metallic_factor: f32,
     roughness_factor: f32,
+    // 骨骼动画：模型数据缓存（每帧 CPU 蒙皮后写回 vertex_buffer）
+    anim: Option<AnimState>,
+}
+
+struct AnimState {
+    model: crate::gltf::Model,
+    sub_index: usize,
+    anim_index: usize,
+    duration: f32,
+    speed: f32,
+    last_time: f32,
 }
 
 /// 从图片文件加载为 wgpu 纹理（sRGB 色彩空间）
@@ -1225,33 +1236,48 @@ impl Renderer {
         // 一个场景实体可能展开为多个 GPU mesh（glTF 多 primitive / 节点层级）。
         // 每个 mesh 独占 uniform slot，绘制时按 mesh 索引取 slot。
         let meshes: Vec<Mesh> = scene.entities.iter().enumerate().flat_map(|(entity_index, e)| {
-            // 每个 part = (顶点, 索引, 节点变换, glTF 材质因子)
-            let parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>)> =
+            // 每个 part = (顶点, 索引, 节点变换, glTF 材质因子, 动画状态)
+            let parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>, Option<AnimState>)> =
                 if let Some(model_path) = &e.model {
                     match gltf::load_model(Path::new(model_path)) {
                         Ok(m) => {
                             let total: usize = m.submeshes.iter().map(|s| s.indices.len() / 3).sum();
                             let verts: usize = m.submeshes.iter().map(|s| s.vertices.len()).sum();
-                            println!("加载 glTF 模型 {}: {} submesh / {} 顶点 / {} 三角形",
-                                m.name, m.submeshes.len(), verts, total);
+                            println!("加载 glTF 模型 {}: {} submesh / {} 顶点 / {} 三角形{}",
+                                m.name, m.submeshes.len(), verts, total,
+                                if m.is_skinned { " [骨骼动画]" } else { "" });
+                            let skinned = m.is_skinned;
+                            let animations = m.animations.clone();
+                            let model_for_anim = m.clone(); // into_iter 会消耗 m，动画需保留完整模型
                             m.submeshes.into_iter().enumerate()
                                 .filter(|(pi, _)| e.primitive.map(|p| p == *pi).unwrap_or(true))
-                                .map(|(_, sm)| {
+                                .map(|(sub_index, sm)| {
                                     let mat = sm.material;
                                     // 模块化资产：忽略 glTF 展示布局的平移/旋转，按场景位置重新摆位
                                     let transform = if e.ignore_node_transform {
                                         Mat4::identity()
                                     } else { sm.transform };
+                                    // 场景可指定 animation（名字或序号），默认取第一个
+                                    let anim_index = e.animation.as_ref()
+                                        .and_then(|name| animations.iter().position(|a| &a.name == name))
+                                        .unwrap_or(0);
+                                    let anim = if skinned && !animations.is_empty() {
+                                        Some(AnimState {
+                                            model: model_for_anim.clone(), sub_index, anim_index,
+                                            duration: animations[anim_index].duration,
+                                            speed: e.animation_speed, last_time: -1.0,
+                                        })
+                                    } else { None };
                                     (sm.vertices, sm.indices, transform,
                                      mat.base_color_factor, mat.metallic_factor, mat.roughness_factor,
-                                     Some(mat))
+                                     Some(mat), anim)
                                 }).collect()
                         }
                         Err(err) => {
                             eprintln!("glTF 加载失败 {}: {}（退回立方体）", model_path, err);
                             vec![(cube_data.0.clone(),
                                   cube_data.1.iter().map(|&x| x as u32).collect(),
-                                  Mat4::identity(), [1.0; 4], 0.0, 0.5, None)]
+                                  Mat4::identity(), [1.0; 4], 0.0, 0.5, None, None)]
                         }
                     }
                 } else {
@@ -1268,10 +1294,10 @@ impl Renderer {
                         _ => cube_data.clone(),
                     };
                     vec![(vv, ii.into_iter().map(|x| x as u32).collect(),
-                          Mat4::identity(), [1.0; 4], e.metallic, e.roughness, None)]
+                          Mat4::identity(), [1.0; 4], e.metallic, e.roughness, None, None)]
                 };
 
-            parts.into_iter().filter_map(|(v, idx, model_transform, bcf, mf, rf, mat)| {
+            parts.into_iter().filter_map(|(v, idx, model_transform, bcf, mf, rf, mat, anim)| {
                 if idx.is_empty() { return None; }
                 let model_dir = e.model.as_ref()
                     .map(|p| Path::new(p).parent().unwrap_or(Path::new(".")).to_path_buf());
@@ -1325,7 +1351,8 @@ impl Renderer {
                 });
                 Some(Mesh {
                     vertex_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Vertex Buffer"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX,
+                        label: Some("Vertex Buffer"), contents: bytemuck::cast_slice(&v),
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     }),
                     index_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("Index Buffer"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX,
@@ -1333,7 +1360,7 @@ impl Renderer {
                     index_count: idx.len() as u32,
                     pbr_bind_group: bg, _textures: textures, use_textures: use_tex,
                     model_transform, entity_index, base_color_factor: bcf,
-                    metallic_factor: mf, roughness_factor: rf,
+                    metallic_factor: mf, roughness_factor: rf, anim,
                 })
             }).collect::<Vec<_>>()
         }).collect();
@@ -1655,6 +1682,29 @@ impl Renderer {
 
     /// 更新所有 uniform（相机变化时每帧调用）
     fn update_uniforms(&mut self, time: f32, jitter: (f32, f32)) {
+        // CPU 骨骼蒙皮：按播放时间采样关键帧 → 变形顶点 → 写回 GPU buffer。
+        // 只在时间变化时重算（静态帧渲染同一 time 会跳过）。
+        for mesh in self.meshes.iter_mut() {
+            let (ai, si, spd, dur, last) = match &mesh.anim {
+                Some(a) => (a.anim_index, a.sub_index, a.speed, a.duration, a.last_time),
+                None => continue,
+            };
+            let t = if dur > 0.0 { (time * spd) % dur } else { 0.0 };
+            if (t - last).abs() <= 1e-5 { continue; }
+            let vertices = {
+                let a = mesh.anim.as_ref().unwrap();
+                let sub = a.model.submeshes.get(si);
+                match sub {
+                    Some(s) => crate::gltf::skin_vertices(&a.model, s, ai, t).ok(),
+                    None => None,
+                }
+            };
+            if let Some(v) = vertices {
+                self.queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(&v));
+                if let Some(a) = mesh.anim.as_mut() { a.last_time = t; }
+            }
+        }
+
         let (eye, _forward, _right, _up) = self.camera.basis();
         let aspect = self.targets.width as f32 / self.targets.height as f32;
         let proj = Mat4::perspective(self.camera.fov.to_radians(), aspect, 0.1, 100.0);

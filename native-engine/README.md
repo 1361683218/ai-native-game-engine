@@ -22,8 +22,8 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 |---|---|---|
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
 | 程序化几何 | `src/geometry.rs` | 立方体/平面/球/圆柱/圆锥/圆环（带 UV），支持柱廊、尖塔、光环等布景 |
-| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：多 buffer / 多 mesh / 多 primitive / 节点层级 TRS / 逐材质纹理，不依赖 gltf crate；u16/u32 索引统一升 u32** |
-| 模型资产 | `assets/models/` | **6 个 PBR 模型 + 1 套 CC0 建筑模块**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet / FortModule），纹理压到 1024px，每个目录附 `LICENSE.txt` |
+| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：多 buffer / 多 mesh / 多 primitive / 节点层级 TRS / 逐材质纹理 / **骨骼动画（JOINTS_0/WEIGHTS_0 + skin + animation 关键帧）**，不依赖 gltf crate；u16/u32 索引统一升 u32；无 NORMAL 时自动算法线** |
+| 模型资产 | `assets/models/` | **7 个 PBR 模型 + 1 套建筑模块**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet / **Fox 骨骼动画** / FortModule），纹理压到 1024px，每个目录附 `LICENSE.txt` |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样；正交范围按场景尺寸自适应（大场景不再截断） |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
@@ -181,7 +181,9 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 **程序化几何贴图**：实体新增 `texture` 字段（路径相对项目根），plane 的 UV 按每 10m 一块重复，城堡地面因此铺上了同资产的石砖贴图，不再是一块纯灰平面。注意雾参数必须从 `scene.fog` 读（`start` / `max_distance` / `scatter_g` / `inscatter`），写进 `post` 会被 `scene.rs` 静默忽略——这条坑已踩过。阴影正交范围改为按场景实体自适应，固定 ±12m 会在大场景上产生锯齿状阴影边界。
 
-**验证**：Python 46/46（含大场景拼装、地面贴图、HDRI 资产与场景开关）、Rust 7/7（含全量模型解析与索引越界回归）。神殿演示 120 帧/24fps/960×540/1.3MB，特写帧头盔完整入画、HDRI 高光流动、体积光可见；旧资产陈列馆回归正常（未被 HDRI 改变默认外观）。33 张模型纹理全部校验通过。
+**骨骼动画**：`assets/models/Fox/` 是 Khronos 官方的带蒙皮模型（24 骨骼 / 1728 顶点 / 三段动画 Survey·Walk·Run，CC0 + CC-BY 混合授权见 `LICENSE.txt`）。场景实体加 `animation`（动画名）与 `animation_speed` 字段即可播放：`scenes/fox-run.json` 用低机位侧移运镜拍狐狸在月夜石台上奔跑，`python3 tools/make_fox_demo.py` 生成，`render_video.py` 出片。实现走 **CPU 蒙皮**——1728 顶点每帧变换成本可忽略，因此不用改 Vertex 结构、shader stride 或 uniform：解析器读出 JOINTS_0/WEIGHTS_0、inverseBindMatrices 与关键帧，四元数 slerp 采样后逐顶点混合，写回 vertex buffer。固定机位三帧对比证实动画独立生效（狐狸区域像素差 5~9），不是相机运动的假象。
+
+**验证**：Python 48/48（含大场景拼装、地面贴图、HDRI 资产与场景开关、骨骼动画字段）、Rust 8/8（含 Fox 蒙皮解析与顶点变换回归、全量模型解析与索引越界）。神殿演示 120 帧/24fps/960×540/1.3MB，狐狸动画演示同为 120 帧/24fps/0.9MB；旧资产陈列馆回归正常。33 张模型纹理全部校验通过。
 
 **授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 

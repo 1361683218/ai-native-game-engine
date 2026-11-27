@@ -34,6 +34,51 @@ impl Default for ModelMaterial {
     }
 }
 
+/// 骨骼动画：一个动画通道（目标节点 + 属性 + 关键帧）
+#[derive(Clone, Debug)]
+pub struct AnimChannel {
+    pub node: usize,
+    pub path: String,          // translation / rotation / scale
+    pub times: Vec<f32>,
+    pub values: Vec<[f32; 4]>, // 每个关键帧的 T(xyz)/R(xyzw)/S(xyz)
+}
+
+#[derive(Clone, Debug)]
+pub struct Animation {
+    pub name: String,
+    pub channels: Vec<AnimChannel>,
+    pub duration: f32,
+}
+
+/// 蒙皮数据：joint 节点索引 + 绑定逆矩阵
+#[derive(Clone, Debug)]
+pub struct Skin {
+    pub joints: Vec<usize>,
+    pub inverse_bind: Vec<Mat4>,
+}
+
+/// 节点本地 TRS（动画播放时逐帧覆盖并重算层级矩阵）
+#[derive(Clone, Debug)]
+pub struct AnimNode {
+    pub parent: Option<usize>,
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+    pub children: Vec<usize>,
+}
+
+impl Default for AnimNode {
+    fn default() -> Self {
+        Self {
+            parent: None,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            children: Vec::new(),
+        }
+    }
+}
+
 /// 一个 glTF primitive = 一次 draw call
 #[derive(Clone, Debug)]
 pub struct SubMesh {
@@ -41,6 +86,11 @@ pub struct SubMesh {
     pub indices: Vec<u32>,
     pub transform: Mat4,       // 节点层级累计变换（含父节点）
     pub material: ModelMaterial,
+    // 蒙皮：每顶点 4 个骨骼索引 + 权重（空 = 静态网格）
+    pub joints: Vec<[u32; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    pub skin: Option<Skin>,
+    pub mesh_node: usize,      // 该 primitive 所属节点（用于选骨骼矩阵）
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +103,10 @@ pub struct Model {
     #[allow(dead_code)] // 兼容视图：submesh 自带 transform
     pub transform: Mat4,
     pub material: ModelMaterial,
+    // 动画数据（静态模型为空）
+    pub animations: Vec<Animation>,
+    pub nodes: Vec<AnimNode>,
+    pub is_skinned: bool,
 }
 
 /// 从 .gltf 文件加载模型（同目录找 .bin 和图片）
@@ -107,15 +161,95 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
         }).collect())
         .unwrap_or_default();
 
-    // 3. 遍历场景节点层级，累计变换；每个 primitive 生成一个 submesh
-    let mesh_values = root.get("meshes").and_then(Value::as_array);
+    // 3a. 解析节点层级 / Skin / Animation（供 CPU 蒙皮逐帧计算）
     let node_values = root.get("nodes").and_then(Value::as_array);
+    let mut anim_nodes: Vec<AnimNode> = node_values
+        .map(|ns| ns.iter().map(|n| {
+            let mut an = AnimNode::default();
+            if let Some(t) = n.get("translation").and_then(Value::as_array) {
+                an.translation = [0, 1, 2].map(|i| t.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32);
+            }
+            if let Some(r) = n.get("rotation").and_then(Value::as_array) {
+                an.rotation = [0, 1, 2, 3].map(|i| r.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32);
+            }
+            if let Some(s) = n.get("scale").and_then(Value::as_array) {
+                an.scale = [0, 1, 2].map(|i| s.get(i).and_then(Value::as_f64).unwrap_or(1.0) as f32);
+            }
+            an
+        }).collect()).unwrap_or_default();
+    // 建立 parent / children
+    if let Some(ns) = node_values {
+        for (i, n) in ns.iter().enumerate() {
+            if let Some(children) = n.get("children").and_then(Value::as_array) {
+                for c in children.iter().filter_map(Value::as_u64) {
+                    let c = c as usize;
+                    if c < anim_nodes.len() {
+                        anim_nodes[c].parent = Some(i);
+                        anim_nodes[i].children.push(c);
+                    }
+                }
+            }
+        }
+    }
+
+    // Skin：joints + inverseBindMatrices
+    let skins: Vec<Skin> = root.get("skins").and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|sk| {
+            let joints: Vec<usize> = sk.get("joints").and_then(Value::as_array)?
+                .iter().filter_map(Value::as_u64).map(|x| x as usize).collect();
+            let ib_idx = sk.get("inverseBindMatrices").and_then(Value::as_u64)? as usize;
+            let (data, nc) = read_accessor(accessors, views, &buffers, ib_idx).ok()?;
+            if nc != 16 { return None; }
+            let inverse_bind = data.chunks(16).map(|m| {
+                let mut mat = Mat4::identity();
+                for i in 0..16 { mat.cols[i/4][i%4] = m[i]; }
+                mat
+            }).collect();
+            Some(Skin { joints, inverse_bind })
+        }).collect()).unwrap_or_default();
+
+    // Animation：每个 channel 的 times + values
+    let animations: Vec<Animation> = root.get("animations").and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|anim| {
+            let samplers = anim.get("samplers").and_then(Value::as_array)?;
+            let mut channels = Vec::new();
+            let mut duration = 0.0f32;
+            for ch in anim.get("channels").and_then(Value::as_array)? {
+                let si = ch.get("sampler").and_then(Value::as_u64)? as usize;
+                let sampler = samplers.get(si)?;
+                let input = sampler.get("input").and_then(Value::as_u64)? as usize;
+                let output = sampler.get("output").and_then(Value::as_u64)? as usize;
+                let (times_data, tnc) = read_accessor(accessors, views, &buffers, input).ok()?;
+                if tnc != 1 { continue; }
+                let times: Vec<f32> = times_data;
+                let (vals, vnc) = read_accessor(accessors, views, &buffers, output).ok()?;
+                if vnc != 4 { continue; } // Fox 的 rotation 是 VEC4；本演示只处理 rotation
+                duration = duration.max(times.last().copied().unwrap_or(0.0));
+                let path = ch.get("target").and_then(Value::as_object)
+                    .and_then(|t| t.get("path")).and_then(Value::as_str).unwrap_or("").to_string();
+                let node = ch.get("target").and_then(Value::as_object)
+                    .and_then(|t| t.get("node")).and_then(Value::as_u64).unwrap_or(0) as usize;
+                channels.push(AnimChannel {
+                    node, path, times: times.clone(),
+                    values: vals.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
+                });
+            }
+            if channels.is_empty() { return None; }
+            Some(Animation {
+                name: anim.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                channels, duration,
+            })
+        }).collect()).unwrap_or_default();
+
+    // 3b. 遍历场景节点层级，累计变换；每个 primitive 生成一个 submesh
+    let mesh_values = root.get("meshes").and_then(Value::as_array);
     let mut submeshes: Vec<SubMesh> = Vec::new();
 
     fn visit_node(
         node_idx: usize, parent: Mat4, out: &mut Vec<SubMesh>,
         node_values: Option<&Vec<Value>>, mesh_values: Option<&Vec<Value>>,
         accessors: &[Value], views: &[Value], buffers: &[Vec<u8>], materials: &[ModelMaterial],
+        skins: &[Skin],
     ) -> Result<(), String> {
         let nodes = node_values.ok_or("glTF 缺少 nodes")?;
         let node = nodes.get(node_idx).ok_or(format!("节点 {} 不存在", node_idx))?;
@@ -127,7 +261,7 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
             if let Some(prims) = mesh.get("primitives").and_then(Value::as_array) {
                 for (pi, prim) in prims.iter().enumerate() {
                     match parse_primitive(prim, accessors, views, buffers) {
-                        Ok((vertices, indices, has_uv)) => {
+                        Ok((vertices, indices, has_uv, joints, weights)) => {
                             if vertices.is_empty() || indices.is_empty() { continue; }
                             if let Some(&bad) = indices.iter().find(|&&i| i as usize >= vertices.len()) {
                                 return Err(format!("primitive {}/{} 索引 {} 越界（顶点 {}）", mesh_idx, pi, bad, vertices.len()));
@@ -135,7 +269,12 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
                             let mat_idx = prim.get("material").and_then(Value::as_u64).unwrap_or(0) as usize;
                             let mut material = materials.get(mat_idx).cloned().unwrap_or_default();
                             material.has_uv = has_uv;
-                            out.push(SubMesh { vertices, indices, transform: world, material });
+                            let skin = node.get("skin").and_then(Value::as_u64)
+                                .and_then(|i| skins.get(i as usize)).cloned();
+                            out.push(SubMesh {
+                                vertices, indices, transform: world, material,
+                                joints, weights, skin, mesh_node: node_idx,
+                            });
                         }
                         Err(e) => eprintln!("跳过 primitive {}/{}: {}", mesh_idx, pi, e),
                     }
@@ -144,7 +283,7 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
         }
         if let Some(children) = node.get("children").and_then(Value::as_array) {
             for c in children.iter().filter_map(Value::as_u64) {
-                visit_node(c as usize, world, out, node_values, mesh_values, accessors, views, buffers, materials)?;
+                visit_node(c as usize, world, out, node_values, mesh_values, accessors, views, buffers, materials, skins)?;
             }
         }
         Ok(())
@@ -156,10 +295,11 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
         .unwrap_or_else(|| (0..node_values.map(|n| n.len()).unwrap_or(0)).collect());
     for r in roots {
         visit_node(r, Mat4::identity(), &mut submeshes,
-            node_values, mesh_values, accessors, views, &buffers, &materials)?;
+            node_values, mesh_values, accessors, views, &buffers, &materials, &skins)?;
     }
     if submeshes.is_empty() { return Err("glTF 没有可渲染的 primitive".to_string()); }
 
+    let is_skinned = submeshes.iter().any(|s| !s.joints.is_empty() && s.skin.is_some());
     let compat = submeshes[0].clone(); // 先克隆兼容视图，避免借用与 move 冲突
     Ok(Model {
         name: gltf_path.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string(),
@@ -168,6 +308,9 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
         indices: compat.indices,
         transform: compat.transform,
         material: compat.material,
+        animations,
+        nodes: anim_nodes,
+        is_skinned,
     })
 }
 
@@ -230,7 +373,7 @@ fn node_transform(node: &Value) -> Result<Mat4, String> {
 
 fn parse_primitive(
     prim: &Value, accessors: &[Value], views: &[Value], buffers: &[Vec<u8>],
-) -> Result<(Vec<Vertex>, Vec<u32>, bool), String> {
+) -> Result<(Vec<Vertex>, Vec<u32>, bool, Vec<[u32; 4]>, Vec<[f32; 4]>), String> {
     let attrs = prim.get("attributes").and_then(Value::as_object)
         .ok_or("primitive 缺少 attributes")?;
     let pos_i = attrs.get("POSITION").and_then(Value::as_u64).ok_or("缺少 POSITION")? as usize;
@@ -256,7 +399,48 @@ fn parse_primitive(
     let vertices: Vec<Vertex> = positions.iter().zip(normals.iter()).zip(uvs.iter())
         .map(|((p, n), uv)| Vertex { position: *p, normal: *n, uv: *uv })
         .collect();
-    Ok((vertices, indices, uv_i.is_some()))
+
+    // 蒙皮属性：JOINTS_0（u8/u16）+ WEIGHTS_0（f32）
+    let joints = match attrs.get("JOINTS_0").and_then(Value::as_u64) {
+        Some(i) => {
+            let (data, nc) = read_accessor(accessors, views, buffers, i as usize)?;
+            if nc != 4 { return Err("JOINTS_0 不是 VEC4".to_string()); }
+            data.chunks(4).map(|c| [c[0] as u32, c[1] as u32, c[2] as u32, c[3] as u32]).collect()
+        }
+        None => Vec::new(),
+    };
+    let weights = match attrs.get("WEIGHTS_0").and_then(Value::as_u64) {
+        Some(i) => {
+            let (data, nc) = read_accessor(accessors, views, buffers, i as usize)?;
+            if nc != 4 { return Err("WEIGHTS_0 不是 VEC4".to_string()); }
+            data.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
+        }
+        None => Vec::new(),
+    };
+    // 无 NORMAL 时按三角形面法线累加计算（Fox 无此属性）
+    let vertices = if nrm_i.is_none() {
+        let mut computed = vec![[0.0f32, 0.0, 0.0]; vertices.len()];
+        for tri in indices.chunks(3) {
+            if tri.len() != 3 { continue; }
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if a >= vertices.len() || b >= vertices.len() || c >= vertices.len() { continue; }
+            let p0 = vertices[a].position; let p1 = vertices[b].position; let p2 = vertices[c].position;
+            let u = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+            let v = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+            let n = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+            for vi in [a, b, c] {
+                for k in 0..3 { computed[vi][k] += n[k]; }
+            }
+        }
+        vertices.into_iter().zip(computed.iter())
+            .map(|(mut vtx, n)| {
+                let len = (n[0]*n[0]+n[1]*n[1]+n[2]*n[2]).sqrt();
+                vtx.normal = if len > 1e-6 { [n[0]/len, n[1]/len, n[2]/len] } else { [0.0, 1.0, 0.0] };
+                vtx
+            }).collect()
+    } else { vertices };
+
+    Ok((vertices, indices, uv_i.is_some(), joints, weights))
 }
 
 fn quat_to_mat4(x: f32, y: f32, z: f32, w: f32) -> Mat4 {
@@ -385,6 +569,126 @@ fn decode_base64(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// 四元数 slerp（Frank Slootweg / Unity 风格最短路径）
+fn quat_slerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let mut dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
+    let mut bb = b;
+    if dot < 0.0 { for i in 0..4 { bb[i] = -bb[i]; } dot = -dot; }
+    if dot > 0.9995 {
+        let mut r = [0.0; 4];
+        for i in 0..4 { r[i] = a[i] + t * (bb[i] - a[i]); }
+        let n = (r[0]*r[0]+r[1]*r[1]+r[2]*r[2]+r[3]*r[3]).sqrt();
+        return if n > 1e-6 { [r[0]/n, r[1]/n, r[2]/n, r[3]/n] } else { a };
+    }
+    let theta = dot.acos();
+    let sin_theta = theta.sin();
+    let wa = ((1.0 - t) * theta).sin() / sin_theta;
+    let wb = (t * theta).sin() / sin_theta;
+    let mut r = [0.0; 4];
+    for i in 0..4 { r[i] = a[i]*wa + bb[i]*wb; }
+    r
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]
+}
+
+/// 在动画通道的关键帧中采样（线性/slerp）
+fn sample_channel(ch: &AnimChannel, time: f32, out: &mut AnimNode) {
+    if ch.times.is_empty() || ch.values.is_empty() { return; }
+    let t = time.max(ch.times[0]).min(*ch.times.last().unwrap());
+    let mut hi = 1usize;
+    while hi < ch.times.len() && ch.times[hi] < t { hi += 1; }
+    if hi >= ch.times.len() { hi = ch.times.len() - 1; }
+    let lo = hi - 1;
+    let span = (ch.times[hi] - ch.times[lo]).max(1e-6);
+    let u = ((t - ch.times[lo]) / span).clamp(0.0, 1.0);
+    let a = ch.values[lo]; let b = ch.values[hi];
+    match ch.path.as_str() {
+        "rotation" => out.rotation = quat_slerp(a, b, u),
+        "translation" => out.translation = lerp3([a[0],a[1],a[2]], [b[0],b[1],b[2]], u),
+        "scale" => out.scale = lerp3([a[0],a[1],a[2]], [b[0],b[1],b[2]], u),
+        _ => {}
+    }
+}
+
+/// 从节点本地 TRS 构造矩阵（平移 × 旋转 × 缩放）
+fn trs_mat(n: &AnimNode) -> Mat4 {
+    let mut m = quat_to_mat4(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]);
+    m.cols[0][0] *= n.scale[0]; m.cols[0][1] *= n.scale[0]; m.cols[0][2] *= n.scale[0];
+    m.cols[1][0] *= n.scale[1]; m.cols[1][1] *= n.scale[1]; m.cols[1][2] *= n.scale[1];
+    m.cols[2][0] *= n.scale[2]; m.cols[2][1] *= n.scale[2]; m.cols[2][2] *= n.scale[2];
+    m.cols[3] = [n.translation[0], n.translation[1], n.translation[2], 1.0];
+    m
+}
+
+/// 对 SubMesh 做 CPU 蒙皮，返回变形后的顶点（位置+法线）。
+/// anim_index: 动画序号；time: 播放时间（秒）；loop 由调用方处理。
+pub fn skin_vertices(
+    model: &Model, sub: &SubMesh, anim_index: usize, time: f32,
+) -> Result<Vec<Vertex>, String> {
+    let skin = sub.skin.as_ref().ok_or("该 submesh 无 skin")?;
+    let anim = model.animations.get(anim_index).ok_or("动画序号越界")?;
+
+    // 1. 复制节点，按通道覆盖本地 TRS
+    let mut nodes = model.nodes.clone();
+    for ch in &anim.channels {
+        if ch.node < nodes.len() { sample_channel(ch, time, &mut nodes[ch.node]); }
+    }
+
+    // 2. 自底向上算世界矩阵（用递归，节点数少）
+    fn world_of(idx: usize, nodes: &[AnimNode], cache: &mut [Option<Mat4>]) -> Mat4 {
+        if let Some(m) = cache[idx] { return m; }
+        let local = trs_mat(&nodes[idx]);
+        let world = match nodes[idx].parent {
+            Some(p) => world_of(p, nodes, cache).multiply(&local),
+            None => local,
+        };
+        cache[idx] = Some(world);
+        world
+    }
+    let mut cache = vec![None; nodes.len()];
+    let _ = world_of(sub.mesh_node, &nodes, &mut cache);
+
+    // 3. joint 矩阵 = jointWorld × inverseBind
+    let mut joint_mats = Vec::with_capacity(skin.joints.len());
+    for &j in &skin.joints {
+        let j = j.min(nodes.len().saturating_sub(1));
+        let w = world_of(j, &nodes, &mut cache);
+        let ib = skin.inverse_bind.get(joint_mats.len()).copied().unwrap_or_else(Mat4::identity);
+        joint_mats.push(w.multiply(&ib));
+    }
+
+    // 4. 逐顶点混合（最多 4 骨骼）
+    let mut out = Vec::with_capacity(sub.vertices.len());
+    for (i, vtx) in sub.vertices.iter().enumerate() {
+        let j4 = sub.joints.get(i).copied().unwrap_or([0, 0, 0, 0]);
+        let w4 = sub.weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let mut pos = [0.0f32; 3];
+        let mut nrm = [0.0f32; 3];
+        let mut total = 0.0f32;
+        for k in 0..4 {
+            let w = w4[k];
+            if w <= 1e-5 { continue; }
+            let m = joint_mats.get(j4[k] as usize).copied().unwrap_or_else(Mat4::identity);
+            for r in 0..3 {
+                pos[r] += w * (m.cols[0][r]*vtx.position[0] + m.cols[1][r]*vtx.position[1]
+                             + m.cols[2][r]*vtx.position[2] + m.cols[3][r]);
+                nrm[r] += w * (m.cols[0][r]*vtx.normal[0] + m.cols[1][r]*vtx.normal[1]
+                             + m.cols[2][r]*vtx.normal[2]);
+            }
+            total += w;
+        }
+        if total > 1e-5 {
+            for r in 0..3 { pos[r] /= total; nrm[r] /= total; }
+        } else { pos = vtx.position; nrm = vtx.normal; }
+        let nl = (nrm[0]*nrm[0]+nrm[1]*nrm[1]+nrm[2]*nrm[2]).sqrt();
+        if nl > 1e-6 { for r in 0..3 { nrm[r] /= nl; } } else { nrm = [0.0, 1.0, 0.0]; }
+        out.push(Vertex { position: pos, normal: nrm, uv: vtx.uv });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +715,34 @@ mod tests {
                 model.submeshes.len(), model.vertices.len(), model.indices.len());
         }
         assert!(count >= 2, "至少应有 DamagedHelmet 和一个新模型");
+    }
+
+    #[test]
+    fn parses_fox_skeletal_animation() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/models/Fox/Fox.gltf");
+        if !path.exists() { return; }
+        let model = load_model(&path).expect("解析 Fox 失败");
+        assert!(model.is_skinned, "Fox 应识别为骨骼动画模型");
+        assert_eq!(model.animations.len(), 3, "应有 Survey/Walk/Run 三段动画");
+        let names: Vec<_> = model.animations.iter().map(|a| a.name.as_str()).collect();
+        assert!(names.contains(&"Run"), "应含 Run 动画");
+        let sub = &model.submeshes[0];
+        assert_eq!(sub.joints.len(), sub.vertices.len(), "每顶点应有骨骼索引");
+        assert_eq!(sub.weights.len(), sub.vertices.len(), "每顶点应有蒙皮权重");
+        let skin = sub.skin.as_ref().expect("应有 skin");
+        assert_eq!(skin.joints.len(), 24, "应有 24 根骨骼");
+        // 无 NORMAL 时解析器应计算面法线
+        assert!(sub.vertices.iter().all(|v| v.normal.iter().all(|x| x.is_finite())));
+        assert!(sub.vertices.iter().any(|v| v.normal[0].abs() + v.normal[1].abs() + v.normal[2].abs() > 0.5));
+        // 蒙皮顶点应有限且与静止顶点不同（动画生效）
+        let anim = model.animations.iter().position(|a| a.name == "Run").unwrap();
+        let skinned = skin_vertices(&model, sub, anim, 0.4).expect("蒙皮计算失败");
+        assert_eq!(skinned.len(), sub.vertices.len());
+        assert!(skinned.iter().all(|v| v.position.iter().all(|x| x.is_finite())));
+        let moved = skinned.iter().zip(sub.vertices.iter())
+            .filter(|(a, b)| (a.position[0]-b.position[0]).abs() > 1e-3).count();
+        assert!(moved > 10, "应有多数顶点被骨骼变换，实际 {}", moved);
     }
 
     #[test]

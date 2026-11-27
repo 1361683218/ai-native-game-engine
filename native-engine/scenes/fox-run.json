@@ -1,0 +1,376 @@
+{
+  "name": "fox-run",
+  "description": "月夜神殿：24 骨骼 Fox 奔跑动画 + 低机位侧移特写 + 体积光",
+  "camera": {
+    "distance": 7.0,
+    "height": 1.0,
+    "target_y": 0.75,
+    "fov": 42.0,
+    "yaw": -35.0,
+    "orbit_speed": 0.0,
+    "path_duration": 6.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -48.0,
+        "distance": 8.6,
+        "height": 1.5,
+        "target_y": 0.85,
+        "fov": 44.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -18.0,
+        "distance": 6.4,
+        "height": 0.95,
+        "target_y": 0.75,
+        "fov": 42.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": 10.0,
+        "distance": 4.8,
+        "height": 0.7,
+        "target_y": 0.7,
+        "fov": 40.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 22.0,
+        "distance": 3.2,
+        "height": 0.55,
+        "target_y": 0.62,
+        "fov": 37.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.68,
+      0.42,
+      0.6
+    ],
+    "color": [
+      0.82,
+      0.86,
+      1.0
+    ],
+    "intensity": 4.6,
+    "sun_disc": 3.2
+  },
+  "fog": {
+    "color": [
+      0.055,
+      0.065,
+      0.105
+    ],
+    "density": 0.014,
+    "height_falloff": 0.1,
+    "scatter_g": 0.82,
+    "inscatter": 1.6,
+    "start": 3.0,
+    "max_distance": 80.0,
+    "steps": 20
+  },
+  "post": {
+    "bloom_threshold": 1.5,
+    "bloom_intensity": 0.85,
+    "exposure": 1.2,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.055,
+      0.065,
+      0.105
+    ],
+    "sky_zenith": [
+      0.008,
+      0.012,
+      0.032
+    ],
+    "ambient_sky": [
+      0.1,
+      0.14,
+      0.24
+    ],
+    "ambient_ground": [
+      0.03,
+      0.028,
+      0.035
+    ],
+    "dof_enabled": true,
+    "dof_focus_distance": 6.0,
+    "dof_aperture": 4.5,
+    "dof_max_coc": 8.0,
+    "ao_intensity": 0.75,
+    "ao_radius": 1.0,
+    "taa_enabled": true
+  },
+  "lights": [
+    {
+      "position": [
+        1.6,
+        2.8,
+        2.0
+      ],
+      "radius": 6.0,
+      "color": [
+        1.0,
+        0.68,
+        0.38
+      ],
+      "intensity": 9.0
+    },
+    {
+      "position": [
+        -2.6,
+        1.6,
+        -1.0
+      ],
+      "radius": 6.0,
+      "color": [
+        0.25,
+        0.6,
+        1.0
+      ],
+      "intensity": 8.0
+    },
+    {
+      "position": [
+        2.6,
+        1.6,
+        -1.0
+      ],
+      "radius": 6.0,
+      "color": [
+        0.25,
+        0.6,
+        1.0
+      ],
+      "intensity": 8.0
+    },
+    {
+      "position": [
+        0.0,
+        1.0,
+        3.0
+      ],
+      "radius": 3.5,
+      "color": [
+        0.95,
+        0.82,
+        0.65
+      ],
+      "intensity": 7.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "size": 50.0,
+      "position": [
+        0.0,
+        -0.02,
+        0.0
+      ],
+      "color": [
+        0.1,
+        0.1,
+        0.12
+      ],
+      "metallic": 0.45,
+      "roughness": 0.4,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "dais",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        -0.18,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        0.16,
+        3.0
+      ],
+      "color": [
+        0.055,
+        0.055,
+        0.07
+      ],
+      "metallic": 0.3,
+      "roughness": 0.6,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "fox",
+      "shape": "cube",
+      "position": [
+        0.0,
+        -0.12,
+        0.0
+      ],
+      "scale": [
+        0.018,
+        0.018,
+        0.018
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.85,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        95.0,
+        0.0
+      ],
+      "model": "assets/models/Fox/Fox.gltf",
+      "animation": "Run",
+      "animation_speed": 1.35
+    },
+    {
+      "id": "crystal_-1",
+      "shape": "cone",
+      "position": [
+        -3.2,
+        1.4,
+        -1.8
+      ],
+      "scale": [
+        0.32,
+        1.9,
+        0.32
+      ],
+      "color": [
+        0.28,
+        0.72,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.4,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar_-1",
+      "shape": "cylinder",
+      "position": [
+        -4.6,
+        1.6,
+        1.2
+      ],
+      "scale": [
+        0.34,
+        1.8,
+        0.34
+      ],
+      "color": [
+        0.16,
+        0.16,
+        0.2
+      ],
+      "metallic": 0.2,
+      "roughness": 0.7,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal_1",
+      "shape": "cone",
+      "position": [
+        3.2,
+        1.4,
+        -1.8
+      ],
+      "scale": [
+        0.32,
+        1.9,
+        0.32
+      ],
+      "color": [
+        0.28,
+        0.72,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.4,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "pillar_1",
+      "shape": "cylinder",
+      "position": [
+        4.6,
+        1.6,
+        1.2
+      ],
+      "scale": [
+        0.34,
+        1.8,
+        0.34
+      ],
+      "color": [
+        0.16,
+        0.16,
+        0.2
+      ],
+      "metallic": 0.2,
+      "roughness": 0.7,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    }
+  ],
+  "env_map": "assets/hdri/aarfontein_dusk_1k.png",
+  "env_intensity": 0.9
+}

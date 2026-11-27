@@ -152,3 +152,21 @@ class TestEnvironmentMap(unittest.TestCase):
             if p.exists():
                 scene = json.loads(p.read_text(encoding="utf-8"))
                 self.assertNotIn("env_map", scene, f"{name} 不应被强制启用 HDRI")
+
+
+class TestSkeletalAnimation(unittest.TestCase):
+    def test_fox_asset_complete(self):
+        fox = ROOT / "assets" / "models" / "Fox"
+        for f in ("Fox.gltf", "Fox.bin", "Texture.png", "LICENSE.txt"):
+            self.assertTrue((fox / f).exists(), f"缺少 {f}")
+
+    def test_fox_scene_has_animation_fields(self):
+        p = ROOT / "scenes" / "fox-run.json"
+        if not p.exists():
+            self.skipTest("未生成狐狸动画场景")
+        scene = json.loads(p.read_text(encoding="utf-8"))
+        self.assertFalse(validate(scene))
+        fox = next(e for e in scene["entities"] if e["id"] == "fox")
+        self.assertEqual(fox["animation"], "Run")
+        self.assertGreater(fox["animation_speed"], 0)
+        self.assertIn("Fox", fox["model"])
