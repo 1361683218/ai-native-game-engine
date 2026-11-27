@@ -14,6 +14,7 @@ const LIGHTING_SHADER: &str = include_str!("shaders/lighting.wgsl");
 const SSAO_SHADER: &str = include_str!("shaders/ssao.wgsl");
 const TAA_SHADER: &str = include_str!("shaders/taa.wgsl");
 const EXPOSURE_SHADER: &str = include_str!("shaders/exposure.wgsl");
+const SSR_SHADER: &str = include_str!("shaders/ssr.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
@@ -72,6 +73,17 @@ struct Uniforms {
     light_view_proj: [[f32; 4]; 4],
     fog_params: [f32; 4],
     sun_params: [f32; 4],
+}
+
+/// SSR pass uniform
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct SSRUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],  // xyz=相机位置, w=最大反射距离
+    params: [f32; 4],      // x=intensity, y=max_rough, z=step, w=thickness
+    texel: [f32; 4],
 }
 
 /// Eye Adaptation pass uniform
@@ -217,10 +229,12 @@ struct Targets {
     gbuffer_b_view: wgpu::TextureView,
     gbuffer_c_view: wgpu::TextureView,
     ao_view: wgpu::TextureView,
+    ssr_view: wgpu::TextureView,          // SSR 合成 HDR（供 TAA 读）
     taa_view: wgpu::TextureView,          // TAA 输出（供 bloom 读）
     taa_texture: wgpu::Texture,
     history_textures: [wgpu::Texture; 2],
     taa_bg: [wgpu::BindGroup; 2],         // 两个 ping-pong bind group
+    ssr_bg: wgpu::BindGroup,
     lum_view: wgpu::TextureView,          // 1x1 平均亮度
     exposure_views: [wgpu::TextureView; 2], // 1x1 曝光 ping-pong
     exposure_textures: [wgpu::Texture; 2],
@@ -252,6 +266,7 @@ pub struct Renderer {
     ao_buffer: wgpu::Buffer,
     taa_buffer: wgpu::Buffer,
     exposure_buffer: wgpu::Buffer,
+    ssr_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
@@ -261,6 +276,7 @@ pub struct Renderer {
     gbuffer_pipeline: wgpu::RenderPipeline,
     ssao_pipeline: wgpu::RenderPipeline,
     taa_pipeline: wgpu::RenderPipeline,
+    ssr_pipeline: wgpu::RenderPipeline,
     exposure_lum_pipeline: wgpu::RenderPipeline,
     exposure_adapt_pipeline: wgpu::RenderPipeline,
     lighting_pipeline: wgpu::RenderPipeline,
@@ -271,6 +287,7 @@ pub struct Renderer {
     ssao_bgl: wgpu::BindGroupLayout,
     taa_bgl: wgpu::BindGroupLayout,
     exposure_bgl: wgpu::BindGroupLayout,
+    ssr_bgl: wgpu::BindGroupLayout,
     lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     shadow_bg: wgpu::BindGroup,
@@ -317,6 +334,9 @@ impl Renderer {
         let exposure_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Exposure Shader"), source: wgpu::ShaderSource::Wgsl(EXPOSURE_SHADER.into()),
         });
+        let ssr_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("SSR Shader"), source: wgpu::ShaderSource::Wgsl(SSR_SHADER.into()),
+        });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
         });
@@ -352,6 +372,12 @@ impl Renderer {
         let exposure_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Exposure Uniform Buffer"),
             size: std::mem::size_of::<ExposureUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ssr_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("SSR Uniform Buffer"),
+            size: std::mem::size_of::<SSRUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -559,6 +585,52 @@ impl Renderer {
             ],
         });
 
+        // SSR BGL：uniform + 场景色 + GBufferA(法线) + GBufferB(材质) + 深度 + sampler
+        let ssr_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("SSR BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
+                },
+            ],
+        });
+
         // SSAO BGL：uniform + GBufferA(法线) + 场景深度
         let ssao_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("SSAO BGL"),
@@ -740,6 +812,32 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &taa_module, entry_point: Some("fs_taa"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        // SSR pass：全屏输出 scene + reflection 合成 HDR
+        let ssr_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("SSR Layout"), bind_group_layouts: &[Some(&ssr_bgl)], immediate_size: 0,
+        });
+        let ssr_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("SSR Pipeline"),
+            layout: Some(&ssr_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &ssr_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &ssr_module, entry_point: Some("fs_ssr"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1014,17 +1112,18 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &shadow_view, &shadow_sampler,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &shadow_view, &shadow_sampler,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
             meshes,
-            shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline, exposure_adapt_pipeline, lighting_pipeline,
+            shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
+            ssr_pipeline, exposure_adapt_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            ssao_bgl, taa_bgl, exposure_bgl, lighting_bgl, post_bgl,
+            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, lighting_bgl, post_bgl,
             shadow_bg,
             targets, frame_index: 0, prev_view_proj: None, taa_enabled, exposure_dt: 0.2, hdr_format, ldr_format,
         };
@@ -1041,6 +1140,7 @@ impl Renderer {
         ssao_bgl: &wgpu::BindGroupLayout, ao_buffer: &wgpu::Buffer,
         taa_bgl: &wgpu::BindGroupLayout, taa_buffer: &wgpu::Buffer,
         exposure_bgl: &wgpu::BindGroupLayout, exposure_buffer: &wgpu::Buffer,
+        ssr_bgl: &wgpu::BindGroupLayout, ssr_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
@@ -1063,6 +1163,7 @@ impl Renderer {
         // SSAO 单通道 AO 纹理（R16Float，非过滤，textureLoad 读取）
         let ao_tex = ct("SSAO AO", width, height, wgpu::TextureFormat::R16Float, false);
         // TAA：输出纹理 + 两张 ping-pong 历史（都需 filterable 供历史采样）
+        let ssr_tex = ct("SSR Composite", width, height, hdr_format, false);
         let taa_tex = ct("TAA Output", width, height, hdr_format, true);
         let hist_tex = |label: &str| device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -1106,6 +1207,7 @@ impl Renderer {
         let gbuffer_b_view = gbuffer_b.create_view(&wgpu::TextureViewDescriptor::default());
         let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
         let ao_view = ao_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let ssr_view = ssr_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let taa_view = taa_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let history_views = [
             hist0.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -1118,14 +1220,27 @@ impl Renderer {
         ];
         let exposure_current_view = exposure_current.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // TAA bg[i]：当前帧=hdr, 历史=history[1-i]；TAA 输出到 taa_tex，
+        // SSR bg：场景色=hdr_view（SSR 前），法线/材质=GBuffer，深度
+        let ssr_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SSR BG"), layout: ssr_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ssr_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&gbuffer_a_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&gbuffer_b_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+            ],
+        });
+
+        // TAA bg[i]：当前帧=ssr_view, 历史=history[1-i]；TAA 输出到 taa_tex，
         // 之后再 copy taa_tex → history[i]（由 render 里的 copy pass 完成）
         let make_taa_bg = |hist: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("TAA BG"), layout: taa_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: taa_buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ssr_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hist) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth_view) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(linear_sampler) },
@@ -1203,7 +1318,7 @@ impl Renderer {
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
             gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view,
-            taa_view, taa_texture: taa_tex, history_textures: [hist0, hist1], taa_bg,
+            ssr_view, taa_view, taa_texture: taa_tex, history_textures: [hist0, hist1], taa_bg, ssr_bg,
             lum_view, exposure_views, exposure_textures: [exposure0, exposure1],
             exposure_current_texture: exposure_current,
             exposure_bg_lum, exposure_bg_adapt,
@@ -1225,7 +1340,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.shadow_view, &self.shadow_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.shadow_view, &self.shadow_sampler,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -1345,6 +1460,17 @@ impl Renderer {
             texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.exposure_buffer, 0, bytemuck::bytes_of(&exp_u));
+
+        // SSR uniform：用未 jittered 的稳定矩阵（射线重建/投影都要稳定）
+        let ssr_u = SSRUniforms {
+            inv_view_proj: stable_view_proj.inverse().cols,
+            view_proj: stable_view_proj.cols,
+            camera_pos: [eye.x, eye.y, eye.z, self.scene.ssr_max_distance],
+            params: [self.scene.ssr_intensity, self.scene.ssr_max_roughness,
+                     self.scene.ssr_step, self.scene.ssr_thickness],
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
+        };
+        self.queue.write_buffer(&self.ssr_buffer, 0, bytemuck::bytes_of(&ssr_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -1425,6 +1551,10 @@ impl Renderer {
         self.fullscreen_pass(&mut encoder, "SSAO Pass", &self.ssao_pipeline, &self.targets.ssao_bg, &self.targets.ao_view);
         // Pass 4: Lighting — 全屏读 GBuffer + AO + 深度重建世界坐标，逐像素算 PBR
         self.fullscreen_pass(&mut encoder, "Lighting Pass", &self.lighting_pipeline, &self.targets.lighting_bg, &self.targets.hdr_view);
+
+        // Pass 4: SSR — 屏幕空间反射，输出 scene+reflection 到 ssr_view（TAA 的输入）
+        // intensity=0 时 shader 直接 passthrough，所以永远运行以保证管线一致
+        self.fullscreen_pass(&mut encoder, "SSR Pass", &self.ssr_pipeline, &self.targets.ssr_bg, &self.targets.ssr_view);
 
         // Pass 4: TAA — 当前帧 + 历史 → taa_view，再 copy 到历史槽供下帧用
         let hist_slot = (self.frame_index % 2) as usize;
@@ -1667,6 +1797,8 @@ mod tests {
             ao_intensity: 0.8, ao_radius: 2.0, ao_fade: 0.01, taa_enabled: true,
             auto_exposure: true, exposure_min: 0.01, exposure_max: 8.0,
             exposure_speed_up: 3.0, exposure_speed_down: 1.0, exposure_key: 0.4,
+            ssr_intensity: 0.0, ssr_max_roughness: 0.5, ssr_step: 0.35,
+            ssr_thickness: 0.3, ssr_max_distance: 30.0,
             point_lights: vec![],
             entities: vec![],
         };

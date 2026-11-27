@@ -60,6 +60,12 @@ pub struct Scene {
     pub exposure_speed_up: f32,
     pub exposure_speed_down: f32,
     pub exposure_key: f32,  // 中灰目标亮度（UE 用 0.18，相对 HDR 场景用更高值）
+    // SSR：强度 0=关闭，最大粗糙度阈值，起始步长，深度比较容差，最大反射距离
+    pub ssr_intensity: f32,
+    pub ssr_max_roughness: f32,
+    pub ssr_step: f32,
+    pub ssr_thickness: f32,
+    pub ssr_max_distance: f32,
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -138,6 +144,11 @@ impl Scene {
             exposure_speed_up: f32_val(&post, "exposure_speed_up", 3.0),
             exposure_speed_down: f32_val(&post, "exposure_speed_down", 1.0),
             exposure_key: f32_val(&post, "exposure_key", 0.4),
+            ssr_intensity: f32_val(&post, "ssr_intensity", 0.0),
+            ssr_max_roughness: f32_val(&post, "ssr_max_roughness", 0.5),
+            ssr_step: f32_val(&post, "ssr_step", 0.35),
+            ssr_thickness: f32_val(&post, "ssr_thickness", 0.3),
+            ssr_max_distance: f32_val(&post, "ssr_max_distance", 30.0),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);

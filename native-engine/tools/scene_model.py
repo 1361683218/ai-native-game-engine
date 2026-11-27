@@ -37,6 +37,11 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.exposure_max": 8.0,
     "post.exposure_speed_up": 3.0,
     "post.exposure_speed_down": 1.0,
+    "post.ssr_intensity": 0.0,
+    "post.ssr_max_roughness": 0.5,
+    "post.ssr_step": 0.35,
+    "post.ssr_thickness": 0.3,
+    "post.ssr_max_distance": 30.0,
 }
 
 # 预设：AI 用名字选视觉基调，不用记参数
