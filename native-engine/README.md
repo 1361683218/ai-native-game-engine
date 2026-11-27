@@ -79,30 +79,34 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(全屏延迟) → Bright 
 
 ## AI 工具层（MCP）—— 为 AI 而生
 
-**AI 不写一行 Rust，通过 12 个结构化工具调完整引擎**：
+**AI 不写一行 Rust，通过 16 个结构化工具 + 2 个 prompt 调完整引擎**：
 
 ```
-list_capabilities（含工作流+相机配方）→ new_scene → set_scene 调相机 → add_model/add_entity/add_light
-    → validate → render（看图+构图诊断+建议）→ 照建议改参重渲染 → launch_window / package(dmg)
+scene_templates → load_template（一键成品场景）→ render（看图+诊断+结构化 patch）
+    → patch_scene（批量原子改参）→ preview（试参不污染场景）→ undo（改坏回退）
+    → 满意后 launch_window / package(dmg)
 ```
 
 | 工具 | 作用 |
 |---|---|
-| `list_capabilities` | 形状/场景字段/预设/模型/上限，**外加工作流与 3 个相机配方** |
+| `list_capabilities` | 形状/场景字段/预设/模型/上限、工作流、相机配方 |
+| **`scene_templates` / `load_template`** | **3 个完整场景蓝图（shrine / showcase / void-garden），一键加载可渲染成品** |
 | `new_scene` | 建场景，preset 选视觉基调（mist-mountain/sunset/night/studio） |
-| `set_scene` | 点分路径设置参数，如 `fog.density` / `post.bloom_intensity` |
+| `set_scene` | 单字段设置（点分路径）；多字段请用 `patch_scene` |
+| **`patch_scene`** | **批量原子修改：一次设多字段+加实体/模型/灯+删实体；失败不留半成品** |
+| **`undo`** | **撤销上次变更，最多回溯 32 步（改坏了放心试）** |
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
 | **`add_model`** | **加载 glTF PBR 模型（内置 damaged-helmet），自动转正坐标系** |
 | **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
 | `validate` | 校验实体数/形状/字段 |
-| **`render`** | **返回画面本身（MCP image content）+ 构图诊断与可执行建议** |
+| **`render`** | **画面（image content）+ 构图诊断 + `suggested_patch`（可直接喂给 patch_scene）；`preview={...}` 临时试参不改当前场景** |
 | `scene_state` | 场景 JSON + 渲染历史 + 上次诊断 |
 | `launch_window` | 启动原生窗口交互 |
 | `package` | 打包 dmg |
 
 **关键闭环**：`render` 同时给两样东西——
 1. **画面本身**：标准 MCP image content，支持视觉的 AI 直接看图（老客户端仍读 `content[0]` 的 text，不受影响；`include_image: false` 可关）。
-2. **构图级诊断**：`grid_luma`（3×3 区域亮度）判断主体是否突出、`tone` 判断曝光分布、`dominant` 判断氛围是否跑偏，并给出**可执行建议**（如"套 camera_recipes.model_closeup"）。
+2. **构图级诊断**：`grid_luma`（3×3 区域亮度）判断主体是否突出、`tone` 判断曝光分布、`dominant` 判断氛围是否跑偏，并给出**结构化 `suggested_patch`**——AI 不用把文字建议翻译成参数，直接 `patch_scene(**suggested_patch)` 即可。
 
 实测有效：AI 按默认相机建模型场景时诊断报"主体不显著、单一颜色占 98%"，按建议把 distance/height/target_y 调成 4.5/1.2/1.0 后，中心亮度对比从 9 升到 52、主色占比降到 85%，诊断转为正常。这解决了早期"只看三个数字、画面歪了还说正常"的盲区。
 
@@ -115,7 +119,15 @@ list_capabilities（含工作流+相机配方）→ new_scene → set_scene 调�
 ```
 （我没有擅自改你的全局配置，按需要自行添加。）
 
-**验证**：14 项 MCP 回归全过，覆盖图片返回、构图诊断、无视觉客户端降级，以及完整 AI 建场景→按建议修图→诊断转正常的闭环。
+**迭代体验（本轮重点）**：AI 的痛点不在"能搭场景"，在"迭代笨拙"。这轮补了四块——
+- **批量原子改**：`patch_scene` 一次请求改完多个字段/实体/灯，失败则整体回滚
+- **可撤销**：所有变更自动快照，`undo` 连按可回退 32 步，AI 敢试错
+- **无污染预览**：`render(preview={...})` 临时套参渲染，当前场景不动——A/B 测试不用手动记原值
+- **成品模板**：3 个完整场景（不是只有光雾预设），从零起步变成"加载再微调"
+
+另外暴露了 MCP `prompts/list`（`build_scene` / `iterate_scene`），AI 客户端可直接拉取工作流，不只靠工具 description。
+
+**验证**：26 项 Python 回归全过（含 patch 原子性、undo 往返、preview 不污染、prompts 协议），Rust 5/5。
 
 **仓库卫生**：验收截图只留在本地 `output/`，已从 git 移除并加忽略规则——二进制证据不入库，仓库只放代码、文档和运行必需资产（DamagedHelmet 纹理）。
 

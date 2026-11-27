@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 # 引擎支持的形状（与 geometry.rs / scene.rs 对齐）
@@ -137,6 +138,83 @@ def set_field(scene: dict[str, Any], key: str, value: Any) -> None:
     scene.setdefault(group, {})[field] = value
 
 
+def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """在场景副本上应用一个批量 patch，返回新场景（不改原场景）。
+
+    patch 支持的键（全部可选）：
+      set: {字段路径: 值}           批量设置场景字段
+      add_entities: [实体 dict]     批量加实体（支持 model 字段 → glTF 模型）
+      add_lights: [光源 dict]       批量加点光源
+      remove_ids: [id]              按 id 删除实体
+      camera_recipe: 名字           套用相机配方（在 set 之前应用，set 可覆盖）
+
+    原子性：任何一步抛 ValueError 都丢弃整个副本，调用方拿不到半成品。
+    """
+    import copy
+    out = copy.deepcopy(scene)
+    errors: list[str] = []
+
+    # 相机配方优先，随后 set 可覆盖
+    recipe = patch.get("camera_recipe")
+    if recipe:
+        for key, value in CAMERA_RECIPES_LOCAL.get(recipe, {}).items():
+            try:
+                set_field(out, key, value)
+            except ValueError as exc:
+                errors.append(str(exc))
+    for key, value in (patch.get("set") or {}).items():
+        try:
+            set_field(out, key, value)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    for spec in patch.get("add_entities") or []:
+        if not isinstance(spec, dict) or not spec.get("id"):
+            errors.append("add_entities 每项必须有 id"); continue
+        model = spec.get("model")
+        shape = spec.get("shape", "cube")
+        kwargs = {k: v for k, v in spec.items() if k not in ("id", "shape", "model")}
+        if model:
+            kwargs["model"] = MODELS.get(model, model)
+            kwargs.setdefault("rotation", MODEL_ROTATIONS.get(model, [0.0, 0.0, 0.0]))
+        try:
+            ent = new_entity(spec["id"], shape, **kwargs)
+        except ValueError as exc:
+            errors.append(str(exc)); continue
+        if any(e["id"] == ent["id"] for e in out["entities"]):
+            errors.append(f"实体 id 重复: {ent['id']}"); continue
+        out["entities"].append(ent)
+        if len(out["entities"]) > MAX_ENTITIES:
+            errors.append(f"实体数超过上限 {MAX_ENTITIES}")
+
+    for spec in patch.get("add_lights") or []:
+        try:
+            light = new_light(
+                spec.get("position", [0.0, 0.0, 0.0]), spec.get("color"),
+                spec.get("radius", 8.0), spec.get("intensity", 8.0),
+            )
+        except ValueError as exc:
+            errors.append(str(exc)); continue
+        out.setdefault("lights", []).append(light)
+        if len(out["lights"]) > MAX_POINT_LIGHTS:
+            errors.append(f"点光源数超过上限 {MAX_POINT_LIGHTS}")
+
+    for eid in patch.get("remove_ids") or []:
+        out["entities"] = [e for e in out["entities"] if e["id"] != eid]
+
+    if errors:
+        raise ValueError("; ".join(errors))
+    return out
+
+
+# 与 mcp_server.CAMERA_RECIPES 保持同步（scene_model 不依赖 server 模块）
+CAMERA_RECIPES_LOCAL: dict[str, dict[str, float]] = {
+    "model_closeup": {"camera.distance": 4.5, "camera.height": 1.2, "camera.target_y": 1.0},
+    "wide_scene": {"camera.distance": 13.0, "camera.height": 6.0, "camera.target_y": 2.0},
+    "low_angle": {"camera.distance": 8.0, "camera.height": 0.8, "camera.target_y": 1.5},
+}
+
+
 def validate(scene: dict[str, Any]) -> list[str]:
     """校验场景能否被引引擎正确渲染。返回问题列表，空 = 通过。"""
     problems: list[str] = []
@@ -180,3 +258,73 @@ def validate(scene: dict[str, Any]) -> list[str]:
     if scene.get("post", {}).get("exposure", 1.0) <= 0:
         problems.append("post.exposure 必须 > 0")
     return problems
+
+
+# ---------- 完整场景模板 ----------
+# 与 preset（只有光/雾/post）不同：模板包含完整实体、相机、光源，AI 一键得到可渲染的成品场景
+
+def template_names() -> list[str]:
+    return list(SCENE_TEMPLATES)
+
+
+def build_template(name: str) -> dict[str, Any]:
+    """构造一个完整场景模板（每次返回新对象，避免共享可变状态）。"""
+    if name not in SCENE_TEMPLATES:
+        raise ValueError(f"未知模板 {name}，可选 {list(SCENE_TEMPLATES)}")
+    return copy.deepcopy(SCENE_TEMPLATES[name]())
+
+
+def _template_shrine() -> dict[str, Any]:
+    s = blank_scene("shrine", "mist-mountain")
+    s["description"] = "水晶神殿：双柱+祭坛+双发光水晶+点光源，延迟渲染展示场景"
+    s["camera"] = {"distance": 13.0, "height": 5.0, "target_y": 1.5, "fov": 50.0, "orbit_speed": 0.0}
+    s["entities"].extend([
+        new_entity("altar", "cube", position=[0, 0.0, 0], scale=[3.0, 0.5, 1.8],
+                   color=[0.55, 0.57, 0.60], roughness=0.7),
+        new_entity("pillar_l", "cube", position=[-3, 1.5, -1], scale=[0.8, 4, 0.8],
+                   color=[0.68, 0.70, 0.73], roughness=0.7),
+        new_entity("pillar_r", "cube", position=[3, 1.5, -1], scale=[0.8, 4, 0.8],
+                   color=[0.68, 0.70, 0.73], roughness=0.7),
+        new_entity("crystal_cyan", "sphere", position=[-1.2, 1.4, 0], radius=0.55,
+                   color=[0.3, 0.9, 1.0], emissive=12.0, roughness=0.15),
+        new_entity("crystal_amber", "sphere", position=[1.2, 1.4, 0], radius=0.55,
+                   color=[1.0, 0.6, 0.2], emissive=12.0, roughness=0.15),
+    ])
+    s["lights"] = [
+        new_light([-1.2, 1.8, 0], [0.3, 0.9, 1.0], 7.0, 10.0),
+        new_light([1.2, 1.8, 0], [1.0, 0.6, 0.2], 7.0, 10.0),
+    ]
+    return s
+
+
+def _template_showcase() -> dict[str, Any]:
+    s = blank_scene("showcase", "studio")
+    s["description"] = "模型展台：DamagedHelmet 正面特写 + 柔和补光"
+    s["camera"] = {"distance": 4.5, "height": 1.2, "target_y": 1.0, "fov": 50.0, "orbit_speed": 0.0}
+    s["entities"].append(
+        new_entity("helmet", "cube", model=MODELS["damaged-helmet"],
+                   position=[0, 1, 0], scale=[1.2, 1.2, 1.2],
+                   rotation=MODEL_ROTATIONS["damaged-helmet"])
+    )
+    s["lights"] = [new_light([-2, 3, 2], [0.8, 0.9, 1.0], 8.0, 4.0)]
+    return s
+
+
+def _template_void_garden() -> dict[str, Any]:
+    s = blank_scene("void-garden", "night")
+    s["description"] = "虚空花园：悬浮发光球 + 冷暖对比点光源"
+    s["camera"] = {"distance": 10.0, "height": 3.0, "target_y": 2.0, "fov": 55.0, "orbit_speed": 0.15}
+    for i, (x, y, col) in enumerate([
+        (-2.5, 1.8, [0.3, 0.9, 1.0]), (0, 2.6, [0.9, 0.4, 0.8]), (2.5, 1.6, [1.0, 0.75, 0.3]),
+    ]):
+        s["entities"].append(new_entity(f"orb{i}", "sphere", position=[x, y, 0], radius=0.7,
+                                        color=col, emissive=10.0, roughness=0.2))
+        s["lights"].append(new_light([x, y + 0.5, 0], col, 6.0, 8.0))
+    return s
+
+
+SCENE_TEMPLATES = {
+    "shrine": _template_shrine,
+    "showcase": _template_showcase,
+    "void-garden": _template_void_garden,
+}

@@ -46,9 +46,22 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 12)
-        for expected in ("new_scene", "add_entity", "add_model", "add_light", "render", "validate", "package"):
+        self.assertEqual(len(tools), 16)
+        for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
+                         "undo", "scene_templates", "load_template", "render", "validate", "package"):
             self.assertIn(expected, names)
+
+    def test_prompts_protocol(self):
+        responses = run_requests([
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "prompts/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "iterate_scene"}},
+        ])
+        self.assertIn("prompts", responses[0]["result"]["capabilities"])
+        self.assertEqual(len(responses[1]["result"]["prompts"]), 2)
+        text = responses[2]["result"]["messages"][0]["content"]["text"]
+        self.assertIn("preview", text)
+        self.assertIn("undo", text)
 
     def test_unknown_method(self):
         responses = run_requests([{"jsonrpc": "2.0", "id": 1, "method": "no_such_method"}])
@@ -61,6 +74,7 @@ class TestTools(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["shapes"], ["plane", "cube", "sphere"])
         self.assertIn("fog.density", r["scene_fields"])
+        self.assertIn("shrine", r["templates"])
         self.assertIn("post.ao_intensity", r["scene_fields"])
         self.assertIn("damaged-helmet", r["models"])
         self.assertEqual(r["max_entities"], 8)
@@ -215,13 +229,79 @@ class TestDiagnosis(unittest.TestCase):
         })
         text = " ".join(d["problems"] + d["suggestions"])
         self.assertIn("主体不显著", text)
-        self.assertIn("camera.distance", text, "建议应可执行")
+        self.assertEqual(d["suggested_patch"].get("camera_recipe"), "model_closeup",
+                         "应给可直接执行的 patch")
 
     def test_detects_black_and_overexposed(self):
         black = diagnose({"avg_luma": 5, "grid_luma": [0] * 9, "tone": [1, 0, 0], "dominant": [], "color_bins": 1})
         self.assertIn("全黑", " ".join(black["problems"]))
         bright = diagnose({"avg_luma": 250, "grid_luma": [250] * 9, "tone": [0, 0, 1], "dominant": [], "color_bins": 30})
         self.assertIn("过曝", " ".join(bright["problems"]))
+
+
+class TestIterationTools(unittest.TestCase):
+    """AI 迭代体验：批量修改 / 撤销 / 预览 / 模板。"""
+
+    def test_templates_load_and_validate(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "scene_templates"),
+            req(2, "load_template", {"name": "shrine"}),
+            req(3, "validate"),
+        ])]
+        self.assertEqual(len(results[0]["templates"]), 3)
+        self.assertEqual(results[1]["scene"]["name"], "shrine")
+        self.assertGreaterEqual(len(results[1]["scene"]["entities"]), 5)
+        self.assertTrue(results[2]["passed"], results[2].get("problems"))
+
+    def test_patch_scene_atomic_and_undo(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "load_template", {"name": "shrine"}),
+            req(2, "patch_scene", {
+                "set": {"camera.distance": 8.0},
+                "add_entities": [{"id": "orb", "shape": "sphere", "position": [0, 3, 0]}],
+                "remove_ids": ["pillar_l"],
+            }),
+            req(3, "scene_state"),
+            req(4, "undo"),
+            req(5, "scene_state"),
+        ])]
+        self.assertTrue(results[1]["ok"])
+        self.assertEqual(results[1]["entity_count"], 6)  # 删1加1
+        state = results[2]["scene"]
+        self.assertEqual(state["camera"]["distance"], 8.0)
+        self.assertIn("orb", [e["id"] for e in state["entities"]])
+        self.assertNotIn("pillar_l", [e["id"] for e in state["entities"]])
+        self.assertTrue(results[3]["ok"])
+        restored = results[4]["scene"]
+        self.assertEqual(restored["camera"]["distance"], 13.0)
+        self.assertIn("pillar_l", [e["id"] for e in restored["entities"]])
+
+    def test_patch_is_atomic_on_failure(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "load_template", {"name": "shrine"}),
+            req(2, "patch_scene", {
+                "set": {"camera.distance": 5.0, "camera.nope": 1},  # 一个字段非法
+                "add_entities": [{"id": "orb", "shape": "sphere"}],
+            }),
+            req(3, "scene_state"),
+        ])]
+        self.assertFalse(results[1]["ok"])
+        state = results[2]["scene"]
+        self.assertEqual(state["camera"]["distance"], 13.0, "失败 patch 不能部分生效")
+        self.assertNotIn("orb", [e["id"] for e in state["entities"]])
+
+    def test_render_preview_does_not_mutate_scene(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "load_template", {"name": "showcase"}),
+            req(2, "render", {"name": "preview-test", "include_image": False,
+                              "preview": {"set": {"camera.distance": 20.0, "post.exposure": 2.0}}}),
+            req(3, "scene_state"),
+        ])]
+        self.assertTrue(results[1]["ok"])
+        self.assertTrue(results[1]["preview"])
+        state = results[2]["scene"]
+        self.assertEqual(state["camera"]["distance"], 4.5, "preview 不能改当前场景")
+        self.assertEqual(state["post"]["exposure"], 1.0)
 
 
 if __name__ == "__main__":

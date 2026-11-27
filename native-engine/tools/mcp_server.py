@@ -13,6 +13,7 @@ AI 通过这套工具"做完整个游戏"，全程不写一行 Rust：
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import subprocess
 import sys
@@ -25,7 +26,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
     MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
-    blank_scene, new_entity, new_light, set_field, validate,
+    apply_patch, blank_scene, build_template, new_entity, new_light, set_field,
+    template_names, validate,
 )
 
 PROTOCOL = "2024-11-05"
@@ -38,6 +40,16 @@ RENDER_BIN = ROOT / "target" / "release" / "native-engine"
 _current: dict[str, Any] | None = None
 _history: list[dict[str, Any]] = []
 _last_diagnosis: dict[str, Any] | None = None
+_undo_stack: list[dict[str, Any]] = []  # 每次变更前的快照，undo 用
+
+
+def _snapshot() -> None:
+    """在任何会改变场景的操作前调用：把当前状态压入撤销栈。"""
+    global _undo_stack
+    if _current is not None:
+        _undo_stack.append(copy.deepcopy(_current))
+        if len(_undo_stack) > 32:  # 防止无限增长
+            _undo_stack.pop(0)
 
 # 给 AI 的引导：按场景类型直接抄相机参数，避免「建完发现只看得到头盔顶」这类返工
 CAMERA_RECIPES: dict[str, dict[str, float]] = {
@@ -56,9 +68,15 @@ WORKFLOW = [
 
 
 def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
-    """把构图级像素统计翻译成 AI 能判断、能执行的建议。"""
+    """把构图级像素统计翻译成 AI 能直接执行的建议。
+
+    suggested_patch 是可直接喂给 patch_scene 的 JSON —— AI 看到问题后
+    不必自己翻译文字建议，一键应用即可。多条建议会合并到同一个 patch。
+    """
     problems: list[str] = []
     suggestions: list[str] = []
+    patch: dict[str, Any] = {}
+    sets: dict[str, Any] = {}
     luma = float(stats.get("avg_luma", 0.0))
     grid = stats.get("grid_luma", [])
     tone = stats.get("tone", [0.0, 0.0, 0.0])
@@ -66,28 +84,31 @@ def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
 
     if luma < 15:
         problems.append(f"画面几乎全黑（平均亮度 {luma:.1f}）")
-        suggestions.append("set_scene post.exposure 提到 2~3，或 light.intensity 加大")
+        suggestions.append("post.exposure 提到 2.5（已写入 suggested_patch）")
+        sets["post.exposure"] = 2.5
     elif luma > 235:
         problems.append(f"画面过曝（平均亮度 {luma:.1f}）")
-        suggestions.append("set_scene post.exposure 降到 0.5~0.8")
+        suggestions.append("post.exposure 降到 0.6（已写入 suggested_patch）")
+        sets["post.exposure"] = 0.6
     if stats.get("color_bins", 99) < 4:
         problems.append("色彩过于单一，可能是纯色画面")
     if len(tone) == 3:
         if tone[2] > 0.35:
             problems.append(f"高光占比 {tone[2]:.0%} 偏高，可能过曝")
-            suggestions.append("降低 post.bloom_intensity 或 post.exposure")
+            sets["post.bloom_intensity"] = 0.4
+            sets["post.exposure"] = sets.get("post.exposure", 0.8)
+            suggestions.append("降低 bloom 与 exposure（已写入 suggested_patch）")
         if tone[0] > 0.60:
             problems.append(f"暗部占比 {tone[0]:.0%} 偏高")
-            suggestions.append("检查 light.intensity，或提高 post.exposure")
+            sets["light.intensity"] = 6.0
+            suggestions.append("提高 light.intensity（已写入 suggested_patch）")
     if len(grid) == 9:
         center = float(grid[4])
         contrast = (luma - center) / max(luma, 1.0)
         if contrast < 0.12:
             problems.append(f"主体不显著：中心区域亮度 {center:.0f} 与全图 {luma:.0f} 接近")
-            suggestions.append(
-                "主体可能太远/太小或偏离中心：套 camera_recipes.model_closeup"
-                "（distance 4.5 / height 1.2 / target_y 1.0），或拉近 camera.distance"
-            )
+            patch["camera_recipe"] = "model_closeup"
+            suggestions.append("套用 camera_recipes.model_closeup（已写入 suggested_patch）")
         elif contrast > 0.45:
             problems.append(f"中心主体突出（亮度对比 {contrast:.0%}），构图良好")
     if dominant:
@@ -95,12 +116,17 @@ def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
         ratio = float(top.get("ratio", 0.0))
         if ratio > 0.90:
             problems.append(f"单一颜色占画面 {ratio:.0%}，画面偏空")
-            suggestions.append("拉近相机或增加实体填充画面")
+            if "camera_recipe" not in patch:
+                patch["camera_recipe"] = "model_closeup"
+            suggestions.append("拉近相机（已写入 suggested_patch）")
 
+    if sets:
+        patch["set"] = sets
     hard = [p for p in problems if "构图良好" not in p]
     return {
         "problems": problems or ["画面亮度与色彩分布正常"],
         "suggestions": suggestions,
+        "suggested_patch": patch,  # 可直接 patch_scene(**patch)
         "good": not hard,
     }
 
@@ -191,6 +217,45 @@ TOOLS = [
         },
     },
     {
+        "name": "scene_templates",
+        "description": "列出内置完整场景模板（比 preset 更进一步：含相机/实体/光源，一键得到可渲染的成品场景）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "load_template",
+        "description": "加载一个完整场景模板作为当前场景。会替换当前场景（旧场景仍可 undo 回退）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "scene_templates 列出的模板名"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "patch_scene",
+        "description": (
+            "批量原子修改场景：一次设置多字段+加实体/模型/灯+删实体。"
+            "全部成功才生效，失败则场景不变。改前自动快照，可用 undo 回退。"
+            "render 返回的 suggested_patch 可直接传给本工具。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "set": {"type": "object", "description": "字段路径→值，如 {'camera.distance': 4.5}"},
+                "add_entities": {"type": "array", "items": {"type": "object"}, "description": "实体列表（含可选 model 字段）"},
+                "add_lights": {"type": "array", "items": {"type": "object"}, "description": "点光源列表"},
+                "remove_ids": {"type": "array", "items": {"type": "string"}, "description": "要删除的实体 id"},
+                "camera_recipe": {"type": "string", "description": "套用相机配方（set 可覆盖）"},
+            },
+        },
+    },
+    {
+        "name": "undo",
+        "description": "撤销上一次场景变更（恢复到变更前快照）。可连续调用回到更早状态，最多回溯 32 步。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
         "name": "remove_entity",
         "description": "按 id 删除实体。",
         "parameters": {
@@ -216,6 +281,7 @@ TOOLS = [
                 "name": {"type": "string", "description": "项目名（英文，用于目录）"},
                 "time": {"type": "number", "description": "动画时间参数，默认 1.5"},
                 "include_image": {"type": "boolean", "description": "是否附渲染图，默认 true；无视觉能力的客户端可设 false 省流量"},
+                "preview": {"type": "object", "description": "临时 patch（同 patch_scene 格式）：只用于本次渲染，不改当前场景。A/B 测试用"},
             },
             "required": ["name"],
         },
@@ -262,7 +328,7 @@ def _find_bin() -> Path:
 
 
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    global _current, _history, _last_diagnosis
+    global _current, _history, _last_diagnosis, _undo_stack
 
     if name == "list_capabilities":
         return {
@@ -271,6 +337,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "scene_fields": SCENE_FIELDS,
             "presets": list(PRESETS),
             "models": list(MODELS),
+            "templates": template_names(),
             "max_entities": MAX_ENTITIES,
             "max_point_lights": MAX_POINT_LIGHTS,
             "render_pipeline": "ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap",
@@ -283,16 +350,73 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         _current = blank_scene(args.get("name", "untitled"), args.get("preset", "mist-mountain"))
         _history = []
         _last_diagnosis = None
-        return {"ok": True, "scene": _current, "next": "用 add_entity 加物体，然后 render 看画面"}
+        _undo_stack.clear()
+        return {"ok": True, "scene": _current, "next": "用 patch_scene 一次搭好场景，然后 render 看画面"}
 
     scene = _ensure_scene()
     assert scene is not None
 
-    if name == "set_scene":
+    if name == "scene_templates":
+        return {"ok": True, "templates": [
+            {"name": n, "description": build_template(n).get("description", ""),
+             "entities": len(build_template(n)["entities"]),
+             "lights": len(build_template(n).get("lights", []))}
+            for n in template_names()
+        ], "next": "load_template(name) 一键加载"}
+
+    if name == "load_template":
         try:
-            set_field(scene, args["key"], args["value"])
+            loaded = build_template(args["name"])
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        _snapshot()
+        _current = loaded
+        _history = []
+        _last_diagnosis = None
+        return {"ok": True, "scene": loaded, "next": "render 看画面；或 patch_scene 继续调"}
+
+    if name == "patch_scene":
+        try:
+            new_scene = apply_patch(scene, args)  # 纯函数：失败不改原场景
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "note": "patch 失败，场景未改变"}
+        problems = validate(new_scene)
+        if problems:
+            return {"ok": False, "error": "patch 后场景校验失败", "problems": problems,
+                    "note": "patch 失败，场景未改变"}
+        _snapshot()
+        _current = new_scene
+        return {
+            "ok": True,
+            "summary": {
+                "set_fields": list((args.get("set") or {}).keys()),
+                "added_entities": [e.get("id") for e in (args.get("add_entities") or [])],
+                "added_lights": len(args.get("add_lights") or []),
+                "removed_ids": args.get("remove_ids") or [],
+                "camera_recipe": args.get("camera_recipe"),
+            },
+            "entity_count": len(new_scene["entities"]),
+            "light_count": len(new_scene.get("lights", [])),
+            "scene": new_scene,
+            "next": "render 看结果；不满意可 undo 或继续 patch",
+        }
+
+    if name == "undo":
+        if not _undo_stack:
+            return {"ok": False, "error": "没有可撤销的变更"}
+        _current = _undo_stack.pop()
+        return {"ok": True, "scene": _current, "remaining": len(_undo_stack),
+                "note": f"已回退，还可继续撤销 {len(_undo_stack)} 步"}
+
+    if name == "set_scene":
+        # 先在副本上验证，避免失败时污染快照栈
+        trial = copy.deepcopy(scene)
+        try:
+            set_field(trial, args["key"], args["value"])
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        _snapshot()
+        set_field(scene, args["key"], args["value"])
         return {"ok": True, "scene": scene}
 
     if name == "add_entity":
@@ -307,6 +431,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": str(exc)}
         if any(e["id"] == ent["id"] for e in scene["entities"]):
             return {"ok": False, "error": f"实体 id 重复: {ent['id']}"}
+        _snapshot()
         scene["entities"].append(ent)
         return {"ok": True, "entity": ent, "count": len(scene["entities"])}
 
@@ -327,6 +452,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": str(exc)}
         if any(e["id"] == ent["id"] for e in scene["entities"]):
             return {"ok": False, "error": f"实体 id 重复: {ent['id']}"}
+        _snapshot()
         scene["entities"].append(ent)
         return {"ok": True, "entity": ent, "note": "glTF 模型将在 render 时加载纹理并渲染"}
 
@@ -341,11 +467,13 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        _snapshot()
         lights.append(light)
         return {"ok": True, "light": light, "count": len(lights),
                 "note": "延迟渲染：点光源在光照 pass 生效，不增加几何 pass 成本"}
 
     if name == "remove_entity":
+        _snapshot()
         before = len(scene["entities"])
         scene["entities"] = [e for e in scene["entities"] if e["id"] != args.get("id")]
         removed = before - len(scene["entities"])
@@ -356,6 +484,13 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "passed": not problems, "problems": problems}
 
     if name == "render":
+        # preview：在临时场景副本上套 patch 渲染，不动 _current（A/B 测试不用手动记原值）
+        preview_patch = args.get("preview")
+        if preview_patch:
+            try:
+                scene = apply_patch(scene, preview_patch)
+            except ValueError as exc:
+                return {"ok": False, "error": f"preview patch 无效: {exc}"}
         problems = validate(scene)
         if problems:
             return {"ok": False, "error": "场景未通过校验", "problems": problems}
@@ -396,7 +531,14 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "stats": stats,
             "diagnosis": diag["problems"],
             "suggestions": diag["suggestions"],
-            "next": "看渲染图（image content）；按 suggestions 调参后再次 render，不要盲改",
+            "suggested_patch": diag["suggested_patch"],
+            "preview": bool(preview_patch),
+            "note": "preview 渲染未改动当前场景" if preview_patch else "当前场景的渲染",
+            "next": (
+                "看图后：patch_scene(**suggested_patch) 一键应用，或用 render(preview=patch) 先试"
+                if diag["suggested_patch"] else
+                "看图后如需调整，用 patch_scene 批量改参再 render"
+            ),
         }
         # 标准 MCP image content：支持视觉的 AI 能直接看图，不只看数字。
         # 用独立 content part 传递，绝不把 base64 塞进 text（会污染上下文）。
@@ -450,13 +592,41 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if method == "initialize":
         return rpc_result(rid, {
             "protocolVersion": PROTOCOL,
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "prompts": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
         })
     if method == "ping":
         return rpc_result(rid, {})
     if method == "tools/list":
         return rpc_result(rid, {"tools": TOOLS})
+    if method == "prompts/list":
+        return rpc_result(rid, {"prompts": [
+            {"name": "build_scene", "description": "从零搭一个可渲染场景的标准工作流（含工具调用顺序）"},
+            {"name": "iterate_scene", "description": "看渲染诊断后用 patch/preview/undo 迭代画面"},
+        ]})
+    if method == "prompts/get":
+        name = request.get("params", {}).get("name")
+        if name == "build_scene":
+            text = (
+                "用 native-engine 工具从零搭场景：\n" + "\n".join(WORKFLOW) +
+                "\n更快的方式：scene_templates 选一个模板 → load_template → render 看画面 → patch_scene 微调。"
+                "\n相机不确定时直接套 camera_recipes（model_closeup / wide_scene / low_angle）。"
+            )
+        elif name == "iterate_scene":
+            text = (
+                "迭代已有场景：\n"
+                "1) render 看 image + diagnosis + suggested_patch\n"
+                "2) 想试不同参数不动当前场景：render(preview={...})，对比后再决定\n"
+                "3) 满意就 patch_scene(**suggested_patch) 或自己写 patch（一次改多个字段）\n"
+                "4) 改坏了 undo（最多 32 步）；patch 是原子的，失败不会留半成品\n"
+                "5) 重复 1-4 直到画面满意，再 launch_window / package 交付"
+            )
+        else:
+            return rpc_error(rid, -32602, f"未知 prompt: {name}")
+        return rpc_result(rid, {
+            "description": name,
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+        })
     if method == "tools/call":
         params = request.get("params", {})
         result = handle_tool(params.get("name", ""), params.get("arguments") or {})
