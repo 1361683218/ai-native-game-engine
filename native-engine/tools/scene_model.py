@@ -53,6 +53,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 }
 
 MAX_ENTITIES = 8  # uniform buffer 容量：8 实体 × 2 slot
+MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
 
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）
 MODELS: dict[str, str] = {
@@ -77,6 +78,7 @@ def blank_scene(name: str = "untitled", preset: str = "mist-mountain") -> dict[s
         "light": dict(p["light"]),
         "fog": dict(p["fog"]),
         "post": dict(p["post"]),
+        "lights": [],  # 点光源数组（延迟渲染），最多 4 个
         "entities": [{
             "id": "ground", "shape": "plane", "size": 30.0,
             "position": [0.0, -0.5, 0.0], "color": [0.22, 0.34, 0.28],
@@ -109,6 +111,21 @@ def new_entity(entity_id: str, shape: str = "cube", **kwargs: Any) -> dict[str, 
     return e
 
 
+def new_light(position: list[float], color: list[float] | None = None,
+              radius: float = 8.0, intensity: float = 8.0) -> dict[str, Any]:
+    """构造点光源（延迟渲染：加光源不增加几何 pass 成本）。"""
+    if len(position) != 3:
+        raise ValueError("position 必须是三元数组")
+    if radius <= 0:
+        raise ValueError("radius 必须 > 0")
+    return {
+        "position": [float(v) for v in position],
+        "radius": float(radius),
+        "color": [float(v) for v in (color or [1.0, 1.0, 1.0])],
+        "intensity": float(intensity),
+    }
+
+
 def set_field(scene: dict[str, Any], key: str, value: Any) -> None:
     """按 'camera.distance' 这类路径设置场景字段。"""
     if key not in SCENE_FIELDS:
@@ -125,6 +142,11 @@ def validate(scene: dict[str, Any]) -> list[str]:
         return ["entities 必须是数组"]
     if len(entities) > MAX_ENTITIES:
         problems.append(f"实体数 {len(entities)} 超过上限 {MAX_ENTITIES}（uniform buffer 容量）")
+    lights = scene.get("lights", [])
+    if not isinstance(lights, list):
+        problems.append("lights 必须是数组")
+    elif len(lights) > MAX_POINT_LIGHTS:
+        problems.append(f"点光源数 {len(lights)} 超过上限 {MAX_POINT_LIGHTS}")
     ids: set[str] = set()
     for i, e in enumerate(entities):
         if not isinstance(e, dict):

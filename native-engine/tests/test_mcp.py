@@ -46,8 +46,8 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 11)
-        for expected in ("new_scene", "add_entity", "add_model", "render", "validate", "package"):
+        self.assertEqual(len(tools), 12)
+        for expected in ("new_scene", "add_entity", "add_model", "add_light", "render", "validate", "package"):
             self.assertIn(expected, names)
 
     def test_unknown_method(self):
@@ -119,6 +119,25 @@ class TestTools(unittest.TestCase):
         self.assertTrue(ent["model"].endswith("DamagedHelmet.gltf"))
         self.assertEqual(ent["rotation"], [90.0, 0.0, 0.0], "应自动转正坐标系")
         self.assertEqual(results[2]["scene"]["entities"][1]["id"], "helmet")
+
+    def test_add_light(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "light-flow"}),
+            req(2, "add_light", {"position": [2, 3, 0], "color": [0.2, 0.8, 1.0], "intensity": 10.0}),
+            req(3, "add_light", {"position": [-2, 2, 1], "radius": 5.0}),
+            req(4, "scene_state"),
+        ])]
+        self.assertTrue(results[1]["ok"])
+        self.assertEqual(results[1]["light"]["color"], [0.2, 0.8, 1.0])
+        self.assertEqual(results[2]["count"], 2)
+        self.assertEqual(len(results[3]["scene"]["lights"]), 2)
+
+    def test_light_cap(self):
+        requests = [req(1, "new_scene", {"name": "light-cap"})]
+        for i in range(5):
+            requests.append(req(2 + i, "add_light", {"position": [0, i, 0]}))
+        results = [tool_result(r) for r in run_requests(requests)]
+        self.assertFalse(results[-1]["ok"], "第 5 个点光源应被拒绝")
 
     def test_entity_cap(self):
         requests = [req(1, "new_scene", {"name": "cap"})]

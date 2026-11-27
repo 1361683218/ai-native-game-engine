@@ -26,19 +26,25 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 模型资产 | `assets/models/DamagedHelmet/` | Khronos 官方 PBR 测试模型（CC-BY 4.0），15K 顶点/5 张 PBR 纹理 |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码** |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
-| 天空 Pass | `src/shaders/sky.wgsl` | 全屏三角形程序化天空 + 太阳盘 |
-| PBR Pass | `src/shaders/pbr.wgsl` | Cook-Torrance + 阴影 + 高度雾 + 自发光 + **glTF 纹理采样(baseColor/金属粗糙度/法线)** → 线性 HDR |
+| **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
+| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + 阴影 + 天空 + 雾 → 线性 HDR |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 6 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 7 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
-| **AI 工具层** | `tools/mcp_server.py` | 10 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
+| **AI 工具层** | `tools/mcp_server.py` | 12 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
 | 场景模型 | `tools/scene_model.py` | Python 侧场景 schema、预设、校验（对齐 Rust scene.rs） |
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
-ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV → Tonemap
+ShadowDepths → GBuffer(MRT×3) → Lighting(全屏延迟) → Bright → BlurH → BlurV → Tonemap
 ```
+
+**为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
+- UE 的 `EncodeGBuffer()`（`DeferredShadingCommon.ush:843`）把材质拆进 A/B/C 三张 RT，光照放到全屏 pass 做
+- 收益：**光照与物体数解耦**——加光源只多算一次光照 pass，不重画几何体
+- 落地：场景 JSON 的 `lights` 数组（最多 4 个点光源）走 `add_light` MCP 工具；方向光仍走 scene.light
+- GBuffer 通道布局对齐 UE：A=`EncodeNormal`=N*0.5+0.5，B=(Metallic,Specular,Roughness,Emissive)，C=BaseColor+AO
 
 **着色器公式（源码实证）**：
 - Filament `surface_brdf.fs`：D_GGX / V_SmithGGXCorrelated / F_Schlick
@@ -64,17 +70,17 @@ ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV 
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
 - [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
-- [x] MCP 工具层（11 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] MCP 工具层（12 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
 - [x] glTF 2.0 模型接入（自研解析器 + PBR 纹理采样 + AI add_model 工具）
 
 ---
 
 ## AI 工具层（MCP）—— 为 AI 而生
 
-**AI 不写一行 Rust，通过 11 个结构化工具调完整引擎**：
+**AI 不写一行 Rust，通过 12 个结构化工具调完整引擎**：
 
 ```
-list_capabilities（含工作流+相机配方）→ new_scene → set_scene 调相机 → add_model/add_entity
+list_capabilities（含工作流+相机配方）→ new_scene → set_scene 调相机 → add_model/add_entity/add_light
     → validate → render（看图+构图诊断+建议）→ 照建议改参重渲染 → launch_window / package(dmg)
 ```
 
@@ -85,6 +91,7 @@ list_capabilities（含工作流+相机配方）→ new_scene → set_scene 调�
 | `set_scene` | 点分路径设置参数，如 `fog.density` / `post.bloom_intensity` |
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
 | **`add_model`** | **加载 glTF PBR 模型（内置 damaged-helmet），自动转正坐标系** |
+| **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
 | `validate` | 校验实体数/形状/字段 |
 | **`render`** | **返回画面本身（MCP image content）+ 构图诊断与可执行建议** |
 | `scene_state` | 场景 JSON + 渲染历史 + 上次诊断 |
@@ -180,7 +187,7 @@ cargo test                                     # 4 项相机交互单测
 ## 诚实状态
 
 原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
-- ✅ 管线层：6 pass 全链路（阴影→天空→PBR→bloom→tonemap），HDR 中间目标，数据驱动场景
+- ✅ 管线层：7 pass 延迟渲染（阴影→GBuffer→全屏光照→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ⚠️ 内容层：已接入真实 glTF 模型 + PBR 纹理（DamagedHelmet 验证）；但无草地/水面、无角色动画，模型库只有 1 个资产
 - ❌ 高级特性：Nanite/Lumen/SSAO/SSR/TAA/体积雾都还没实现

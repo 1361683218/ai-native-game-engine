@@ -84,9 +84,12 @@ class TestRenderPipeline(unittest.TestCase):
         """渲染输出必须包含多个 pass 的痕迹（用日志关键字验证 pass 链）。"""
         # 引擎当前不打印每个 pass，验证源码静态包含 pass 名即可
         main_src = (ROOT / "src" / "renderer.rs").read_text()
-        for pass_name in ("Shadow Pass", "Base Pass", "Bright Pass",
-                          "Blur H Pass", "Blur V Pass", "Composite Pass"):
+        for pass_name in ("Shadow Pass", "GBuffer Pass", "Lighting Pass",
+                          "Bright Pass", "Blur H Pass", "Blur V Pass", "Composite Pass"):
             self.assertIn(pass_name, main_src, f"缺少 pass: {pass_name}")
+        # 延迟渲染的核心结构：GBuffer MRT + 从深度重建世界坐标
+        self.assertIn("textureLoad(gbuffer_a", (ROOT / "src" / "shaders" / "lighting.wgsl").read_text())
+        self.assertIn("inverse", (ROOT / "src" / "math.rs").read_text())
 
 
 if __name__ == "__main__":

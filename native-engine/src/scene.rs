@@ -22,6 +22,15 @@ pub struct Entity {
     pub rotation: [f32; 3],   // 欧拉角（度），用于模型坐标系补偿
 }
 
+/// 点光源：position xyz + radius w；color rgb + intensity a（延迟渲染，最多 4 个）
+#[derive(Clone, Debug)]
+pub struct PointLight {
+    pub position: [f32; 3],
+    pub radius: f32,
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub name: String,
@@ -39,6 +48,7 @@ pub struct Scene {
     pub bloom_threshold: f32,
     pub bloom_intensity: f32,
     pub exposure: f32,
+    pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
 
@@ -106,6 +116,15 @@ impl Scene {
             bloom_threshold: f32_val(&post, "bloom_threshold", 0.7),
             bloom_intensity: f32_val(&post, "bloom_intensity", 0.9),
             exposure: f32_val(&post, "exposure", 1.0),
+            point_lights: root.get("lights").and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(|v| {
+                    let pos = f32_arr(v, "position", [0.0; 3]);
+                    let radius = f32_val(v, "radius", 8.0);
+                    let color = f32_arr(v, "color", [1.0, 1.0, 1.0]);
+                    let intensity = f32_val(v, "intensity", 5.0);
+                    if radius <= 0.0 { return None; }
+                    Some(PointLight { position: pos, radius, color, intensity })
+                }).take(4).collect()).unwrap_or_default(),
             entities,
         })
     }

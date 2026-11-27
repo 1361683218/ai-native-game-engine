@@ -9,10 +9,26 @@ use crate::scene::Scene;
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
-const PBR_SHADER: &str = include_str!("shaders/pbr.wgsl");
+const GBUFFER_SHADER: &str = include_str!("shaders/gbuffer.wgsl");
+const LIGHTING_SHADER: &str = include_str!("shaders/lighting.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
-const SKY_SHADER: &str = include_str!("shaders/sky.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
+
+/// 延迟光照 pass 的 uniform（每帧一次，与物体数无关）
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct LightUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    light_view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],
+    light_dir: [f32; 4],
+    light_color: [f32; 4],
+    fog_params: [f32; 4],
+    sun_params: [f32; 4],
+    post_params: [f32; 4], // x=exposure, y=ambient强度, z=金属反射强度, w=点光源数
+    point_lights: [[f32; 4]; 4], // xyz=位置, w=半径
+    point_colors: [[f32; 4]; 4],  // rgb=颜色, a=强度
+}
 // Uniforms = 4 mat4 + 7 vec4 = 368 字节，动态 offset 需 256 对齐 → stride 512
 pub const UNIFORM_STRIDE: usize = 512;
 const SHADOW_SIZE: u32 = 2048;
@@ -31,17 +47,6 @@ struct Uniforms {
     light_view_proj: [[f32; 4]; 4],
     fog_params: [f32; 4],
     sun_params: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct SkyUniforms {
-    cam_right: [f32; 4],
-    cam_up: [f32; 4],
-    cam_forward: [f32; 4],
-    camera_pos: [f32; 4],
-    sun_dir: [f32; 4],
-    params: [f32; 4],
 }
 
 #[repr(C)]
@@ -173,6 +178,11 @@ struct Targets {
     bright_view: wgpu::TextureView,
     blur_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
+    // GBuffer MRT（延迟渲染：A=法线 B=材质参数 C=BaseColor）
+    gbuffer_a_view: wgpu::TextureView,
+    gbuffer_b_view: wgpu::TextureView,
+    gbuffer_c_view: wgpu::TextureView,
+    lighting_bg: wgpu::BindGroup,
     bright_bg: wgpu::BindGroup,
     blur_h_bg: wgpu::BindGroup,
     blur_v_bg: wgpu::BindGroup,
@@ -186,21 +196,22 @@ pub struct Renderer {
     camera: Camera,
     // 静态资源
     uniform_buffer: wgpu::Buffer,
-    sky_buffer: wgpu::Buffer,
+    light_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
     linear_sampler: wgpu::Sampler,
     meshes: Vec<Mesh>,
     shadow_pipeline: wgpu::RenderPipeline,
-    sky_pipeline: wgpu::RenderPipeline,
-    pbr_pipeline: wgpu::RenderPipeline,
+    gbuffer_pipeline: wgpu::RenderPipeline,
+    lighting_pipeline: wgpu::RenderPipeline,
     bright_pipeline: wgpu::RenderPipeline,
     blur_h_pipeline: wgpu::RenderPipeline,
     blur_v_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     shadow_bg: wgpu::BindGroup,
-    sky_bg: wgpu::BindGroup,
     // 尺寸相关
     targets: Targets,
     hdr_format: wgpu::TextureFormat,
@@ -211,14 +222,14 @@ impl Renderer {
     pub async fn new(device: wgpu::Device, queue: wgpu::Queue, scene: Scene, width: u32, height: u32, final_format: wgpu::TextureFormat) -> Self {
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
         let ldr_format = final_format; // 离屏=Rgba8Unorm, 窗口=surface 实际格式
-        let pbr_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("PBR Shader"), source: wgpu::ShaderSource::Wgsl(PBR_SHADER.into()),
+        let gbuffer_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("GBuffer Shader"), source: wgpu::ShaderSource::Wgsl(GBUFFER_SHADER.into()),
+        });
+        let lighting_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Lighting Shader"), source: wgpu::ShaderSource::Wgsl(LIGHTING_SHADER.into()),
         });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
-        });
-        let sky_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Sky Shader"), source: wgpu::ShaderSource::Wgsl(SKY_SHADER.into()),
         });
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Post Shader"), source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()),
@@ -228,6 +239,12 @@ impl Renderer {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Uniform Buffer"),
             size: (UNIFORM_STRIDE * 16) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Light Uniform Buffer"),
+            size: std::mem::size_of::<LightUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -311,19 +328,6 @@ impl Renderer {
                 count: None,
             }],
         });
-        let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Sky BGL"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Post BGL"),
             entries: &[
@@ -366,6 +370,69 @@ impl Renderer {
             ],
         });
 
+        // Lighting BGL：3 张 GBuffer + 场景深度 + 阴影图 + 2 个 sampler + uniform
+        let lighting_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Lighting BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                // binding 1/2/3: GBuffer A/B/C（float 可过滤）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                // binding 4: 场景深度（depth, non-filtering）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                // binding 5: 阴影深度
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                // binding 6: 阴影比较 sampler
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None,
+                },
+                // binding 7: 线性 sampler（保留给以后 SSAO/纹理）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
+                },
+            ],
+        });
+
         // ---------- Pipelines ----------
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
@@ -403,51 +470,22 @@ impl Renderer {
             multiview_mask: None, cache: None,
         });
 
-        let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Sky Layout"), bind_group_layouts: &[Some(&sky_bgl)], immediate_size: 0,
+        let gbuffer_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("GBuffer Layout"), bind_group_layouts: &[Some(&pbr_bgl)], immediate_size: 0,
         });
-        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Sky Pipeline"),
-            layout: Some(&sky_pipeline_layout),
+        // GBuffer pass：3 张 MRT 并存材质数据（Rgba16Float）
+        let gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("GBuffer Pipeline"),
+            layout: Some(&gbuffer_pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &sky_module, entry_point: Some("vs_main"),
-                buffers: &[], compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &sky_module, entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24Plus,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(), bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
-            multiview_mask: None, cache: None,
-        });
-
-        let pbr_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("PBR Layout"), bind_group_layouts: &[Some(&pbr_bgl)], immediate_size: 0,
-        });
-        let pbr_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("PBR Pipeline"),
-            layout: Some(&pbr_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &pbr_module, entry_point: Some("vs_main"),
+                module: &gbuffer_module, entry_point: Some("vs_main"),
                 buffers: &[Some(vertex_layout)], compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &pbr_module, entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
+                module: &gbuffer_module, entry_point: Some("fs_main"),
+                targets: &[0, 1, 2].map(|_| Some(wgpu::ColorTargetState {
                     format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
-                })],
+                })),
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
@@ -460,6 +498,32 @@ impl Renderer {
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: Default::default(), bias: Default::default(),
             }),
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        let lighting_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Lighting Layout"), bind_group_layouts: &[Some(&lighting_bgl)], immediate_size: 0,
+        });
+        // Lighting pass：全屏延迟光照，输出线性 HDR
+        let lighting_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Lighting Pipeline"),
+            layout: Some(&lighting_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &lighting_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &lighting_module, entry_point: Some("fs_lighting"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
             multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
             multiview_mask: None, cache: None,
         });
@@ -617,10 +681,6 @@ impl Renderer {
         }).collect();
 
         // sky / post uniform buffer（每帧更新相机，先创建占位）
-        let sky_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Sky Uniform"), size: std::mem::size_of::<SkyUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
-        });
         let post_uniforms = PostUniforms {
             params: [scene.bloom_threshold, scene.bloom_intensity, scene.exposure, 0.0],
             texel: [1.0 / width as f32, 1.0 / height as f32, 0.0, 0.0],
@@ -643,35 +703,35 @@ impl Renderer {
             })
         };
         let shadow_bg = make_base_bg(&shadow_bgl);
-        let sky_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Sky BG"), layout: &sky_bgl,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: sky_buffer.as_entire_binding() }],
-        });
 
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
+            &lighting_bgl, &light_buffer, &shadow_view, &shadow_sampler,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, sky_buffer, post_buffer,
-            shadow_view, linear_sampler,
+            uniform_buffer, light_buffer, post_buffer,
+            shadow_view, shadow_sampler, linear_sampler,
             meshes,
-            shadow_pipeline, sky_pipeline, pbr_pipeline,
+            shadow_pipeline, gbuffer_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            post_bgl,
-            shadow_bg, sky_bg,
+            lighting_bgl, post_bgl,
+            shadow_bg,
             targets, hdr_format, ldr_format,
         };
         r.update_uniforms(0.0);
         r
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_targets(
         device: &wgpu::Device, width: u32, height: u32,
         hdr_format: wgpu::TextureFormat,
         post_bgl: &wgpu::BindGroupLayout, post_buffer: &wgpu::Buffer, linear_sampler: &wgpu::Sampler,
+        lighting_bgl: &wgpu::BindGroupLayout, light_buffer: &wgpu::Buffer,
+        shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
             let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
@@ -686,17 +746,40 @@ impl Renderer {
         let hdr = ct("HDR Scene", width, height, hdr_format, true);
         let bright = ct("Bright", width, height, hdr_format, false);
         let blur = ct("Blur Temp", width, height, hdr_format, false);
+        // GBuffer 三张 MRT：法线 / 材质参数 / BaseColor
+        let gbuffer_a = ct("GBufferA Normal", width, height, hdr_format, false);
+        let gbuffer_b = ct("GBufferB Material", width, height, hdr_format, false);
+        let gbuffer_c = ct("GBufferC Albedo", width, height, hdr_format, false);
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Depth Target"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth24Plus, usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // 延迟光照要从深度重建世界坐标，所以必须能被采样
+            format: wgpu::TextureFormat::Depth24Plus,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let hdr_view = hdr.create_view(&wgpu::TextureViewDescriptor::default());
         let bright_view = bright.create_view(&wgpu::TextureViewDescriptor::default());
         let blur_view = blur.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let gbuffer_a_view = gbuffer_a.create_view(&wgpu::TextureViewDescriptor::default());
+        let gbuffer_b_view = gbuffer_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let lighting_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Lighting BG"), layout: lighting_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: light_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&gbuffer_a_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&gbuffer_b_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&gbuffer_c_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(shadow_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+            ],
+        });
 
         let make_bg = |label: &str, src: &wgpu::TextureView, bloom: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -716,6 +799,7 @@ impl Renderer {
 
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
+            gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, lighting_bg,
             bright_bg, blur_h_bg, blur_v_bg, composite_bg,
         }
     }
@@ -734,6 +818,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.shadow_view, &self.shadow_sampler,
         );
         self.update_uniforms(0.0);
     }
@@ -742,7 +827,7 @@ impl Renderer {
 
     /// 更新所有 uniform（相机变化时每帧调用）
     fn update_uniforms(&mut self, time: f32) {
-        let (eye, forward, right, up) = self.camera.basis();
+        let (eye, _forward, _right, _up) = self.camera.basis();
         let aspect = self.targets.width as f32 / self.targets.height as f32;
         let proj = Mat4::perspective(self.camera.fov.to_radians(), aspect, 0.1, 100.0);
         let view_mat = Mat4::look_at(eye, self.camera.target, Vec3::new(0.0, 1.0, 0.0));
@@ -793,15 +878,25 @@ impl Renderer {
             self.queue.write_buffer(&self.uniform_buffer, ((i * 2 + 1) * UNIFORM_STRIDE) as u64, bytemuck::bytes_of(&shadow_u));
         }
 
-        let sky = SkyUniforms {
-            cam_right: [right.x, right.y, right.z, (self.camera.fov.to_radians() * 0.5).tan()],
-            cam_up: [up.x, up.y, up.z, aspect],
-            cam_forward: [forward.x, forward.y, forward.z, 0.0],
+        // 延迟光照 uniform：每帧一次，与物体数无关
+        let mut point_lights = [[0.0f32; 4]; 4];
+        let mut point_colors = [[0.0f32; 4]; 4];
+        for (i, pl) in self.scene.point_lights.iter().take(4).enumerate() {
+            point_lights[i] = [pl.position[0], pl.position[1], pl.position[2], pl.radius];
+            point_colors[i] = [pl.color[0], pl.color[1], pl.color[2], pl.intensity];
+        }
+        let light_u = LightUniforms {
+            inv_view_proj: view_proj.inverse().cols,
+            light_view_proj: light_view_proj.cols,
             camera_pos: [eye.x, eye.y, eye.z, 1.0],
-            sun_dir: [light_dir.x, light_dir.y, light_dir.z, self.scene.sun_disc],
-            params: [self.scene.exposure, 0.0, 0.0, 0.0],
+            light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
+            light_color: [self.scene.light_color[0], self.scene.light_color[1], self.scene.light_color[2], self.scene.light_intensity],
+            fog_params: [self.scene.fog_color[0], self.scene.fog_color[1], self.scene.fog_color[2], self.scene.fog_density],
+            sun_params: [light_dir.x, light_dir.y, light_dir.z, self.scene.sun_disc],
+            post_params: [self.scene.exposure, 0.6, 0.8, self.scene.point_lights.len().min(4) as f32],
+            point_lights, point_colors,
         };
-        self.queue.write_buffer(&self.sky_buffer, 0, bytemuck::bytes_of(&sky));
+        self.queue.write_buffer(&self.light_buffer, 0, bytemuck::bytes_of(&light_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -835,14 +930,24 @@ impl Renderer {
             }
         }
 
-        // Pass 2+3: Sky + BasePass → HDR
+        // Pass 2: GBuffer — MRT 写材质数据（法线/参数/BaseColor），不算光照
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Base Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.targets.hdr_view, depth_slice: None, resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
+                label: Some("GBuffer Pass"),
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.targets.gbuffer_a_view, depth_slice: None, resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.targets.gbuffer_b_view, depth_slice: None, resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.targets.gbuffer_c_view, depth_slice: None, resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.targets.depth_view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
@@ -850,10 +955,7 @@ impl Renderer {
                 }),
                 timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
             });
-            pass.set_pipeline(&self.sky_pipeline);
-            pass.set_bind_group(0, &self.sky_bg, &[]);
-            pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.pbr_pipeline);
+            pass.set_pipeline(&self.gbuffer_pipeline);
             for i in 0..self.meshes.len() {
                 let offset = ((i * 2) * UNIFORM_STRIDE) as u32;
                 pass.set_bind_group(0, &self.meshes[i].pbr_bind_group, &[offset]);
@@ -862,6 +964,9 @@ impl Renderer {
                 pass.draw_indexed(0..self.meshes[i].index_count, 0, 0..1);
             }
         }
+
+        // Pass 3: Lighting — 全屏读 GBuffer + 深度重建世界坐标，逐像素算 PBR
+        self.fullscreen_pass(&mut encoder, "Lighting Pass", &self.lighting_pipeline, &self.targets.lighting_bg, &self.targets.hdr_view);
 
         // Pass 4a: Bright
         self.fullscreen_pass(&mut encoder, "Bright Pass", &self.bright_pipeline, &self.targets.bright_bg, &self.targets.bright_view);
@@ -1058,6 +1163,7 @@ mod tests {
             light_dir: [0.5, 0.85, 0.3], light_color: [1.0; 3], light_intensity: 4.0,
             sun_disc: 1.0, fog_color: [0.7; 3], fog_density: 0.02,
             bloom_threshold: 0.7, bloom_intensity: 1.0, exposure: 1.0,
+            point_lights: vec![],
             entities: vec![],
         };
         let mut c = test_camera();

@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
-    MAX_ENTITIES, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
-    blank_scene, new_entity, set_field, validate,
+    MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
+    blank_scene, new_entity, new_light, set_field, validate,
 )
 
 PROTOCOL = "2024-11-05"
@@ -174,6 +174,23 @@ TOOLS = [
         },
     },
     {
+        "name": "add_light",
+        "description": (
+            "加点光源（延迟渲染架构：加光源不重画几何体，最多 4 个）。"
+            "适合让发光水晶真正照亮周围物体，或做局部色光。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "position": {"type": "array", "items": {"type": "number"}, "description": "[x,y,z]"},
+                "color": {"type": "array", "items": {"type": "number"}, "description": "[r,g,b] 0~1"},
+                "radius": {"type": "number", "description": "影响半径，默认 8"},
+                "intensity": {"type": "number", "description": "强度，默认 8"},
+            },
+            "required": ["position"],
+        },
+    },
+    {
         "name": "remove_entity",
         "description": "按 id 删除实体。",
         "parameters": {
@@ -255,6 +272,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "presets": list(PRESETS),
             "models": list(MODELS),
             "max_entities": MAX_ENTITIES,
+            "max_point_lights": MAX_POINT_LIGHTS,
             "render_pipeline": "ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
@@ -311,6 +329,21 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": f"实体 id 重复: {ent['id']}"}
         scene["entities"].append(ent)
         return {"ok": True, "entity": ent, "note": "glTF 模型将在 render 时加载纹理并渲染"}
+
+    if name == "add_light":
+        lights = scene.setdefault("lights", [])
+        if len(lights) >= MAX_POINT_LIGHTS:
+            return {"ok": False, "error": f"点光源已达上限 {MAX_POINT_LIGHTS}"}
+        try:
+            light = new_light(
+                args["position"], args.get("color"),
+                args.get("radius", 8.0), args.get("intensity", 8.0),
+            )
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        lights.append(light)
+        return {"ok": True, "light": light, "count": len(lights),
+                "note": "延迟渲染：点光源在光照 pass 生效，不增加几何 pass 成本"}
 
     if name == "remove_entity":
         before = len(scene["entities"])

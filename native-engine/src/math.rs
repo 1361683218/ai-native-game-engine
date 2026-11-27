@@ -148,4 +148,40 @@ impl Mat4 {
         out
     }
 
+    /// 4x4 逆矩阵（Gauss-Jordan 消元，列主序）。
+    /// Lighting pass 用它从深度重建世界坐标：world = inv(viewProj) * (uv, depth, 1)。
+    pub fn inverse(&self) -> Self {
+        // 展开成 [行][列] 的增广矩阵 [A | I]
+        let mut m = [[0.0f64; 8]; 4];
+        for r in 0..4 {
+            for c in 0..4 {
+                m[r][c] = self.cols[c][r] as f64;
+            }
+            m[r][4 + r] = 1.0;
+        }
+        for col in 0..4 {
+            // 选主元
+            let mut pivot = col;
+            for r in (col + 1)..4 {
+                if m[r][col].abs() > m[pivot][col].abs() { pivot = r; }
+            }
+            if m[pivot][col].abs() < 1e-12 { return Self::identity(); }
+            m.swap(col, pivot);
+            let inv_p = 1.0 / m[col][col];
+            for c in 0..8 { m[col][c] *= inv_p; }
+            for r in 0..4 {
+                if r == col { continue; }
+                let factor = m[r][col];
+                if factor.abs() < 1e-12 { continue; }
+                for c in 0..8 { m[r][c] -= factor * m[col][c]; }
+            }
+        }
+        let mut out = Self::identity();
+        for r in 0..4 {
+            for c in 0..4 {
+                out.cols[c][r] = m[r][4 + c] as f32;
+            }
+        }
+        out
+    }
 }
