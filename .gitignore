@@ -34,4 +34,5 @@ native-engine/projects/
 
 # 验收截图 / 测试渲染产物：本地保留，不入库
 **/output/*.png
+**/output/*.mp4
 web-engine/projects/*/final.png

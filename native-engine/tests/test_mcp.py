@@ -105,8 +105,11 @@ class TestTools(unittest.TestCase):
         self.assertIn("fog.density", r["scene_fields"])
         self.assertIn("shrine", r["templates"])
         self.assertIn("post.ao_intensity", r["scene_fields"])
+        self.assertIn("post.dof_enabled", r["scene_fields"])
+        self.assertIn("camera.yaw", r["scene_fields"])
+        self.assertIn("post.sky_horizon", r["scene_fields"])
         self.assertIn("damaged-helmet", r["models"])
-        self.assertEqual(r["max_entities"], 8)
+        self.assertEqual(r["max_entities"], 16)
         self.assertTrue(r["workflow"], "应给 AI 工作流引导")
         self.assertIn("camera_recipes", r)
         self.assertIn("camera.distance", r["camera_recipes"]["model_closeup"])
@@ -185,10 +188,10 @@ class TestTools(unittest.TestCase):
 
     def test_entity_cap(self):
         requests = [req(1, "new_scene", {"name": "cap"})]
-        for i in range(9):  # 已有 ground，加 9 个 → 超过上限 8
+        for i in range(16):  # 已有 ground，加 16 个 → 超过上限 16
             requests.append(req(2 + i, "add_entity", {"id": f"e{i}", "shape": "cube"}))
         results = [tool_result(r) for r in run_requests(requests)]
-        self.assertTrue(results[-1]["ok"] is False, "第 9 个实体应被拒绝")
+        self.assertTrue(results[-1]["ok"] is False, "第 17 个实体应被拒绝")
 
 
 class TestRenderClosedLoop(unittest.TestCase):

@@ -378,7 +378,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
             "max_point_lights": MAX_POINT_LIGHTS,
-            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → SSR → VolumetricFog → TAA → Exposure → Bloom → Tonemap",
+            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → SSR → VolumetricFog → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
             "diagnosis_fields": ["avg_luma", "grid_luma(3x3)", "tone[shadow,mid,highlight]", "dominant(top4)"],

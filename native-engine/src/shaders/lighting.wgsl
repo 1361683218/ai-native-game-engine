@@ -17,6 +17,10 @@ struct LightUniforms {
     // 点光源：xyz=位置, w=半径；颜色 rgb + 强度 a
     point_lights: array<vec4<f32>, 4>,
     point_colors: array<vec4<f32>, 4>,
+    sky_horizon: vec4<f32>,      // rgb=地平线天空色
+    sky_zenith: vec4<f32>,       // rgb=天顶天空色
+    ambient_sky: vec4<f32>,      // rgb=上方环境光
+    ambient_ground: vec4<f32>,   // rgb=下方环境光
 };
 
 @group(0) @binding(0) var<uniform> u: LightUniforms;
@@ -88,8 +92,8 @@ fn shadow_visibility(world_pos: vec3<f32>, NoL: f32) -> f32 {
 
 fn sky_color(dir: vec3<f32>) -> vec3<f32> {
     let h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    let horizon = vec3<f32>(0.72, 0.80, 0.86);
-    let zenith = vec3<f32>(0.16, 0.34, 0.60);
+    let horizon = u.sky_horizon.rgb;
+    let zenith = u.sky_zenith.rgb;
     var col = mix(horizon, zenith, pow(h, 0.7));
     let sunDot = max(dot(normalize(dir), normalize(u.sun_params.xyz)), 0.0);
     let disc = pow(sunDot, 2048.0) * u.sun_params.w;
@@ -158,8 +162,8 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     }
 
     // 半球环境光 + 金属反射（材质参数从 GBuffer 读，不再穿透传）
-    let sky_ambient = vec3<f32>(0.45, 0.58, 0.72);
-    let ground_ambient = vec3<f32>(0.18, 0.15, 0.12);
+    let sky_ambient = u.ambient_sky.rgb;
+    let ground_ambient = u.ambient_ground.rgb;
     let hemi = mix(ground_ambient, sky_ambient, N.y * 0.5 + 0.5);
     color += albedo * hemi * u.post_params.y * (1.0 - metallic) * ao;
     let reflect_dir = reflect(-V, N);

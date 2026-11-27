@@ -32,9 +32,10 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |
 | **SSR Pass** | `src/shaders/ssr.wgsl` | **屏幕空间反射**：24 步几何射线 + 世界空间深度比较 + 3×3 降噪，Fresnel/粗糙度/metallic 混合；默认关闭，`ssr_showcase.json` 有演示 |
 | **Volumetric Fog Pass** | `src/shaders/volumetric_fog.wgsl` | **体积雾/体积光**：16-24 步 ray marching + 指数高度衰减 + shadow + HG 相位散射；语义预设一键切换 |
+| **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
 | **Exposure Pass** | `src/shaders/exposure.wgsl` | **自动曝光**：16×16 稀疏采样求平均亮度 → 中灰目标 → 对数域指数自适应（明暗速度不对称）；1x1 纹理纯 GPU 无 readback |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 12 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 13 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
 | **AI 工具层** | `tools/mcp_server.py` | 12 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
@@ -42,7 +43,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
-ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) → VolumetricFog(体积雾) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
+ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) → VolumetricFog(体积雾) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
 ```
 
 **为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
@@ -133,6 +134,8 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 另外暴露了 MCP `prompts/list`（`build_scene` / `iterate_scene`），AI 客户端可直接拉取工作流，不只靠工具 description。
 
+**电影级演示**：`scenes/cinematic_shrine.json` 是一个设计过的场景（暗紫黄昏 + 冷暖晶体 + 柱廊纵深 + 前景画框 + 景深聚焦）。`python3 tools/render_video.py scenes/cinematic_shrine.json output/demo.mp4` 一键生成运镜视频——关键帧相机路径（yaw 绕拍 + 推进 + 抬升）逐帧渲染，ffmpeg 编码 H.264 MP4。场景的 `camera.yaw`、`post.sky_*`、`post.ambient_*` 都可被 AI 用 `patch_scene` 调。
+
 **验证**：26 项 Python 回归全过（含 patch 原子性、undo 往返、preview 不污染、prompts 协议），Rust 5/5。
 
 **仓库卫生**：验收截图只留在本地 `output/`，已从 git 移除并加忽略规则——二进制证据不入库，仓库只放代码、文档和运行必需资产（DamagedHelmet 纹理）。
@@ -207,10 +210,10 @@ cargo test                                     # 4 项相机交互单测
 ## 诚实状态
 
 原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
-- ✅ 管线层：12 pass（阴影→GBuffer→SSAO→延迟光照→SSR→体积雾→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
+- ✅ 管线层：13 pass（阴影→GBuffer→SSAO→延迟光照→SSR→体积雾→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ⚠️ 内容层：已接入真实 glTF 模型 + PBR 纹理（DamagedHelmet 验证）；但无草地/水面、无角色动画，模型库只有 1 个资产
-- ❌ 高级特性：Nanite/Lumen 还没实现（SSAO、TAA、SSR、体积雾、自动曝光已实现简化版）
+- ❌ 高级特性：Nanite/Lumen 还没实现（SSAO、TAA、SSR、体积雾、景深、自动曝光已实现简化版）
 
 **离 Fable 5.2 或 UE 的质感还差得远**——差距不在管线骨架，在资产精细度和高级渲染特性。
 这是接下来逐层要补的，不假装达标。

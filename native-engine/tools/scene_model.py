@@ -18,6 +18,7 @@ SCENE_FIELDS: dict[str, Any] = {
     "camera.target_y": 2.0,
     "camera.fov": 50.0,
     "camera.orbit_speed": 0.0,
+    "camera.yaw": 0.0,
     "light.direction": [0.5, 0.85, 0.3],
     "light.color": [1.0, 0.93, 0.84],
     "light.intensity": 4.2,
@@ -48,6 +49,14 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ssr_step": 0.35,
     "post.ssr_thickness": 0.3,
     "post.ssr_max_distance": 30.0,
+    "post.dof_enabled": False,
+    "post.dof_focus_distance": 12.0,
+    "post.dof_aperture": 8.0,
+    "post.dof_max_coc": 12.0,
+    "post.sky_horizon": [0.72, 0.80, 0.86],
+    "post.sky_zenith": [0.16, 0.34, 0.60],
+    "post.ambient_sky": [0.45, 0.58, 0.72],
+    "post.ambient_ground": [0.18, 0.15, 0.12],
 }
 
 # 预设：AI 用名字选视觉基调，不用记参数
@@ -74,7 +83,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-MAX_ENTITIES = 8  # uniform buffer 容量：8 实体 × 2 slot
+MAX_ENTITIES = 16  # uniform buffer 容量：16 实体 × 2 slot
 MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
 
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）
