@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use ai_engine_rs::engine::Engine;
 use ai_engine_rs::platformer::Inputs;
-use ai_engine_rs::verify::{check_parity, run_assertions, scripted_bot};
+use ai_engine_rs::verify::{check_parity, check_tool_parity, run_assertions, scripted_bot};
 
 fn vectors_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -50,19 +50,40 @@ fn main() {
         }
     }
 
-    println!("\n[2] bot 通关能力");
+    println!("\n[2] 工具层跨语言一致性");
+    let tool_vectors_path = vectors_path()
+        .parent()
+        .unwrap()
+        .join("tool_vectors.json");
+    match check_tool_parity(&tool_vectors_path) {
+        Ok(results) => {
+            for (name, ok, detail) in &results {
+                println!("  {} {}", if *ok { "PASS" } else { "FAIL" }, name);
+                if !detail.is_empty() {
+                    println!("{}", detail);
+                }
+                failed |= !ok;
+            }
+        }
+        Err(e) => {
+            eprintln!("  无法验证: {}", e);
+            failed = true;
+        }
+    }
+
+    println!("\n[3] bot 通关能力");
     let mut bot_engine = Engine::new(1);
     let bot = scripted_bot(&mut bot_engine, 1200);
     println!("  status={} ticks={} hash={}", bot["status"], bot["ticks"], bot["state_hash"]);
     failed |= bot["ok"] != true;
 
-    println!("\n[3] 不变量断言");
+    println!("\n[4] 不变量断言");
     for (name, ok, detail) in run_assertions(&bot_engine.world) {
         println!("  {} {}: {}", if ok { "PASS" } else { "FAIL" }, name, detail);
         failed |= !ok;
     }
 
-    println!("\n[4] 性能基准 (纯逻辑，无渲染)");
+    println!("\n[5] 性能基准 (纯逻辑，无渲染)");
     let iterations = 2_000_000u64;
     let inputs = Inputs {
         right: true,
@@ -87,7 +108,7 @@ fn main() {
     );
 
     // Python 对照基准：同样的循环
-    println!("\n[5] Python 对照基准");
+    println!("\n[6] Python 对照基准");
     let py_script = r#"
 import time, sys
 sys.path.insert(0, "AI_ENGINE_PATH")

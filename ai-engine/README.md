@@ -10,7 +10,8 @@
 # Python 参考实现
 python3 -m unittest discover -s tests -v   # 15 项回归测试
 python3 demo.py                             # 端到端闭环演示
-python3 tools/export_vectors.py             # 导出跨语言验证向量
+python3 tools/export_vectors.py             # 导出状态哈希向量
+python3 tools/export_tool_vectors.py        # 导出工具调用向量
 
 # Rust 实现（含跨语言校验 + 性能基准）
 cd ../ai-engine-rs
@@ -29,6 +30,10 @@ Python 无第三方依赖，3.10+（实测 3.13）。Rust 需要 cargo（实测 
 - **Python 是参考实现**：可读性强，作为协议权威和快速迭代的沙盒。
 
 向量文件 `tests/parity_vectors.json` 是两边的契约，包含 8 组场景（3 个种子初始态、右行、跳跃周期、混合输入、bot 通关）。
+
+`tests/tool_vectors.json` 是第二层契约：5 组工具调用序列的返回结果，确保 AI 看到的接口在两种语言里也一致。
+
+**Rust 版已补齐工具层并做成 MCP server**（`../ai-engine-rs/src/bin/mcp_server.rs`），AI 现在可以直接驱动高性能内核，不用绕道 Python。
 
 ## 四层结构
 

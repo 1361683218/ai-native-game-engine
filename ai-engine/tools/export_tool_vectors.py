@@ -1,0 +1,88 @@
+"""导出工具调用向量：Python 端工具层的返回结果基线。
+
+Rust 端必须对同样的工具调用序列返回结构完全一致的结果。
+这验证了"AI 看到的接口"在两种语言里也是同一个。
+
+运行: python3 tools/export_tool_vectors.py
+输出: tests/tool_vectors.json
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from engine.engine import Engine  # noqa: E402
+from engine.tools import call_tool  # noqa: E402
+
+# 每条向量是一个独立的工具调用序列，从新引擎开始
+SEQUENCES = [
+    {
+        "name": "reset_and_status",
+        "seed": 1,
+        "calls": [
+            {"tool": "reset", "args": {"seed": 42}},
+            {"tool": "get_status", "args": {}},
+        ],
+    },
+    {
+        "name": "step_right",
+        "seed": 7,
+        "calls": [
+            {"tool": "step", "args": {"ticks": 100, "inputs": {"right": True}}},
+            {"tool": "get_status", "args": {}},
+        ],
+    },
+    {
+        "name": "query_all",
+        "seed": 3,
+        "calls": [
+            {"tool": "query", "args": {"kind": "platform"}},
+            {"tool": "query", "args": {"kind": "player", "fields": ["kind", "x", "y"]}},
+        ],
+    },
+    {
+        "name": "spawn_and_query",
+        "seed": 5,
+        "calls": [
+            {"tool": "spawn", "args": {"kind": "coin", "components": {"x": 100, "y": 200}}},
+            {"tool": "query", "args": {"kind": "coin"}},
+            {"tool": "get_state", "args": {}},
+        ],
+    },
+    {
+        "name": "error_paths",
+        "seed": 1,
+        "calls": [
+            {"tool": "no_such_tool", "args": {}},
+            {"tool": "spawn", "args": {"kind": 123, "components": "bad"}},
+        ],
+    },
+]
+
+
+def main() -> None:
+    vectors = []
+    for seq in SEQUENCES:
+        engine = Engine(seed=seq["seed"])
+        results = []
+        for call in seq["calls"]:
+            result = call_tool(engine, call["tool"], call["args"])
+            results.append({"tool": call["tool"], "args": call["args"], "result": result})
+        vectors.append({"name": seq["name"], "seed": seq["seed"], "calls": results})
+
+    out = ROOT / "tests" / "tool_vectors.json"
+    out.write_text(
+        json.dumps(vectors, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    print(f"导出 {len(vectors)} 组工具向量 -> {out}")
+    for v in vectors:
+        print(f"  {v['name']:20} {len(v['calls'])} calls")
+
+
+if __name__ == "__main__":
+    main()

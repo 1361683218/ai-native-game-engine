@@ -12,6 +12,31 @@ cargo test                      # 2 项单元测试
 
 依赖：`serde_json`、`sha2`。两者都是成熟稳定的库。
 
+### MCP server（AI 直接驱动引擎）
+
+```bash
+cargo build --release --bin mcp_server
+python3 tests/mcp_smoke.py   # 9 项协议冒烟测试
+```
+
+stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期内保持，AI 可连续调用 reset/step/query。
+
+接入 WorkBuddy / Claude Desktop 的配置：
+
+```json
+{
+  "mcpServers": {
+    "ai-engine": {
+      "command": "/绝对路径/ai-engine-rs/target/release/mcp_server",
+      "args": []
+    }
+  }
+}
+```
+
+暴露 6 个工具：reset / step / query / spawn / get_state / get_status。每个都带 JSON Schema。
+诊断信息走 stderr，stdout 只输出协议消息。
+
 ## 为什么用 Rust
 
 **跨平台**：单一代码库可编译到 macOS / Linux / Windows / WebAssembly，无运行时依赖，产物是单个二进制。C++ 也能跨平台但工具链碎片化，构建脚本复杂。
@@ -50,7 +75,9 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 | `src/state.rs` | ECS + 规范化导出 + SHA256 哈希 |
 | `src/platformer.rs` | 定点数物理（SCALE=256），零实体克隆 |
 | `src/engine.rs` | 固定时间步循环 |
-| `src/verify.rs` | 跨语言重放、不变量断言、bot 通关 |
+| `src/verify.rs` | 跨语言重放、工具一致性、不变量断言、bot 通关 |
+| `src/tools.rs` | 6 个带 JSON Schema 的工具，AI 唯一操作入口 |
+| `src/bin/mcp_server.rs` | stdio JSON-RPC MCP 协议层 |
 
 ## 踩过的坑
 
@@ -58,9 +85,18 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 
 **Python floor 除法**：`jitter // 2` 在负数时 Python 向下取整、Rust 向零截断。用 `floor_div()` 显式复现，否则种子不同时状态会分叉。
 
+## 双层一致性验证
+
+除了状态哈希向量，现在还有**工具层向量**：`../ai-engine/tests/tool_vectors.json`。
+
+Python 导出 5 组工具调用序列（重置、推进、查询、生成、错误路径）的返回结果，
+Rust 逐条重放并对比结果 JSON。两个独立实现的"AI 接口"必须完全一致。
+
+运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 5 组。
+
 ## 下一步
 
-1. 移植工具层 `call_tool` 到 Rust，让 AI 能直接驱动 Rust 内核
-2. 用 `cross` 验证 aarch64 / wasm32 交叉编译
-3. 加 ASCII 渲染层（可选，不进状态哈希）
-4. 把工具层暴露成 MCP server
+1. 用 `cross` 验证 aarch64 / wasm32 交叉编译
+2. 加 ASCII 渲染层（可选，不进状态哈希）
+3. MCP server 增加 resources/prompts 能力
+4. 让 Python 版也暴露 MCP，验证两端协议一致

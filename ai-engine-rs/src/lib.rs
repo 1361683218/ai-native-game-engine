@@ -6,6 +6,7 @@ pub mod engine;
 pub mod platformer;
 pub mod rng;
 pub mod state;
+pub mod tools;
 pub mod verify;
 
 pub use engine::Engine;

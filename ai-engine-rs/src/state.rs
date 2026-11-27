@@ -54,7 +54,7 @@ impl Entity {
         self.set(key, json!(value));
     }
 
-    fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> Value {
         let mut obj = Map::new();
         obj.insert("id".to_string(), json!(self.id));
         for (k, v) in &self.components {

@@ -1,0 +1,205 @@
+//! AI 可调用的工具层 —— 与 Python tools.py 协议完全一致。
+//!
+//! 引擎不暴露内部对象给 AI，只暴露 6 个带 JSON Schema 的工具。
+//! 错误也以结构化 JSON 返回，不 panic，让 AI 能自行处理。
+
+use serde_json::{json, Map, Value};
+
+use crate::engine::Engine;
+use crate::platformer;
+use crate::state::World;
+
+/// 工具 schema。AI 读它就知道怎么调用，将来直接映射成 MCP tools/list。
+pub fn tool_schemas() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "reset",
+            "description": "用指定种子重置世界到初始关卡。种子相同则世界完全相同。",
+            "parameters": {
+                "type": "object",
+                "properties": {"seed": {"type": "integer", "description": "随机种子"}},
+                "required": ["seed"]
+            }
+        }),
+        json!({
+            "name": "step",
+            "description": "推进 N 帧。inputs 是逐帧输入覆盖表：left/right/jump 为布尔值。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticks": {"type": "integer", "minimum": 1, "maximum": 10000},
+                    "inputs": {
+                        "type": "object",
+                        "properties": {
+                            "left": {"type": "boolean"},
+                            "right": {"type": "boolean"},
+                            "jump": {"type": "boolean"}
+                        }
+                    }
+                },
+                "required": ["ticks"]
+            }
+        }),
+        json!({
+            "name": "query",
+            "description": "查询世界中的实体。可按 kind 过滤，返回实体组件的 JSON 列表。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "description": "实体类型，如 player/platform/goal"},
+                    "fields": {"type": "array", "items": {"type": "string"}}
+                }
+            }
+        }),
+        json!({
+            "name": "spawn",
+            "description": "在世界里生成一个新实体。组件必须是 JSON 可序列化的键值对。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string"},
+                    "components": {"type": "object"}
+                },
+                "required": ["kind", "components"]
+            }
+        }),
+        json!({
+            "name": "get_state",
+            "description": "返回完整世界的规范化状态快照（含状态哈希）。用于验证与存档。",
+            "parameters": {"type": "object", "properties": {}}
+        }),
+        json!({
+            "name": "get_status",
+            "description": "返回当前对局状态：running / won / dead，以及 tick 数。",
+            "parameters": {"type": "object", "properties": {}}
+        }),
+    ]
+}
+
+fn arg_i64(args: &Map<String, Value>, key: &str, default: i64) -> i64 {
+    args.get(key)
+        .and_then(Value::as_i64)
+        .unwrap_or(default)
+}
+
+fn inputs_from(value: Option<&Value>) -> platformer::Inputs {
+    let Some(value) = value else {
+        return platformer::Inputs::default();
+    };
+    let obj = match value.as_object() {
+        Some(o) => o,
+        None => return platformer::Inputs::default(),
+    };
+    let get = |k: &str| obj.get(k).and_then(Value::as_bool).unwrap_or(false);
+    platformer::Inputs {
+        left: get("left"),
+        right: get("right"),
+        jump: get("jump"),
+    }
+}
+
+fn do_reset(engine: &mut Engine, args: &Map<String, Value>) -> Value {
+    let seed = arg_i64(args, "seed", 1);
+    engine.seed = seed;
+    let mut world = World::new(seed);
+    platformer::build_level(&mut world);
+    engine.world = world;
+    json!({"ok": true, "seed": seed, "state_hash": engine.state_hash()})
+}
+
+fn do_step(engine: &mut Engine, args: &Map<String, Value>) -> Value {
+    let ticks = arg_i64(args, "ticks", 1);
+    let inputs = inputs_from(args.get("inputs"));
+    engine.run(ticks, |_| inputs);
+    json!({
+        "ok": true,
+        "ticks": ticks,
+        "status": engine.world.status,
+        "tick": engine.world.tick,
+        "state_hash": engine.state_hash()
+    })
+}
+
+fn do_query(engine: &Engine, args: &Map<String, Value>) -> Value {
+    let kind = args.get("kind").and_then(Value::as_str);
+    let fields: Option<Vec<&str>> = args.get("fields").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .collect()
+    });
+
+    let entities: Vec<Value> = engine
+        .world
+        .all(kind)
+        .iter()
+        .map(|e| {
+            let full = e.to_value();
+            match &fields {
+                Some(keys) => {
+                    let mut filtered = Map::new();
+                    if let Some(obj) = full.as_object() {
+                        for (k, v) in obj {
+                            if keys.contains(&k.as_str()) || k == "id" {
+                                filtered.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                    Value::Object(filtered)
+                }
+                None => full,
+            }
+        })
+        .collect();
+
+    json!({"ok": true, "count": entities.len(), "entities": entities})
+}
+
+fn do_spawn(engine: &mut Engine, args: &Map<String, Value>) -> Value {
+    let kind = args.get("kind").and_then(Value::as_str);
+    let components = args.get("components").and_then(Value::as_object);
+
+    match (kind, components) {
+        (Some(kind), Some(components)) => {
+            let mut comps = components.clone();
+            comps.insert("kind".to_string(), json!(kind));
+            let id = engine.world.spawn(comps);
+            json!({"ok": true, "id": id, "state_hash": engine.state_hash()})
+        }
+        _ => json!({"ok": false, "error": "kind 必须是字符串，components 必须是对象"}),
+    }
+}
+
+fn do_get_state(engine: &Engine) -> Value {
+    json!({
+        "ok": true,
+        "state": engine.world.export(),
+        "state_hash": engine.state_hash()
+    })
+}
+
+fn do_get_status(engine: &Engine) -> Value {
+    json!({
+        "ok": true,
+        "status": engine.world.status,
+        "tick": engine.world.tick,
+        "seed": engine.seed
+    })
+}
+
+/// 统一的工具调用入口。任何错误都返回结构化 JSON，不 panic。
+pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> Value {
+    let args = arguments.and_then(Value::as_object).cloned().unwrap_or_default();
+    match name {
+        "reset" => do_reset(engine, &args),
+        "step" => do_step(engine, &args),
+        "query" => do_query(engine, &args),
+        "spawn" => do_spawn(engine, &args),
+        "get_state" => do_get_state(engine),
+        "get_status" => do_get_status(engine),
+        _ => json!({
+            "ok": false,
+            "error": format!("未知工具: {}", name),
+            "available": ["reset", "step", "query", "spawn", "get_state", "get_status"]
+        }),
+    }
+}

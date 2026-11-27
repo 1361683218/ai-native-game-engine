@@ -111,6 +111,45 @@ pub fn check_parity(vectors_path: &Path) -> Result<Vec<ParityResult>, String> {
     Ok(results)
 }
 
+/// 读取 Python 导出的工具向量，逐条重放工具调用，对比返回结果。
+/// 这验证"AI 看到的接口"在两种语言里行为一致。
+pub fn check_tool_parity(vectors_path: &Path) -> Result<Vec<(String, bool, String)>, String> {
+    let text = std::fs::read_to_string(vectors_path)
+        .map_err(|e| format!("无法读取 {}: {}", vectors_path.display(), e))?;
+    let vectors: Vec<Value> = serde_json::from_str(&text)
+        .map_err(|e| format!("无法解析 {}: {}", vectors_path.display(), e))?;
+
+    let mut results = Vec::new();
+    for vector in vectors {
+        let name = vector["name"].as_str().unwrap_or("?").to_string();
+        let seed = vector["seed"].as_i64().unwrap_or(1);
+        let mut engine = Engine::new(seed);
+        let mut all_match = true;
+        let mut detail = String::new();
+
+        if let Some(calls) = vector["calls"].as_array() {
+            for entry in calls {
+                let tool = entry["tool"].as_str().unwrap_or("");
+                let expected = &entry["result"];
+                let arguments = entry.get("args");
+                let actual = crate::tools::call_tool(&mut engine, tool, arguments);
+                if actual != *expected {
+                    all_match = false;
+                    detail = format!(
+                        "工具 {} 返回不一致\n  expected: {}\n  actual:   {}",
+                        tool,
+                        serde_json::to_string(expected).unwrap_or_default(),
+                        serde_json::to_string(&actual).unwrap_or_default()
+                    );
+                    break;
+                }
+            }
+        }
+        results.push((name, all_match, detail));
+    }
+    Ok(results)
+}
+
 /// 不变量断言，全部通过才允许合并。
 pub fn run_assertions(world: &World) -> Vec<(&'static str, bool, String)> {
     let mut out = Vec::new();
