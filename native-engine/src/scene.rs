@@ -76,6 +76,9 @@ pub struct Scene {
     pub fog_max_distance: f32,
     pub fog_steps: u32,
     // 景深：enabled 或 focus_distance>0 开启；aperture 控制虚化强度
+    // HDRI 环境贴图（equirectangular PNG，相对项目根）；为空则用内置默认
+    pub env_map: Option<String>,
+    pub env_intensity: f32,
     pub dof_enabled: bool,
     pub dof_focus_distance: f32,
     pub dof_aperture: f32,
@@ -211,6 +214,8 @@ impl Scene {
             fog_start: f32_val(&fog, "start", 1.0),
             fog_max_distance: f32_val(&fog, "max_distance", 60.0),
             fog_steps: fog.get("steps").and_then(Value::as_u64).unwrap_or(16) as u32,
+            env_map: root.get("env_map").and_then(Value::as_str).map(str::to_string),
+            env_intensity: root.get("env_intensity").and_then(Value::as_f64).unwrap_or(1.0) as f32,
             dof_enabled: post.get("dof_enabled").and_then(Value::as_bool).unwrap_or(false),
             dof_focus_distance: f32_val(&post, "dof_focus_distance", 12.0),
             dof_aperture: f32_val(&post, "dof_aperture", 8.0),

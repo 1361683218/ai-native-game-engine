@@ -1,0 +1,7 @@
+HDRI environment maps (aarfontein_dusk_1k.hdr)
+Source: Poly Haven — https://polyhaven.com/hdris
+License: CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The .png files in this directory are tonemapped conversions of the .hdr sources
+produced by tools/hdr2png.py; they inherit the same CC0 license.

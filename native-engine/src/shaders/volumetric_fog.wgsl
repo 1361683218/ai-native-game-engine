@@ -69,7 +69,11 @@ fn fs_volumetric_fog(in: FullscreenOut) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.pos.xy);
     let scene = textureLoad(scene_color, pixel, 0).rgb;
     let depth = textureLoad(scene_depth, pixel, 0);
-    if (depth >= 1.0 || u.fog_color.a <= 0.0) { return vec4<f32>(scene, 1.0); }
+    if (u.fog_color.a <= 0.0) { return vec4<f32>(scene, 1.0); }
+
+    // 天空像素不参与雾积分（保持 sky_color 原色）；地平线衔接由场景侧
+    // 让 fog.color == sky_horizon 实现，避免 inscatter 把天空整体洗灰。
+    if (depth >= 1.0) { return vec4<f32>(scene, 1.0); }
 
     let world_pos = world_from_depth(in.uv, depth);
     let ray = world_pos - u.camera_pos.xyz;

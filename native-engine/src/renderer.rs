@@ -38,6 +38,7 @@ struct LightUniforms {
     sky_zenith: [f32; 4],
     ambient_sky: [f32; 4],
     ambient_ground: [f32; 4],
+    env_params: [f32; 4], // x=HDRI 强度, y=启用标志
 }
 
 /// SSAO pass uniform
@@ -322,6 +323,11 @@ pub struct Renderer {
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
+    // HDRI 环境贴图（equirectangular LDR）：天空 + 金属反射的真实内容来源
+    _env_texture: wgpu::Texture,
+    env_view: wgpu::TextureView,
+    env_strength: f32,
+    use_env: bool,
     linear_sampler: wgpu::Sampler,
     meshes: Vec<Mesh>,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -872,6 +878,14 @@ impl Renderer {
                         view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
                     }, count: None,
                 },
+                // binding 9: HDRI 环境贴图（equirectangular，可过滤）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
             ],
         });
 
@@ -1348,16 +1362,34 @@ impl Renderer {
         };
         let shadow_bg = make_base_bg(&shadow_bgl);
 
+        // HDRI 环境贴图：场景可指定 path，默认内置 CC0 天空。加载失败退回纯色天空。
+        // HDRI 仅当场景显式声明 env_map 时启用，避免改变存量场景的默认外观
+        let env_intensity = scene.env_intensity;
+        let use_env = scene.env_map.is_some();
+        let env_path = scene.env_map.clone().unwrap_or_default();
+        let env_tex = if use_env {
+            load_texture(&device, &queue, Path::new(&env_path), "EnvHDRI")
+                .unwrap_or_else(|e| {
+                    eprintln!("HDRI 加载失败 {}（退回纯色天空）: {}", env_path, e);
+                    white_texture(&device, &queue)
+                })
+        } else {
+            white_texture(&device, &queue)
+        };
+        let env_view = env_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &fog_bgl, &fog_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &fog_bgl, &fog_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler, &env_view,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
             uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, fog_buffer, dof_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
+            _env_texture: env_tex, env_view: env_view.clone(),
+            env_strength: env_intensity, use_env,
             meshes,
             shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
             ssr_pipeline, fog_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
@@ -1383,6 +1415,7 @@ impl Renderer {
         fog_bgl: &wgpu::BindGroupLayout, fog_buffer: &wgpu::Buffer,
         dof_bgl: &wgpu::BindGroupLayout, dof_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
+        env_view: &wgpu::TextureView,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
             let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
@@ -1562,6 +1595,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(linear_sampler) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&ao_view) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(env_view) },
             ],
         });
 
@@ -1609,7 +1643,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.fog_bgl, &self.fog_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.fog_bgl, &self.fog_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -1710,6 +1744,7 @@ impl Renderer {
             sky_zenith: [self.scene.sky_zenith[0], self.scene.sky_zenith[1], self.scene.sky_zenith[2], 0.0],
             ambient_sky: [self.scene.ambient_sky[0], self.scene.ambient_sky[1], self.scene.ambient_sky[2], 0.0],
             ambient_ground: [self.scene.ambient_ground[0], self.scene.ambient_ground[1], self.scene.ambient_ground[2], 0.0],
+            env_params: [self.env_strength, if self.use_env { 1.0 } else { 0.0 }, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.light_buffer, 0, bytemuck::bytes_of(&light_u));
 
@@ -2123,6 +2158,7 @@ mod tests {
             ssr_thickness: 0.3, ssr_max_distance: 30.0,
             fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
             fog_start: 1.0, fog_max_distance: 60.0, fog_steps: 16,
+            env_map: None, env_intensity: 1.0,
             dof_enabled: false, dof_focus_distance: 12.0, dof_aperture: 8.0, dof_max_coc: 12.0,
             sky_horizon: [0.72,0.80,0.86], sky_zenith: [0.16,0.34,0.60],
             ambient_sky: [0.45,0.58,0.72], ambient_ground: [0.18,0.15,0.12],

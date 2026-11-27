@@ -21,6 +21,7 @@ struct LightUniforms {
     sky_zenith: vec4<f32>,       // rgb=天顶天空色
     ambient_sky: vec4<f32>,      // rgb=上方环境光
     ambient_ground: vec4<f32>,   // rgb=下方环境光
+    env_params: vec4<f32>,       // x=HDRI 强度, y=是否启用(0/1)
 };
 
 @group(0) @binding(0) var<uniform> u: LightUniforms;
@@ -32,6 +33,21 @@ struct LightUniforms {
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var linear_sampler: sampler;
 @group(0) @binding(8) var ao_texture: texture_2d<f32>;
+@group(0) @binding(9) var env_texture: texture_2d<f32>; // equirectangular HDRI（LDR tonemapped）
+
+// 方向 → equirectangular UV：atan2 映射经度，asin 映射纬度
+fn dir_to_equirect(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    let u = atan2(d.z, d.x) / 6.2831853 + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) / 3.14159265;
+    return vec2<f32>(u, v);
+}
+
+fn env_color(dir: vec3<f32>) -> vec3<f32> {
+    let uv = dir_to_equirect(dir);
+    let c = textureSampleLevel(env_texture, linear_sampler, uv, 0.0).rgb;
+    return c * u.env_params.x;
+}
 
 struct FullscreenOut {
     @builtin(position) pos: vec4<f32>,
@@ -91,6 +107,10 @@ fn shadow_visibility(world_pos: vec3<f32>, NoL: f32) -> f32 {
 }
 
 fn sky_color(dir: vec3<f32>) -> vec3<f32> {
+    // HDRI 启用时优先用环境贴图的天空，真实云层/渐变取代纯色
+    if (u.env_params.y > 0.5) {
+        return env_color(dir);
+    }
     let h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
     let horizon = u.sky_horizon.rgb;
     let zenith = u.sky_zenith.rgb;
@@ -167,7 +187,11 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     let hemi = mix(ground_ambient, sky_ambient, N.y * 0.5 + 0.5);
     color += albedo * hemi * u.post_params.y * (1.0 - metallic) * ao;
     let reflect_dir = reflect(-V, N);
-    color += f0 * sky_color(reflect_dir) * metallic * u.post_params.z;
+    // 金属反射：HDRI 环境贴图提供真实内容（纯色天空会让金属像塑料）
+    let reflection = env_color(reflect_dir);
+    let fallback = sky_color(reflect_dir);
+    let env_refl = select(fallback, reflection, u.env_params.y > 0.5);
+    color += f0 * env_refl * metallic * u.post_params.z;
 
     color *= mix(0.7, 1.0, visibility);
     // SSAO 接触阴影：直接压暗表面（UE 里 AO 主要压 GI，本引擎 GI 占比低，

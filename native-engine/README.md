@@ -158,7 +158,9 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 `tools/camera_editor.html` 是配套的浏览器编辑器：载入场景 JSON → 俯视图拖关键帧、看四条通道曲线 → 导出 JSON；AI 先用 `apply_camera_path` 出初稿，人工微调后把 `camera.path` 贴回对话。
 
-**电影级演示**：`scenes/cinematic_shrine_v2.json` 用圆柱廊柱 + 锥形发光水晶 + 竖立光环 + `arc_reveal` 运镜（yaw −42°→+22°，距离 12→6.3）。`python3 tools/render_video.py scenes/cinematic_shrine_v2.json output/demo.mp4 --frames 72 --fps 24` 逐帧离屏渲染后 ffmpeg 编码 H.264 MP4；老场景没有 `camera.path` 时脚本会回退到内置轨道。
+**电影级演示**：`scenes/sanctum.json` 是主推演示——暗调神殿 + 悬浮自转的 SciFiHelmet + 双层发光圣环 + 冷青水晶 + HDRI 暮色天空。用 `python3 tools/make_sanctum.py` 生成，`python3 tools/render_video.py scenes/sanctum.json output/sanctum_reveal.mp4 --frames 120 --fps 24` 出片。运镜 8 秒四段：17.5m 远景穿柱廊 → 12.5m 侧移 → 7.2m 推进 → 5.6m 大特写，帧间像素变化 70~91%，镜头真实推进。老场景 `cinematic_shrine_v2.json` 仍可渲染；没有 `camera.path` 时脚本回退到内置轨道。
+
+**HDRI 环境贴图**：场景可选 `env_map`（equirectangular PNG，相对项目根）+ `env_intensity`。Lighting pass 用它做天空和金属反射——纯色天空下金属像塑料，换成真实 HDRI 后高光和反射才有内容。`assets/hdri/` 放一张 CC0 暮色贴图 `aarfontein_dusk`（Poly Haven，附 LICENSE）。源文件是 Radiance `.hdr`，用 `tools/hdr2png.py` 做 RGBE 解码 + Reinhard tonemap 转 PNG（引擎的 `image` crate 不解 HDR）。**HDRI 仅场景显式声明时启用**，存量场景外观不变。地面雾色与天空地平色对齐后，地平线硬边消失。
 
 **资产库（5 个 CC0 模型 + 1 个旧样例）**：全部来自 Khronos 官方 `glTF-Sample-Assets`，许可证随模型存在 `assets/models/<Name>/LICENSE.txt`：
 
@@ -179,7 +181,7 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 **程序化几何贴图**：实体新增 `texture` 字段（路径相对项目根），plane 的 UV 按每 10m 一块重复，城堡地面因此铺上了同资产的石砖贴图，不再是一块纯灰平面。注意雾参数必须从 `scene.fog` 读（`start` / `max_distance` / `scatter_g` / `inscatter`），写进 `post` 会被 `scene.rs` 静默忽略——这条坑已踩过。阴影正交范围改为按场景实体自适应，固定 ±12m 会在大场景上产生锯齿状阴影边界。
 
-**验证**：Python 43/43（含大场景拼装/渲染、地面贴图）、Rust 7/7（含全量模型解析与索引越界回归）。城堡运镜 96 帧/24fps/960×540，首/中/尾三帧目视检查，墙段闭合、阴影自然、地面纹理正常，33 张纹理全部校验通过。
+**验证**：Python 46/46（含大场景拼装、地面贴图、HDRI 资产与场景开关）、Rust 7/7（含全量模型解析与索引越界回归）。神殿演示 120 帧/24fps/960×540/1.3MB，特写帧头盔完整入画、HDRI 高光流动、体积光可见；旧资产陈列馆回归正常（未被 HDRI 改变默认外观）。33 张模型纹理全部校验通过。
 
 **授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 

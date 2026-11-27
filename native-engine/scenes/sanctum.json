@@ -1,0 +1,903 @@
+{
+  "name": "sanctum",
+  "description": "暗调神殿：悬浮科幻头盔 + 冷青圣环 + 暖金逆光 + 体积光 + SSR 金属反射",
+  "camera": {
+    "distance": 16.0,
+    "height": 3.2,
+    "target_y": 2.3,
+    "fov": 48.0,
+    "yaw": -18.0,
+    "orbit_speed": 0.0,
+    "path_duration": 8.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -32.0,
+        "distance": 17.5,
+        "height": 2.6,
+        "target_y": 2.4,
+        "fov": 50.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -12.0,
+        "distance": 12.5,
+        "height": 2.2,
+        "target_y": 2.4,
+        "fov": 46.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": 12.0,
+        "distance": 7.2,
+        "height": 2.0,
+        "target_y": 2.5,
+        "fov": 40.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 24.0,
+        "distance": 5.6,
+        "height": 2.3,
+        "target_y": 2.45,
+        "fov": 38.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.72,
+      0.34,
+      -0.62
+    ],
+    "color": [
+      1.0,
+      0.68,
+      0.34
+    ],
+    "intensity": 7.5,
+    "sun_disc": 4.5
+  },
+  "fog": {
+    "color": [
+      0.055,
+      0.065,
+      0.105
+    ],
+    "density": 0.01,
+    "height_falloff": 0.08,
+    "scatter_g": 0.86,
+    "inscatter": 2.4,
+    "start": 4.0,
+    "max_distance": 90.0,
+    "steps": 24
+  },
+  "post": {
+    "bloom_threshold": 1.9,
+    "bloom_intensity": 0.75,
+    "exposure": 1.05,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.055,
+      0.065,
+      0.105
+    ],
+    "sky_zenith": [
+      0.008,
+      0.012,
+      0.032
+    ],
+    "ambient_sky": [
+      0.055,
+      0.08,
+      0.15
+    ],
+    "ambient_ground": [
+      0.018,
+      0.015,
+      0.022
+    ],
+    "fog_color": [
+      0.055,
+      0.065,
+      0.105
+    ],
+    "fog_density": 0.01,
+    "ao_intensity": 0.8,
+    "ao_radius": 1.2,
+    "dof_enabled": true,
+    "dof_focus_distance": 8.5,
+    "dof_aperture": 5.5,
+    "dof_max_coc": 9.0,
+    "taa_enabled": true
+  },
+  "lights": [
+    {
+      "position": [
+        1.2,
+        3.4,
+        3.2
+      ],
+      "radius": 9.0,
+      "color": [
+        1.0,
+        0.72,
+        0.42
+      ],
+      "intensity": 85.0
+    },
+    {
+      "position": [
+        -3.6,
+        2.2,
+        -1.8
+      ],
+      "radius": 8.0,
+      "color": [
+        0.16,
+        0.58,
+        1.0
+      ],
+      "intensity": 45.0
+    },
+    {
+      "position": [
+        3.6,
+        2.2,
+        -1.8
+      ],
+      "radius": 8.0,
+      "color": [
+        0.16,
+        0.58,
+        1.0
+      ],
+      "intensity": 45.0
+    },
+    {
+      "position": [
+        0.0,
+        1.2,
+        2.2
+      ],
+      "radius": 5.0,
+      "color": [
+        0.55,
+        0.82,
+        1.0
+      ],
+      "intensity": 28.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "size": 60.0,
+      "position": [
+        0.0,
+        -0.6,
+        0.0
+      ],
+      "color": [
+        0.085,
+        0.09,
+        0.11
+      ],
+      "metallic": 0.55,
+      "roughness": 0.28,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "dais_0",
+      "shape": "cube",
+      "position": [
+        0.0,
+        -0.55,
+        0.0
+      ],
+      "scale": [
+        3.6,
+        0.3,
+        3.6
+      ],
+      "color": [
+        0.055,
+        0.06,
+        0.075
+      ],
+      "metallic": 0.55,
+      "roughness": 0.35,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "dais_1",
+      "shape": "cube",
+      "position": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "scale": [
+        2.9,
+        0.3,
+        2.9
+      ],
+      "color": [
+        0.055,
+        0.06,
+        0.075
+      ],
+      "metallic": 0.55,
+      "roughness": 0.35,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "dais_2",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.05,
+        0.0
+      ],
+      "scale": [
+        2.2,
+        0.3,
+        2.2
+      ],
+      "color": [
+        0.055,
+        0.06,
+        0.075
+      ],
+      "metallic": 0.55,
+      "roughness": 0.35,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "hero",
+      "shape": "cube",
+      "position": [
+        0.0,
+        2.35,
+        0.0
+      ],
+      "scale": [
+        1.295,
+        1.295,
+        1.295
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.55,
+      "roughness": 0.24,
+      "emissive": 0.0,
+      "spin": 0.28,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/SciFiHelmet/SciFiHelmet.gltf"
+    },
+    {
+      "id": "halo",
+      "shape": "torus",
+      "position": [
+        0.0,
+        2.45,
+        -1.6
+      ],
+      "scale": [
+        2.35,
+        2.35,
+        2.35
+      ],
+      "color": [
+        0.16,
+        0.55,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.3,
+      "emissive": 1.5,
+      "spin": 0.0,
+      "rotation": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0
+    },
+    {
+      "id": "halo_core",
+      "shape": "torus",
+      "position": [
+        0.0,
+        2.45,
+        -1.5
+      ],
+      "scale": [
+        1.7,
+        1.7,
+        1.7
+      ],
+      "color": [
+        0.95,
+        0.48,
+        0.18
+      ],
+      "metallic": 0.0,
+      "roughness": 0.3,
+      "emissive": 1.1,
+      "spin": 0.0,
+      "rotation": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0
+    },
+    {
+      "id": "pillar_-1_0",
+      "shape": "cylinder",
+      "position": [
+        -6.0,
+        2.3,
+        2.2
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_-1_0",
+      "shape": "sphere",
+      "position": [
+        -6.0,
+        4.55,
+        2.2
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_-1_1",
+      "shape": "cylinder",
+      "position": [
+        -6.35,
+        2.3,
+        0.0
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_-1_1",
+      "shape": "sphere",
+      "position": [
+        -6.35,
+        4.55,
+        0.0
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_-1_2",
+      "shape": "cylinder",
+      "position": [
+        -6.7,
+        2.3,
+        -2.6
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_-1_2",
+      "shape": "sphere",
+      "position": [
+        -6.7,
+        4.55,
+        -2.6
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_-1_3",
+      "shape": "cylinder",
+      "position": [
+        -7.05,
+        2.3,
+        -5.4
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_-1_3",
+      "shape": "sphere",
+      "position": [
+        -7.05,
+        4.55,
+        -5.4
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_1_0",
+      "shape": "cylinder",
+      "position": [
+        6.0,
+        2.3,
+        2.2
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_1_0",
+      "shape": "sphere",
+      "position": [
+        6.0,
+        4.55,
+        2.2
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_1_1",
+      "shape": "cylinder",
+      "position": [
+        6.35,
+        2.3,
+        0.0
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_1_1",
+      "shape": "sphere",
+      "position": [
+        6.35,
+        4.55,
+        0.0
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_1_2",
+      "shape": "cylinder",
+      "position": [
+        6.7,
+        2.3,
+        -2.6
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_1_2",
+      "shape": "sphere",
+      "position": [
+        6.7,
+        4.55,
+        -2.6
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "pillar_1_3",
+      "shape": "cylinder",
+      "position": [
+        7.05,
+        2.3,
+        -5.4
+      ],
+      "scale": [
+        0.62,
+        2.9,
+        0.62
+      ],
+      "color": [
+        0.2,
+        0.2,
+        0.24
+      ],
+      "metallic": 0.15,
+      "roughness": 0.75,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "brazier_1_3",
+      "shape": "sphere",
+      "position": [
+        7.05,
+        4.55,
+        -5.4
+      ],
+      "scale": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "color": [
+        1.0,
+        0.6,
+        0.24
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "crystal_-1",
+      "shape": "cone",
+      "position": [
+        -4.2,
+        1.5,
+        -1.0
+      ],
+      "scale": [
+        0.34,
+        1.6,
+        0.34
+      ],
+      "color": [
+        0.32,
+        0.78,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.2,
+      "emissive": 1.6,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "crystal_1",
+      "shape": "cone",
+      "position": [
+        4.2,
+        1.5,
+        -1.0
+      ],
+      "scale": [
+        0.34,
+        1.6,
+        0.34
+      ],
+      "color": [
+        0.32,
+        0.78,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.2,
+      "emissive": 1.6,
+      "spin": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    }
+  ],
+  "env_map": "assets/hdri/aarfontein_dusk_1k.png",
+  "env_intensity": 1.1
+}

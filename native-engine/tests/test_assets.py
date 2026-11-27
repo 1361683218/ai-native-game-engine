@@ -124,3 +124,31 @@ class TestLargeScene(unittest.TestCase):
         tex = ground.get("texture")
         self.assertTrue(tex, "地面应带石砖贴图")
         self.assertTrue((ROOT / tex).exists(), f"贴图不存在: {tex}")
+
+
+class TestEnvironmentMap(unittest.TestCase):
+    def test_hdri_assets_exist(self):
+        from PIL import Image
+        hdri = ROOT / "assets" / "hdri"
+        self.assertTrue((hdri / "aarfontein_dusk_1k.hdr").exists(), "缺少暮色 HDRI 源文件")
+        tex = hdri / "aarfontein_dusk_1k.png"
+        self.assertTrue(tex.exists(), "缺少 HDRI tonemapped 贴图")
+        with Image.open(tex) as im:
+            self.assertEqual(im.size, (1024, 512))
+
+    def test_sanctum_enables_hdri(self):
+        p = ROOT / "scenes" / "sanctum.json"
+        if not p.exists():
+            self.skipTest("未生成神殿场景")
+        scene = json.loads(p.read_text(encoding="utf-8"))
+        self.assertEqual(scene.get("env_map"), "assets/hdri/aarfontein_dusk_1k.png")
+        self.assertGreater(scene.get("env_intensity", 0), 0)
+        self.assertFalse(validate(scene))
+
+    def test_existing_scenes_do_not_force_hdri(self):
+        """未声明 env_map 的存量场景不应被 HDRI 改变默认外观。"""
+        for name in ("asset_gallery", "fortress", "cinematic_shrine_v2"):
+            p = ROOT / "scenes" / f"{name}.json"
+            if p.exists():
+                scene = json.loads(p.read_text(encoding="utf-8"))
+                self.assertNotIn("env_map", scene, f"{name} 不应被强制启用 HDRI")
