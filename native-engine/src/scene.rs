@@ -1,0 +1,108 @@
+//! 场景数据模型 —— AI 通过写 JSON 来搭场景，不改 Rust 代码。
+//! 这是"为 AI 而生"的关键：场景是数据，引擎是解释器。
+
+use serde_json::Value;
+use std::path::Path;
+
+#[derive(Clone, Debug)]
+pub struct Entity {
+    #[allow(dead_code)] // 场景语义：AI 工具层按 id 引用实体
+    pub id: String,
+    pub shape: String,       // plane / cube / sphere
+    pub position: [f32; 3],
+    pub scale: [f32; 3],
+    pub size: f32,           // plane 半边长
+    pub radius: f32,         // sphere 半径
+    pub color: [f32; 3],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: f32,       // 自发光强度（触发 bloom）
+    pub spin: f32,           // 绕 Y 轴自转速度（0 = 静止）
+}
+
+#[derive(Clone, Debug)]
+pub struct Scene {
+    pub name: String,
+    pub camera_distance: f32,
+    pub camera_height: f32,
+    pub camera_target_y: f32,
+    pub fov: f32,
+    pub orbit_speed: f32,
+    pub light_dir: [f32; 3],
+    pub light_color: [f32; 3],
+    pub light_intensity: f32,
+    pub sun_disc: f32,
+    pub fog_color: [f32; 3],
+    pub fog_density: f32,
+    pub bloom_threshold: f32,
+    pub bloom_intensity: f32,
+    pub exposure: f32,
+    pub entities: Vec<Entity>,
+}
+
+fn f32_arr(v: &Value, key: &str, default: [f32; 3]) -> [f32; 3] {
+    match v.get(key).and_then(Value::as_array) {
+        Some(a) if a.len() >= 3 => [
+            a[0].as_f64().unwrap_or(0.0) as f32,
+            a[1].as_f64().unwrap_or(0.0) as f32,
+            a[2].as_f64().unwrap_or(0.0) as f32,
+        ],
+        _ => default,
+    }
+}
+
+fn f32_val(v: &Value, key: &str, default: f32) -> f32 {
+    v.get(key).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(default)
+}
+
+impl Scene {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("读取场景 {} 失败: {}", path.display(), e))?;
+        let root: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("解析场景 JSON 失败: {}", e))?;
+
+        let camera = root.get("camera").cloned().unwrap_or(Value::Null);
+        let light = root.get("light").cloned().unwrap_or(Value::Null);
+        let fog = root.get("fog").cloned().unwrap_or(Value::Null);
+        let post = root.get("post").cloned().unwrap_or(Value::Null);
+
+        let mut entities = Vec::new();
+        if let Some(arr) = root.get("entities").and_then(Value::as_array) {
+            for e in arr {
+                entities.push(Entity {
+                    id: e.get("id").and_then(Value::as_str).unwrap_or("unnamed").to_string(),
+                    shape: e.get("shape").and_then(Value::as_str).unwrap_or("cube").to_string(),
+                    position: f32_arr(e, "position", [0.0, 0.0, 0.0]),
+                    scale: f32_arr(e, "scale", [1.0, 1.0, 1.0]),
+                    size: f32_val(e, "size", 10.0),
+                    radius: f32_val(e, "radius", 0.8),
+                    color: f32_arr(e, "color", [0.8, 0.8, 0.8]),
+                    metallic: f32_val(e, "metallic", 0.0),
+                    roughness: f32_val(e, "roughness", 0.5),
+                    emissive: f32_val(e, "emissive", 0.0),
+                    spin: f32_val(e, "spin", 0.0),
+                });
+            }
+        }
+
+        Ok(Self {
+            name: root.get("name").and_then(Value::as_str).unwrap_or("scene").to_string(),
+            camera_distance: f32_val(&camera, "distance", 13.0),
+            camera_height: f32_val(&camera, "height", 6.0),
+            camera_target_y: f32_val(&camera, "target_y", 2.0),
+            fov: f32_val(&camera, "fov", 50.0),
+            orbit_speed: f32_val(&camera, "orbit_speed", 0.0),
+            light_dir: f32_arr(&light, "direction", [0.5, 0.85, 0.3]),
+            light_color: f32_arr(&light, "color", [1.0, 0.93, 0.84]),
+            light_intensity: f32_val(&light, "intensity", 4.2),
+            sun_disc: f32_val(&light, "sun_disc", 1.8),
+            fog_color: f32_arr(&fog, "color", [0.68, 0.77, 0.84]),
+            fog_density: f32_val(&fog, "density", 0.018),
+            bloom_threshold: f32_val(&post, "bloom_threshold", 0.7),
+            bloom_intensity: f32_val(&post, "bloom_intensity", 0.9),
+            exposure: f32_val(&post, "exposure", 1.0),
+            entities,
+        })
+    }
+}

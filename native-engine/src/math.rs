@@ -85,6 +85,18 @@ impl Mat4 {
         }
     }
 
+    /// 正交投影（阴影贴图的光源视角用），深度 0..1（wgpu 约定）
+    pub fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Self {
+        Self {
+            cols: [
+                [2.0 / (right - left), 0.0, 0.0, 0.0],
+                [0.0, 2.0 / (top - bottom), 0.0, 0.0],
+                [0.0, 0.0, 1.0 / (near - far), 0.0],
+                [-(right + left) / (right - left), -(top + bottom) / (top - bottom), near / (near - far), 1.0],
+            ],
+        }
+    }
+
     /// 观察矩阵（look-at）
     pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Self {
         let z = (eye - target).normalize();
@@ -96,20 +108,6 @@ impl Mat4 {
                 [x.y, y.y, z.y, 0.0],
                 [x.z, y.z, z.z, 0.0],
                 [-(x.dot(eye)), -(y.dot(eye)), -(z.dot(eye)), 1.0],
-            ],
-        }
-    }
-
-    /// 绕 Y 轴旋转
-    pub fn rotate_y(angle: f32) -> Self {
-        let c = angle.cos();
-        let s = angle.sin();
-        Self {
-            cols: [
-                [c, 0.0, -s, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [s, 0.0, c, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
             ],
         }
     }
@@ -128,7 +126,4 @@ impl Mat4 {
         out
     }
 
-    pub fn as_bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.cols)
-    }
 }
