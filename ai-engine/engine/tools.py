@@ -85,6 +85,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": "把当前世界渲染成 ASCII 画面（80x24）。@ 玩家 / # 平台 / G 终点 / . 空地。渲染不进入状态哈希。",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "name": "render_ansi",
+        "description": "彩色 ANSI 渲染（80x24），按实体类型着色。渲染不进入状态哈希。",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -153,6 +158,12 @@ def _render(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "ascii": render(engine.world), "width": 80, "height": 24}
 
 
+def _render_ansi(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .render import render_ansi
+
+    return {"ok": True, "ansi": render_ansi(engine.world), "width": 80, "height": 24}
+
+
 _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "reset": _reset,
     "step": _step,
@@ -161,6 +172,7 @@ _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "get_state": _get_state,
     "get_status": _get_status,
     "render": _render,
+    "render_ansi": _render_ansi,
 }
 
 

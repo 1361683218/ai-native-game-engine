@@ -87,6 +87,14 @@ pub fn prompts_list() -> Value {
                 "name": "read_state",
                 "description": "教 AI 如何用工具查询和解释当前世界状态",
                 "arguments": []
+            },
+            {
+                "name": "generate_level",
+                "description": "引导 AI 用 spawn 工具搭建一个关卡并验证可通关",
+                "arguments": [
+                    {"name": "theme", "description": "关卡主题，如 阶梯 / 跳台 / 长跑", "required": false},
+                    {"name": "difficulty", "description": "难度：easy / medium / hard", "required": false}
+                ]
             }
         ]
     })
@@ -112,6 +120,30 @@ pub fn prompts_get(name: &str, arguments: Option<&Value>) -> Option<Value> {
         }
         "verify_change" => VERIFY_PROMPT.to_string(),
         "read_state" => READ_STATE_PROMPT.to_string(),
+        "generate_level" => {
+            let args = arguments.cloned().unwrap_or_default();
+            let theme = args.get("theme").and_then(Value::as_str).unwrap_or("阶梯");
+            let difficulty = args.get("difficulty").and_then(Value::as_str).unwrap_or("medium");
+            let (platform_count, hint) = match difficulty {
+                "easy" => (3, "平台间距小、高度差低，保证一路向右能通关"),
+                "hard" => (7, "平台间距大、需要精确跳跃，但必须留出可通关路径"),
+                _ => (5, "平台间距适中，既有挑战又能通关"),
+            };
+            format!(
+                "你正在为 AI 原生游戏引擎设计一个「{theme}」主题关卡，难度 {difficulty}。\n\
+                 世界大小：320x180 逻辑单位。坐标规则：x/y/w/h 用整数，SCALE 不必自己乘（直接写像素值即可）。\n\
+                 已有工具：spawn(kind, components) 生成实体，query/render 检查，step 推进，get_status 看结果。\n\
+                 实体类型：platform（需 solid=true）、goal、coin（可选装饰）。\n\
+                 步骤：\n\
+                 1. reset(seed=1) 得到基础世界（已有地面和玩家）\n\
+                 2. 用 spawn 添加约 {platform_count} 块 platform，提示：{hint}\n\
+                 3. 用 spawn 放置 goal，确保从出生点能到达\n\
+                 4. 用 render 查看画面，确认布局合理\n\
+                 5. 用 step + right/jump 反复推进，直到 get_status 返回 won\n\
+                 6. 若卡住：调整平台位置重试；通关后调用 get_state 记录状态哈希\n\
+                 约束：终点必须可达，玩家不能一出生就掉出世界。\n"
+            )
+        }
         _ => return None,
     };
     Some(json!({

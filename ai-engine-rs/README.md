@@ -16,18 +16,21 @@ cargo test                      # 单元测试
 
 ```bash
 cargo build --release --bin mcp_server
-python3 tests/mcp_smoke.py   # 17 项协议冒烟测试
+python3 tests/mcp_smoke.py                # 17 项协议冒烟测试
+cd ../ai-engine && python3 tests/mcp_parity.py   # 21 项两端协议对比
 ```
 
 stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期内保持，AI 可连续调用 reset/step/query。
 
 三类能力全部就位：
 
-- **tools（7 个）**：reset / step / query / spawn / get_state / get_status / render，每个带 JSON Schema
+- **tools（8 个）**：reset / step / query / spawn / get_state / get_status / render / render_ansi，每个带 JSON Schema
 - **resources（5 个）**：`engine://protocol`（状态协议）、`engine://tools`（工具清单）、`engine://state`（当前状态）、`engine://view`（ASCII 画面）、`engine://verification`（验收规则）
-- **prompts（3 个）**：`play_level`（带 seed 参数，引导走到终点）、`verify_change`（改动验收流程）、`read_state`（状态读取与解释）
+- **prompts（4 个）**：`play_level`（带 seed 参数）、`verify_change`（改动验收）、`read_state`（状态读取）、`generate_level`（带 theme/difficulty 参数，用 spawn 搭关卡并验证可通关）
 
 resources 让 AI 读到引擎说明书和运行时状态，不用猜；prompts 给 AI 开箱即用的工作流。诊断信息走 stderr，stdout 只输出协议消息。
+
+**Python 版也有等价 MCP server**（`../ai-engine/mcp_server.py`）。`tests/mcp_parity.py` 发同一批 21 个请求给两端，逐条对比响应——这个对比抓出过两处 Rust schema 漏写的 description，是防止协议漂移的护栏。
 
 接入 WorkBuddy / Claude Desktop 的配置：
 
@@ -48,6 +51,7 @@ resources 让 AI 读到引擎说明书和运行时状态，不用猜；prompts �
 `src/render.rs` 把世界渲染成 80×24 字符网格：`@` 玩家 / `#` 平台 / `G` 终点 / `.` 空地。
 
 纯函数、只读状态、不进入状态哈希。通过 `render` 工具或 `engine://view` 资源访问。
+`render_ansi` 是彩色版本（玩家青 / 平台蓝 / 终点黄 / 空地灰），按连续段批量上色避免逐字符切换。两端逐字符一致。
 
 ```bash
 cd ../ai-engine && python3 -c "
@@ -130,9 +134,32 @@ bash tests/cross_platform.sh   # aarch64 原生 + wasm32 运行时完整验证
 |---|---|---|---|
 | aarch64-apple-darwin（本机原生） | ✓ Mach-O arm64 | ✓ | 8 条状态 + 5 组工具全过 |
 | wasm32-unknown-unknown | ✓ 标准 wasm MVP | ✓ Node 加载运行 | 5 场景与 Python 基准逐字节一致 |
-| aarch64-unknown-linux-gnu | ✓ 库产物 | 需 glibc sysroot（环境所限未跑二进制） | — |
+| aarch64-unknown-linux-musl | ✓ ELF aarch64 静态链接 551K | ELF 结构验证通过；运行时需 qemu/Linux 环境 | — |
+| aarch64-unknown-linux-gnu | ✓ 库产物 | 需 glibc sysroot | — |
 
 **WebAssembly 验证是最强的跨平台证据**：Python → 原生 Rust → WebAssembly，三种执行环境对同一输入算出相同哈希，包括 bot 通关 757 帧的 `dbb7b764...`。
+
+aarch64-linux 静态二进制的链接方式（macOS host 上）：
+
+```bash
+RUST_LLD=$(find ~/.rustup -name rust-lld -type f | head -1)
+mkdir -p /tmp/aarch64-lld-bin && ln -sf "$RUST_LLD" /tmp/aarch64-lld-bin/ld.lld
+RUSTFLAGS="-C linker=clang -C link-arg=--target=aarch64-linux-musl \
+  -C link-arg=-B/tmp/aarch64-lld-bin -C link-arg=-fuse-ld=lld" \
+  cargo build --release --target aarch64-unknown-linux-musl
+```
+
+关键点：musl 自带静态 sysroot 不需要外部 libc；rust-lld 必须命名为 `ld.lld` 并用 `-B` 指定目录，否则报 "lld is a generic driver"。`tests/cross_platform.sh` 已固化这套流程。
+
+`python3 tests/verify_elf.py` 静态验证产物结构（magic / 64-bit / EXEC / AArch64 machine=183 / 无 PT_INTERP 静态链接），5/5 通过。
+
+**运行时验证未在本环境完成**：brew 安装 qemu 被 `sandbox-exec` 策略挡住（含沙箱外尝试），Android AVD 系统镜像不完整。在有 qemu-user 或 aarch64 Linux 的环境里运行：
+
+```bash
+qemu-aarch64 target/aarch64-unknown-linux-musl/release/ai-engine-rs
+```
+
+跨平台行为一致性已由 wasm32 运行时验证兜底（Python → 原生 Rust → WebAssembly 同哈希）。
 
 `wasm-bridge/` 是纯 C ABI 桥接（不用 wasm-bindgen），Node 通过 `WebAssembly.instantiate` 直接调用：
 - `engine_init(seed)` / `engine_step(input_mask)` / `engine_hash(out_ptr)` / `engine_tick()` / `engine_status()`

@@ -80,8 +80,11 @@ def main() -> None:
     tools = responses.get(2, {}).get("result", {}).get("tools", [])
     names = [t["name"] for t in tools]
     check(
-        "tools/list 返回 7 个工具",
-        names == ["reset", "step", "query", "spawn", "get_state", "get_status", "render"],
+        "tools/list 返回 8 个工具",
+        names == [
+            "reset", "step", "query", "spawn", "get_state", "get_status",
+            "render", "render_ansi",
+        ],
         str(names),
     )
     check("工具带 inputSchema", all("inputSchema" in t for t in tools))
@@ -108,8 +111,9 @@ def main() -> None:
 
     prompts = responses.get(24, {}).get("result", {}).get("prompts", [])
     check(
-        "prompts/list 返回 3 个模板",
-        [p["name"] for p in prompts] == ["play_level", "verify_change", "read_state"],
+        "prompts/list 返回 4 个模板",
+        [p["name"] for p in prompts]
+        == ["play_level", "verify_change", "read_state", "generate_level"],
     )
     prompt_text = responses.get(25, {}).get("result", {}).get("messages", [{}])[0].get("content", {}).get("text", "")
     check("prompts/get 参数注入 seed", "seed=7" in prompt_text, prompt_text[:80])

@@ -61,6 +61,13 @@ SEQUENCES = [
         ],
     },
     {
+        "name": "render_ansi_fresh",
+        "seed": 1,
+        "calls": [
+            {"tool": "render_ansi", "args": {}},
+        ],
+    },
+    {
         "name": "render_after_step",
         "seed": 42,
         "calls": [

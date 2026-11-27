@@ -12,6 +12,8 @@ python3 -m unittest discover -s tests -v   # 15 项回归测试
 python3 demo.py                             # 端到端闭环演示
 python3 tools/export_vectors.py             # 导出状态哈希向量
 python3 tools/export_tool_vectors.py        # 导出工具调用向量
+python3 mcp_server.py                        # Python 版 MCP server (stdio)
+python3 tests/mcp_parity.py                  # 与 Rust 版做 21 项协议对比
 
 # Rust 实现（含跨语言校验 + 性能基准）
 cd ../ai-engine-rs
@@ -43,7 +45,9 @@ Python 无第三方依赖，3.10+（实测 3.13）。Rust 需要 cargo（实测 
 | 运行层 | `engine/platformer.py` `engine/engine.py` | 固定时间步、定点数物理、碰撞、胜负判定 |
 | 工具层 | `engine/tools.py` | 6 个带 JSON Schema 的工具，AI 唯一操作入口 |
 | 验证层 | `engine/verify.py` | 断言、黄金快照、bot 通关、汇总报告 |
-| 渲染层 | `engine/render.py` | ASCII 渲染（可选，不进状态哈希） |
+| 渲染层 | `engine/render.py` | ASCII / 彩色 ANSI 渲染（可选，不进状态哈希） |
+| MCP 内容 | `engine/mcp_content.py` | resources / prompts 定义，与 Rust 版严格对应 |
+| MCP 服务 | `mcp_server.py` | stdio JSON-RPC server，与 Rust 版协议一致 |
 
 辅助：`engine/rng.py` 是确定性随机数（xorshift32），RNG 状态参与哈希。
 

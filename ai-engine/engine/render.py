@@ -63,3 +63,38 @@ def render(world: World, grid_w: int = GRID_W, grid_h: int = GRID_H) -> str:
         draw(CHAR_PLAYER, entity.get("x", 0), entity.get("y", 0), entity.get("w", 0), entity.get("h", 0))
 
     return "\n".join("".join(row) for row in cells)
+
+
+# ANSI 16 色：玩家青、平台蓝、终点黄、空地暗灰
+ANSI_COLORS = {
+    CHAR_PLAYER: "\033[36m",
+    CHAR_PLATFORM: "\033[34m",
+    CHAR_GOAL: "\033[33m",
+    CHAR_EMPTY: "\033[90m",
+}
+ANSI_RESET = "\033[0m"
+
+
+def render_ansi(world: World, grid_w: int = GRID_W, grid_h: int = GRID_H) -> str:
+    """彩色 ANSI 渲染。相同格子按连续段批量上色，避免每字符一次颜色切换。
+
+    仍然是纯函数、只读状态、不进入状态哈希。
+    """
+    plain = render(world, grid_w, grid_h)
+    lines = []
+    for line in plain.split("\n"):
+        parts = []
+        current = None
+        buffer = ""
+        for char in line:
+            if char != current:
+                if buffer:
+                    parts.append(f"{ANSI_COLORS[current]}{buffer}{ANSI_RESET}")
+                current = char
+                buffer = char
+            else:
+                buffer += char
+        if buffer:
+            parts.append(f"{ANSI_COLORS[current]}{buffer}{ANSI_RESET}")
+        lines.append("".join(parts))
+    return "\n".join(lines)

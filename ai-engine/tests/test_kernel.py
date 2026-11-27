@@ -62,7 +62,11 @@ class TestTools(unittest.TestCase):
     def test_all_tools_have_schema(self):
         names = {s["name"] for s in TOOL_SCHEMAS}
         self.assertEqual(
-            names, {"reset", "step", "query", "spawn", "get_state", "get_status", "render"}
+            names,
+            {
+                "reset", "step", "query", "spawn", "get_state", "get_status",
+                "render", "render_ansi",
+            },
         )
 
     def test_reset_is_deterministic(self):
