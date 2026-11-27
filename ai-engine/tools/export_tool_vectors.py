@@ -77,6 +77,32 @@ SEQUENCES = [
         ],
     },
     {
+        "name": "generate_level",
+        "seed": 1,
+        "calls": [
+            {"tool": "generate_level", "args": {"seed": 42, "difficulty": "medium"}},
+            {"tool": "generate_level", "args": {"seed": 42, "difficulty": "hard"}},
+            {"tool": "generate_level", "args": {"seed": 7, "difficulty": "easy"}},
+        ],
+    },
+    {
+        "name": "load_and_step",
+        "seed": 1,
+        "calls": [
+            {"tool": "generate_level", "args": {"seed": 42, "difficulty": "easy"}},
+            {"tool": "load_level", "args": {"entities": "__PREVIOUS_LEVEL__"}},
+            {"tool": "get_status", "args": {}},
+            {"tool": "get_state", "args": {}},
+        ],
+    },
+    {
+        "name": "evaluate_levels",
+        "seed": 1,
+        "calls": [
+            {"tool": "evaluate_levels", "args": {"seeds": [0, 1, 2], "difficulty": "easy"}},
+        ],
+    },
+    {
         "name": "error_paths",
         "seed": 1,
         "calls": [
@@ -92,9 +118,16 @@ def main() -> None:
     for seq in SEQUENCES:
         engine = Engine(seed=seq["seed"])
         results = []
+        last_level = None
         for call in seq["calls"]:
-            result = call_tool(engine, call["tool"], call["args"])
-            results.append({"tool": call["tool"], "args": call["args"], "result": result})
+            args = dict(call["args"])
+            # 允许后续调用引用上一步生成的关卡
+            if args.get("entities") == "__PREVIOUS_LEVEL__":
+                args["entities"] = last_level
+            result = call_tool(engine, call["tool"], args)
+            if call["tool"] == "generate_level" and result.get("ok"):
+                last_level = result["level"]["entities"]
+            results.append({"tool": call["tool"], "args": args, "result": result})
         vectors.append({"name": seq["name"], "seed": seq["seed"], "calls": results})
 
     out = ROOT / "tests" / "tool_vectors.json"

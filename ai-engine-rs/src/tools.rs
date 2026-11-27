@@ -87,6 +87,46 @@ pub fn tool_schemas() -> Vec<Value> {
             "description": "彩色 ANSI 渲染（80x24），按实体类型着色。渲染不进入状态哈希。",
             "parameters": {"type": "object", "properties": {}}
         }),
+        json!({
+            "name": "generate_level",
+            "description": "按种子和难度生成关卡布局（不修改世界）。返回实体列表，可用 load_level 落地。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "seed": {"type": "integer", "description": "随机种子"},
+                    "difficulty": {
+                        "type": "string",
+                        "enum": ["easy", "medium", "hard"],
+                        "description": "难度"
+                    }
+                },
+                "required": ["seed", "difficulty"]
+            }
+        }),
+        json!({
+            "name": "load_level",
+            "description": "把 generate_level 返回的实体列表落地到世界（清空现有实体后重建）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entities": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["entities"]
+            }
+        }),
+        json!({
+            "name": "evaluate_levels",
+            "description": "批量评估关卡可玩性：通关率、平均步数、死亡率、综合分数。不修改当前世界。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "seeds": {"type": "array", "items": {"type": "integer"}},
+                    "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+                    "max_ticks": {"type": "integer", "description": "每关最大帧数"}
+                },
+                "required": ["seeds", "difficulty"]
+            }
+        }),
     ]
 }
 
@@ -218,6 +258,50 @@ fn do_render_ansi(engine: &Engine) -> Value {
     })
 }
 
+fn do_generate_level(_engine: &Engine, args: &Map<String, Value>) -> Value {
+    let seed = arg_i64(args, "seed", 1);
+    let difficulty = args.get("difficulty").and_then(Value::as_str).unwrap_or("medium");
+    match crate::levelgen::generate(seed, difficulty) {
+        Ok(level) => json!({"ok": true, "level": level}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+fn do_evaluate_levels(engine: &Engine, args: &Map<String, Value>) -> Value {
+    let Some(seeds) = args.get("seeds").and_then(Value::as_array) else {
+        return json!({"ok": false, "error": "seeds 必须是整数数组"});
+    };
+    let seeds: Vec<i64> = seeds.iter().filter_map(Value::as_i64).collect();
+    if seeds.len() != args["seeds"].as_array().map_or(0, Vec::len) {
+        return json!({"ok": false, "error": "seeds 必须是整数数组"});
+    }
+    let difficulty = args.get("difficulty").and_then(Value::as_str).unwrap_or("medium");
+    let max_ticks = arg_i64(args, "max_ticks", 1200);
+    let report = crate::playability::evaluate_batch(&seeds, difficulty, max_ticks);
+    // 评估不修改当前世界
+    json!({"ok": true, "report": report, "state_hash": engine.state_hash()})
+}
+
+fn do_load_level(engine: &mut Engine, args: &Map<String, Value>) -> Value {
+    let Some(entities) = args.get("entities").and_then(Value::as_array) else {
+        return json!({"ok": false, "error": "entities 必须是数组"});
+    };
+
+    engine.world.clear();
+    for spec in entities {
+        let Some(obj) = spec.as_object() else {
+            return json!({"ok": false, "error": "每个实体必须是对象"});
+        };
+        let Some(kind) = obj.get("kind").and_then(Value::as_str) else {
+            return json!({"ok": false, "error": "每个实体必须有 kind 字段"});
+        };
+        let mut comps = obj.clone();
+        comps.insert("kind".to_string(), json!(kind));
+        engine.world.spawn(comps);
+    }
+    json!({"ok": true, "count": entities.len(), "state_hash": engine.state_hash()})
+}
+
 /// 统一的工具调用入口。任何错误都返回结构化 JSON，不 panic。
 pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> Value {
     let args = arguments.and_then(Value::as_object).cloned().unwrap_or_default();
@@ -230,10 +314,16 @@ pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> 
         "get_status" => do_get_status(engine),
         "render" => do_render(engine),
         "render_ansi" => do_render_ansi(engine),
+        "generate_level" => do_generate_level(engine, &args),
+        "load_level" => do_load_level(engine, &args),
+        "evaluate_levels" => do_evaluate_levels(engine, &args),
         _ => json!({
             "ok": false,
             "error": format!("未知工具: {}", name),
-            "available": ["reset", "step", "query", "spawn", "get_state", "get_status", "render", "render_ansi"]
+            "available": [
+                "reset", "step", "query", "spawn", "get_state", "get_status",
+                "render", "render_ansi", "generate_level", "load_level", "evaluate_levels"
+            ]
         }),
     }
 }

@@ -17,20 +17,20 @@ cargo test                      # 单元测试
 ```bash
 cargo build --release --bin mcp_server
 python3 tests/mcp_smoke.py                # 17 项协议冒烟测试
-cd ../ai-engine && python3 tests/mcp_parity.py   # 21 项两端协议对比
+cd ../ai-engine && python3 tests/mcp_parity.py   # 23 项两端协议对比
 ```
 
 stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期内保持，AI 可连续调用 reset/step/query。
 
 三类能力全部就位：
 
-- **tools（8 个）**：reset / step / query / spawn / get_state / get_status / render / render_ansi，每个带 JSON Schema
+- **tools（11 个）**：reset / step / query / spawn / get_state / get_status / render / render_ansi / generate_level / load_level / evaluate_levels，每个带 JSON Schema
 - **resources（5 个）**：`engine://protocol`（状态协议）、`engine://tools`（工具清单）、`engine://state`（当前状态）、`engine://view`（ASCII 画面）、`engine://verification`（验收规则）
 - **prompts（4 个）**：`play_level`（带 seed 参数）、`verify_change`（改动验收）、`read_state`（状态读取）、`generate_level`（带 theme/difficulty 参数，用 spawn 搭关卡并验证可通关）
 
 resources 让 AI 读到引擎说明书和运行时状态，不用猜；prompts 给 AI 开箱即用的工作流。诊断信息走 stderr，stdout 只输出协议消息。
 
-**Python 版也有等价 MCP server**（`../ai-engine/mcp_server.py`）。`tests/mcp_parity.py` 发同一批 21 个请求给两端，逐条对比响应——这个对比抓出过两处 Rust schema 漏写的 description，是防止协议漂移的护栏。
+**Python 版也有等价 MCP server**（`../ai-engine/mcp_server.py`）。`tests/mcp_parity.py` 发同一批 23 个请求给两端，逐条对比响应——这个对比抓出过两处 Rust schema 漏写的 description，是防止协议漂移的护栏。
 
 接入 WorkBuddy / Claude Desktop 的配置：
 
@@ -102,9 +102,11 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 | `src/platformer.rs` | 定点数物理（SCALE=256），零实体克隆 |
 | `src/engine.rs` | 固定时间步循环 |
 | `src/verify.rs` | 跨语言重放、工具一致性、不变量断言、bot 通关 |
-| `src/tools.rs` | 7 个带 JSON Schema 的工具，AI 唯一操作入口 |
+| `src/tools.rs` | 11 个带 JSON Schema 的工具，AI 唯一操作入口 |
 | `src/render.rs` | ASCII 渲染层（可选，不进状态哈希） |
 | `src/mcp.rs` | MCP resources / prompts 定义与内容生成 |
+| `src/levelgen.rs` | 随机关卡生成（基于物理能力约束） |
+| `src/playability.rs` | 可玩性度量（通关率/步数/分数） |
 | `src/bin/mcp_server.rs` | stdio JSON-RPC MCP 协议层 |
 
 ## 踩过的坑
@@ -117,10 +119,10 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 
 除了状态哈希向量，现在还有**工具层向量**：`../ai-engine/tests/tool_vectors.json`。
 
-Python 导出 5 组工具调用序列（重置、推进、查询、生成、错误路径）的返回结果，
+Python 导出 11 组工具调用序列（重置、推进、查询、渲染、关卡生成、可玩性评估、错误路径）的返回结果，
 Rust 逐条重放并对比结果 JSON。两个独立实现的"AI 接口"必须完全一致。
 
-运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 5 组。
+运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 11 组。
 
 ## 跨平台验证
 
@@ -165,12 +167,19 @@ qemu-aarch64 target/aarch64-unknown-linux-musl/release/ai-engine-rs
 - `engine_init(seed)` / `engine_step(input_mask)` / `engine_hash(out_ptr)` / `engine_tick()` / `engine_status()`
 - `tests/wasm_parity.mjs` 加载 wasm 跑 5 个场景，对比 Python 导出的向量
 
+## 随机关卡与可玩性度量
+
+`src/levelgen.rs` / `../ai-engine/engine/levelgen.py` 按种子生成关卡。
+
+关键教训：初版按理论跳高 5.25px 设计平台高差，bot 通关率 **0/10**。实测发现物理里每帧先加重力，真实跳高只有 **4.77px**，平台侧面把玩家卡住。按真实能力收紧约束（高差 ≤3px、间距 ≤5px）后通关率 **10/10**。
+
+`src/playability.rs` / `../ai-engine/engine/playability.py` 批量评估关卡：通关率、平均步数、死亡率、超时率、综合分数。通过 `evaluate_levels` 工具暴露给 AI。
+
+这是"可验证闭环"的第一层质量信号：它证明关卡**可玩**，不证明**好玩**。
+
 ## 下一步
 
 1. 在 Linux 环境用 `cross` 验证 aarch64-linux 二进制运行
-2. 让 Python 版也暴露 MCP，验证两端协议一致
-3. MCP prompts 增加"关卡生成"模板，配合随机关卡
-4. 渲染层扩展：彩色 ANSI 输出 / 雪碧图 / 2D 像素
-2. 加 ASCII 渲染层（可选，不进状态哈希）
-3. MCP server 增加 resources/prompts 能力
-4. 让 Python 版也暴露 MCP，验证两端协议一致
+2. 把可玩性度量接入 `generate_level` prompt，让 AI 生成后自动评分迭代
+3. 渲染层扩展：雪碧图 / 2D 像素
+4. L1：用真 AI 策略替换 scripted_bot，验证层接口不变

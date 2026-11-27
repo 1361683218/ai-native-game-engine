@@ -46,6 +46,8 @@ Python 无第三方依赖，3.10+（实测 3.13）。Rust 需要 cargo（实测 
 | 工具层 | `engine/tools.py` | 6 个带 JSON Schema 的工具，AI 唯一操作入口 |
 | 验证层 | `engine/verify.py` | 断言、黄金快照、bot 通关、汇总报告 |
 | 渲染层 | `engine/render.py` | ASCII / 彩色 ANSI 渲染（可选，不进状态哈希） |
+| 关卡生成 | `engine/levelgen.py` | 基于物理约束的随机关卡生成 |
+| 可玩性 | `engine/playability.py` | 批量评估通关率、步数、综合分数 |
 | MCP 内容 | `engine/mcp_content.py` | resources / prompts 定义，与 Rust 版严格对应 |
 | MCP 服务 | `mcp_server.py` | stdio JSON-RPC server，与 Rust 版协议一致 |
 

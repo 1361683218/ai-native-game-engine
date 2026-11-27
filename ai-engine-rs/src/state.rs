@@ -98,6 +98,16 @@ impl World {
         self.entities.retain(|e| e.id != entity_id);
     }
 
+    /// 清空所有实体并重置计时，用于加载生成的关卡。
+    pub fn clear(&mut self) {
+        self.entities.clear();
+        self.next_id = 1;
+        self.tick = 0;
+        self.status = "running".to_string();
+        // 与 Python World(seed) 一致：RNG 状态回到种子初值
+        self.rng_state = self.seed as u32;
+    }
+
     pub fn all(&self, kind: Option<&str>) -> Vec<&Entity> {
         let mut found: Vec<&Entity> = self
             .entities

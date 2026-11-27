@@ -45,6 +45,8 @@ REQUESTS = [
     req(18, "resources/read", {"uri": "engine://nope"}),
     req(19, "prompts/get", {"name": "nope"}),
     req(20, "no_such_method"),
+    req(30, "tools/call", {"name": "generate_level", "arguments": {"seed": 42, "difficulty": "easy"}}),
+    req(31, "tools/call", {"name": "evaluate_levels", "arguments": {"seeds": [0, 1, 2], "difficulty": "easy"}}),
 ]
 
 

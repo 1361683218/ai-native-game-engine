@@ -90,6 +90,46 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": "彩色 ANSI 渲染（80x24），按实体类型着色。渲染不进入状态哈希。",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "name": "generate_level",
+        "description": "按种子和难度生成关卡布局（不修改世界）。返回实体列表，可用 load_level 落地。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "seed": {"type": "integer", "description": "随机种子"},
+                "difficulty": {
+                    "type": "string",
+                    "enum": ["easy", "medium", "hard"],
+                    "description": "难度",
+                },
+            },
+            "required": ["seed", "difficulty"],
+        },
+    },
+    {
+        "name": "load_level",
+        "description": "把 generate_level 返回的实体列表落地到世界（清空现有实体后重建）。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "entities": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["entities"],
+        },
+    },
+    {
+        "name": "evaluate_levels",
+        "description": "批量评估关卡可玩性：通关率、平均步数、死亡率、综合分数。不修改当前世界。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "seeds": {"type": "array", "items": {"type": "integer"}},
+                "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+                "max_ticks": {"type": "integer", "description": "每关最大帧数"},
+            },
+            "required": ["seeds", "difficulty"],
+        },
+    },
 ]
 
 
@@ -164,6 +204,55 @@ def _render_ansi(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "ansi": render_ansi(engine.world), "width": 80, "height": 24}
 
 
+def _generate_level(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .levelgen import generate
+
+    seed = int(args.get("seed", 1))
+    difficulty = args.get("difficulty", "medium")
+    try:
+        level = generate(seed, difficulty)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "level": level}
+
+
+def _load_level(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .state import World
+
+    entities = args.get("entities")
+    if not isinstance(entities, list):
+        return {"ok": False, "error": "entities 必须是数组"}
+
+    # 用新世界承载生成的关卡，保证状态干净
+    world = World(seed=engine.world.seed)
+    for spec in entities:
+        if not isinstance(spec, dict) or "kind" not in spec:
+            return {"ok": False, "error": "每个实体必须有 kind 字段"}
+        components = {k: v for k, v in spec.items() if k != "kind"}
+        world.spawn(kind=spec["kind"], **components)
+    world.status = "running"
+    world.tick = 0
+    engine.world = world
+
+    return {"ok": True, "count": len(entities), "state_hash": engine.state_hash}
+
+
+def _evaluate_levels(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .playability import evaluate_batch
+
+    seeds = args.get("seeds")
+    if not isinstance(seeds, list) or not all(isinstance(s, int) for s in seeds):
+        return {"ok": False, "error": "seeds 必须是整数数组"}
+    difficulty = args.get("difficulty", "medium")
+    max_ticks = int(args.get("max_ticks", 1200))
+    try:
+        report = evaluate_batch(seeds, difficulty, max_ticks)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    # 评估不应污染当前世界
+    return {"ok": True, "report": report, "state_hash": engine.state_hash}
+
+
 _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "reset": _reset,
     "step": _step,
@@ -173,6 +262,9 @@ _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "get_status": _get_status,
     "render": _render,
     "render_ansi": _render_ansi,
+    "generate_level": _generate_level,
+    "load_level": _load_level,
+    "evaluate_levels": _evaluate_levels,
 }
 
 

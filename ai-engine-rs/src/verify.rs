@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::engine::Engine;
 use crate::platformer::{Inputs, SCALE, WORLD_H, WORLD_W};
@@ -126,13 +126,26 @@ pub fn check_tool_parity(vectors_path: &Path) -> Result<Vec<(String, bool, Strin
         let mut engine = Engine::new(seed);
         let mut all_match = true;
         let mut detail = String::new();
+        let mut last_level: Option<Value> = None;
 
         if let Some(calls) = vector["calls"].as_array() {
             for entry in calls {
                 let tool = entry["tool"].as_str().unwrap_or("");
                 let expected = &entry["result"];
-                let arguments = entry.get("args");
+                let mut args = entry.get("args").cloned().unwrap_or(json!({}));
+                // 解析对上一步生成结果的引用
+                if let Some(obj) = args.as_object_mut() {
+                    if obj.get("entities").and_then(Value::as_str) == Some("__PREVIOUS_LEVEL__") {
+                        if let Some(level) = &last_level {
+                            obj.insert("entities".to_string(), level.clone());
+                        }
+                    }
+                }
+                let arguments = Some(&args);
                 let actual = crate::tools::call_tool(&mut engine, tool, arguments);
+                if tool == "generate_level" && actual.get("ok") == Some(&json!(true)) {
+                    last_level = Some(actual["level"]["entities"].clone());
+                }
                 if actual != *expected {
                     all_match = false;
                     detail = format!(
