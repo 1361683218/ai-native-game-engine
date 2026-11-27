@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Rust
+ai-engine-rs/target/
+Cargo.lock
+
+# WorkBuddy 项目数据（不推送）
+.workbuddy/
+
+# 编辑器 / 系统
+.DS_Store
+*.swp

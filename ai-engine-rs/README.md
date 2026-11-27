@@ -1,0 +1,66 @@
+# AI 原生游戏引擎 · Rust 内核
+
+Python 参考实现 `ai-engine/` 的 Rust 版本。共享同一状态协议，通过状态哈希做跨语言一致性验证。
+
+## 快速开始
+
+```bash
+cargo build --release
+./target/release/ai-engine-rs   # 跨语言校验 + bot 通关 + 断言 + 性能基准
+cargo test                      # 2 项单元测试
+```
+
+依赖：`serde_json`、`sha2`。两者都是成熟稳定的库。
+
+## 为什么用 Rust
+
+**跨平台**：单一代码库可编译到 macOS / Linux / Windows / WebAssembly，无运行时依赖，产物是单个二进制。C++ 也能跨平台但工具链碎片化，构建脚本复杂。
+
+**提速**：实测约 100 万 steps/s，是 Python 参考实现的 4.5 倍（同样物理逻辑，无渲染）。
+
+**内存安全**：AI 生成的代码将来要直接改引擎自身。Rust 的类型系统和借用检查器能在编译期挡住整类内存错误——这是 C++ 给不了的保障，对"AI 自举改引擎"这个目标尤其关键。
+
+## 跨语言一致性验证
+
+这是本项目的核心验证手段，比单元测试更硬：
+
+```
+Python 实现  --导出-->  tests/parity_vectors.json  <--重放--  Rust 实现
+                              8 组场景
+```
+
+`main.rs` 读取向量文件，逐条重放，对比：
+- 状态哈希（SHA256 规范化 JSON）
+- 完整状态对象（逐字段）
+
+当前 8 条全部 `hash=OK state=OK`：3 个种子的初始态、右行 100 帧、跳跃周期 240 帧、混合输入 300 帧、bot 通关。
+
+**任何一边改了物理或状态协议，必须重新导出向量并确认两边仍一致。** 这是防止实现漂移的护栏。
+
+```bash
+cd ../ai-engine && python3 tools/export_vectors.py   # Python 端重新导出
+cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
+```
+
+## 模块结构
+
+| 文件 | 职责 |
+|---|---|
+| `src/rng.rs` | xorshift32，与 Python `rng.py` 逐位一致 |
+| `src/state.rs` | ECS + 规范化导出 + SHA256 哈希 |
+| `src/platformer.rs` | 定点数物理（SCALE=256），零实体克隆 |
+| `src/engine.rs` | 固定时间步循环 |
+| `src/verify.rs` | 跨语言重放、不变量断言、bot 通关 |
+
+## 踩过的坑
+
+**实体克隆导致性能倒退**：初版为绕开借用检查器，每帧克隆所有实体和 `serde_json::Map`，性能跌到 0.2M steps/s，比 Python 还慢。改成轻量 `Geom`（4 个 i64）后恢复到 1.0M。**跨语言哈希验证保证了优化没有改变行为**——8 条向量在优化前后都一致。
+
+**Python floor 除法**：`jitter // 2` 在负数时 Python 向下取整、Rust 向零截断。用 `floor_div()` 显式复现，否则种子不同时状态会分叉。
+
+## 下一步
+
+1. 移植工具层 `call_tool` 到 Rust，让 AI 能直接驱动 Rust 内核
+2. 用 `cross` 验证 aarch64 / wasm32 交叉编译
+3. 加 ASCII 渲染层（可选，不进状态哈希）
+4. 把工具层暴露成 MCP server
