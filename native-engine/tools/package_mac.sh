@@ -20,6 +20,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$ROOT/target/release/native-engine" "$APP/Contents/MacOS/native-engine"
 
+echo "==> 2.5/4 复制场景资源"
+mkdir -p "$APP/Contents/Resources/scenes"
+cp "$ROOT"/scenes/*.json "$APP/Contents/Resources/scenes/"
+
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,8 +33,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
 	<key>CFBundleName</key><string>${NAME}</string>
 	<key>CFBundleDisplayName</key><string>${NAME}</string>
-	<key>CFBundleVersion</key><string>0.1.0</string>
-	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>CFBundleVersion</key><string>0.2.0</string>
+	<key>CFBundleShortVersionString</key><string>0.2.0</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>

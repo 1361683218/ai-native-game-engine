@@ -27,7 +27,9 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 天空 Pass | `src/shaders/sky.wgsl` | 全屏三角形程序化天空 + 太阳盘 |
 | PBR Pass | `src/shaders/pbr.wgsl` | Cook-Torrance + 阴影 + 高度雾 + 自发光 → 线性 HDR |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/main.rs` | 6 pass 编排、动态 uniform offset、HDR/LDR 目标、readback |
+| 渲染器 | `src/renderer.rs` | 6 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
+| 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
+| 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
@@ -57,7 +59,7 @@ ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV 
 - [ ] TAA / Eye Adaptation
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
-- [ ] 原生窗口（macOS AppKit）+ 交互
+- [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
 - [ ] MCP 工具层（AI 通过工具调引擎）
 
 ---
@@ -65,11 +67,39 @@ ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV 
 ## 运行
 
 ```bash
-# 数据驱动渲染：输出 PNG + 场景 JSON + 时间参数
+# 离屏模式：输出 PNG（截图自测）
 cargo run --release -- output/render.png scenes/demo.json 1.5
+
+# 原生窗口模式：macOS 窗口 + 实时交互
+cargo run --release -- --window scenes/demo.json
+# 或简写 -w
+
 bash tools/package_mac.sh                      # 打包成 .app + .dmg
 python3 -m unittest discover -s tests          # 5 项管线回归测试
+cargo test                                     # 4 项相机交互单测
 ```
+
+### 窗口交互
+
+| 操作 | 效果 |
+|---|---|
+| 鼠标左键拖拽 | 旋转相机（yaw/pitch，pitch 自动 clamp） |
+| 滚轮 | 缩放距离（3~60 单位） |
+| WASD | 水平平移相机目标 |
+| Q / E | 下降 / 上升 |
+| 空格 | 重置相机到场景默认 |
+| ESC | 退出 |
+
+标题栏实时显示场景名、实体数、FPS。实测 **120 FPS**（原生 Metal 后端）。
+
+### app bundle
+
+`bash tools/package_mac.sh` 产出 `dist/NativeEngine.dmg`（3.5MB）。
+- 场景 JSON 打包进 `Contents/Resources/scenes/`
+- 双击 app 无参数启动 → 自动进窗口模式
+- 命令行带参数启动 → 走离屏/指定场景模式
+
+**踩坑记录**：winit 0.30 用 `WindowAttributes` 替代了 `WindowBuilder`，事件模型改成 `ApplicationHandler` + `EventLoop::run_app`；wgpu 30 的 `queue.present(tex)` 接管 surface texture 所有权；surface 默认格式是 `Bgra8UnormSrgb`，与 shader 手动 gamma 重复 → 强制改成 `Bgra8Unorm`。
 
 **场景 JSON 格式**（AI 通过写这个文件搭场景）：
 ```json
@@ -100,6 +130,7 @@ python3 -m unittest discover -s tests          # 5 项管线回归测试
 
 原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
 - ✅ 管线层：6 pass 全链路（阴影→天空→PBR→bloom→tonemap），HDR 中间目标，数据驱动场景
+- ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ❌ 内容层：只有基本几何体，无真实 3D 模型、无纹理、无草地/水面、无角色动画
 - ❌ 高级特性：Nanite/Lumen/SSAO/SSR/TAA/体积雾都还没实现
 

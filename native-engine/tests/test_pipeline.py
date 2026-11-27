@@ -83,7 +83,7 @@ class TestRenderPipeline(unittest.TestCase):
     def test_correctness_vectors(self):
         """渲染输出必须包含多个 pass 的痕迹（用日志关键字验证 pass 链）。"""
         # 引擎当前不打印每个 pass，验证源码静态包含 pass 名即可
-        main_src = (ROOT / "src" / "main.rs").read_text()
+        main_src = (ROOT / "src" / "renderer.rs").read_text()
         for pass_name in ("Shadow Pass", "Base Pass", "Bright Pass",
                           "Blur H Pass", "Blur V Pass", "Composite Pass"):
             self.assertIn(pass_name, main_src, f"缺少 pass: {pass_name}")
