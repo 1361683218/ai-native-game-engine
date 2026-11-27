@@ -43,6 +43,7 @@ Python 无第三方依赖，3.10+（实测 3.13）。Rust 需要 cargo（实测 
 | 运行层 | `engine/platformer.py` `engine/engine.py` | 固定时间步、定点数物理、碰撞、胜负判定 |
 | 工具层 | `engine/tools.py` | 6 个带 JSON Schema 的工具，AI 唯一操作入口 |
 | 验证层 | `engine/verify.py` | 断言、黄金快照、bot 通关、汇总报告 |
+| 渲染层 | `engine/render.py` | ASCII 渲染（可选，不进状态哈希） |
 
 辅助：`engine/rng.py` 是确定性随机数（xorshift32），RNG 状态参与哈希。
 

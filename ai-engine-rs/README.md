@@ -7,7 +7,7 @@ Python 参考实现 `ai-engine/` 的 Rust 版本。共享同一状态协议，�
 ```bash
 cargo build --release
 ./target/release/ai-engine-rs   # 跨语言校验 + bot 通关 + 断言 + 性能基准
-cargo test                      # 2 项单元测试
+cargo test                      # 单元测试
 ```
 
 依赖：`serde_json`、`sha2`。两者都是成熟稳定的库。
@@ -16,10 +16,18 @@ cargo test                      # 2 项单元测试
 
 ```bash
 cargo build --release --bin mcp_server
-python3 tests/mcp_smoke.py   # 9 项协议冒烟测试
+python3 tests/mcp_smoke.py   # 17 项协议冒烟测试
 ```
 
 stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期内保持，AI 可连续调用 reset/step/query。
+
+三类能力全部就位：
+
+- **tools（7 个）**：reset / step / query / spawn / get_state / get_status / render，每个带 JSON Schema
+- **resources（5 个）**：`engine://protocol`（状态协议）、`engine://tools`（工具清单）、`engine://state`（当前状态）、`engine://view`（ASCII 画面）、`engine://verification`（验收规则）
+- **prompts（3 个）**：`play_level`（带 seed 参数，引导走到终点）、`verify_change`（改动验收流程）、`read_state`（状态读取与解释）
+
+resources 让 AI 读到引擎说明书和运行时状态，不用猜；prompts 给 AI 开箱即用的工作流。诊断信息走 stderr，stdout 只输出协议消息。
 
 接入 WorkBuddy / Claude Desktop 的配置：
 
@@ -34,8 +42,22 @@ stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期�
 }
 ```
 
-暴露 6 个工具：reset / step / query / spawn / get_state / get_status。每个都带 JSON Schema。
-诊断信息走 stderr，stdout 只输出协议消息。
+
+### ASCII 渲染层
+
+`src/render.rs` 把世界渲染成 80×24 字符网格：`@` 玩家 / `#` 平台 / `G` 终点 / `.` 空地。
+
+纯函数、只读状态、不进入状态哈希。通过 `render` 工具或 `engine://view` 资源访问。
+
+```bash
+cd ../ai-engine && python3 -c "
+from engine.engine import Engine
+from engine.render import render
+print(render(Engine(seed=1).world))
+"
+```
+
+Python 与 Rust 渲染逐字符一致：工具向量里有 `render_fresh` 和 `render_after_step` 两组验证。
 
 ## 为什么用 Rust
 
@@ -76,7 +98,9 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 | `src/platformer.rs` | 定点数物理（SCALE=256），零实体克隆 |
 | `src/engine.rs` | 固定时间步循环 |
 | `src/verify.rs` | 跨语言重放、工具一致性、不变量断言、bot 通关 |
-| `src/tools.rs` | 6 个带 JSON Schema 的工具，AI 唯一操作入口 |
+| `src/tools.rs` | 7 个带 JSON Schema 的工具，AI 唯一操作入口 |
+| `src/render.rs` | ASCII 渲染层（可选，不进状态哈希） |
+| `src/mcp.rs` | MCP resources / prompts 定义与内容生成 |
 | `src/bin/mcp_server.rs` | stdio JSON-RPC MCP 协议层 |
 
 ## 踩过的坑
@@ -117,6 +141,9 @@ bash tests/cross_platform.sh   # aarch64 原生 + wasm32 运行时完整验证
 ## 下一步
 
 1. 在 Linux 环境用 `cross` 验证 aarch64-linux 二进制运行
+2. 让 Python 版也暴露 MCP，验证两端协议一致
+3. MCP prompts 增加"关卡生成"模板，配合随机关卡
+4. 渲染层扩展：彩色 ANSI 输出 / 雪碧图 / 2D 像素
 2. 加 ASCII 渲染层（可选，不进状态哈希）
 3. MCP server 增加 resources/prompts 能力
 4. 让 Python 版也暴露 MCP，验证两端协议一致

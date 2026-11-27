@@ -10,6 +10,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
 
 use ai_engine_rs::engine::Engine;
+use ai_engine_rs::mcp::{prompts_get, prompts_list, resources_list, resources_read};
 use ai_engine_rs::tools::{call_tool, tool_schemas};
 use serde_json::{json, Value};
 
@@ -60,12 +61,41 @@ fn handle_request(request: &Value, engine: &Mutex<Engine>) -> Option<Value> {
             &id,
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
+                "capabilities": {
+                    "tools": {},
+                    "resources": {},
+                    "prompts": {}
+                },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
             }),
         )),
         "ping" => Some(rpc_result(&id, json!({}))),
         "tools/list" => Some(rpc_result(&id, mcp_tools())),
+        "resources/list" => Some(rpc_result(&id, resources_list())),
+        "resources/read" => {
+            let uri = request
+                .get("params")
+                .and_then(|p| p.get("uri"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let guard = engine.lock().unwrap();
+            match resources_read(uri, &guard) {
+                Some(result) => Some(rpc_result(&id, result)),
+                None => Some(rpc_error(&id, -32602, &format!("未知资源: {}", uri))),
+            }
+        }
+        "prompts/list" => Some(rpc_result(&id, prompts_list())),
+        "prompts/get" => {
+            let params = request.get("params");
+            let name = params
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match prompts_get(name, params.and_then(|p| p.get("arguments"))) {
+                Some(result) => Some(rpc_result(&id, result)),
+                None => Some(rpc_error(&id, -32602, &format!("未知提示词: {}", name))),
+            }
+        }
         "tools/call" => {
             let params = request.get("params");
             let name = params

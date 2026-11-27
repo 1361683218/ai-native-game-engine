@@ -73,6 +73,11 @@ pub fn tool_schemas() -> Vec<Value> {
             "description": "返回当前对局状态：running / won / dead，以及 tick 数。",
             "parameters": {"type": "object", "properties": {}}
         }),
+        json!({
+            "name": "render",
+            "description": "把当前世界渲染成 ASCII 画面（80x24）。@ 玩家 / # 平台 / G 终点 / . 空地。渲染不进入状态哈希。",
+            "parameters": {"type": "object", "properties": {}}
+        }),
     ]
 }
 
@@ -186,6 +191,15 @@ fn do_get_status(engine: &Engine) -> Value {
     })
 }
 
+fn do_render(engine: &Engine) -> Value {
+    json!({
+        "ok": true,
+        "ascii": crate::render::render(&engine.world),
+        "width": 80,
+        "height": 24
+    })
+}
+
 /// 统一的工具调用入口。任何错误都返回结构化 JSON，不 panic。
 pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> Value {
     let args = arguments.and_then(Value::as_object).cloned().unwrap_or_default();
@@ -196,10 +210,11 @@ pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> 
         "spawn" => do_spawn(engine, &args),
         "get_state" => do_get_state(engine),
         "get_status" => do_get_status(engine),
+        "render" => do_render(engine),
         _ => json!({
             "ok": false,
             "error": format!("未知工具: {}", name),
-            "available": ["reset", "step", "query", "spawn", "get_state", "get_status"]
+            "available": ["reset", "step", "query", "spawn", "get_state", "get_status", "render"]
         }),
     }
 }

@@ -33,6 +33,13 @@ def main() -> None:
         }),
         json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         rpc(2, "tools/list"),
+        rpc(20, "resources/list"),
+        rpc(21, "resources/read", {"uri": "engine://view"}),
+        rpc(22, "resources/read", {"uri": "engine://state"}),
+        rpc(23, "resources/read", {"uri": "engine://nope"}),
+        rpc(24, "prompts/list"),
+        rpc(25, "prompts/get", {"name": "play_level", "arguments": {"seed": "7"}}),
+        rpc(26, "prompts/get", {"name": "nope"}),
         rpc(3, "tools/call", {"name": "reset", "arguments": {"seed": 42}}),
         rpc(4, "tools/call", {"name": "step", "arguments": {"ticks": 100, "inputs": {"right": True}}}),
         rpc(5, "tools/call", {"name": "get_status", "arguments": {}}),
@@ -66,13 +73,47 @@ def main() -> None:
     init = responses.get(1, {}).get("result", {})
     check("initialize 握手", init.get("protocolVersion") == "2024-11-05"
           and init.get("serverInfo", {}).get("name") == "ai-native-game-engine")
+    check("声明三类能力", set(init.get("capabilities", {}).keys()) == {"tools", "resources", "prompts"})
 
     check("通知无响应", 0 not in responses)
 
     tools = responses.get(2, {}).get("result", {}).get("tools", [])
     names = [t["name"] for t in tools]
-    check("tools/list 返回 6 个工具", names == ["reset", "step", "query", "spawn", "get_state", "get_status"], str(names))
+    check(
+        "tools/list 返回 7 个工具",
+        names == ["reset", "step", "query", "spawn", "get_state", "get_status", "render"],
+        str(names),
+    )
     check("工具带 inputSchema", all("inputSchema" in t for t in tools))
+
+    resources = responses.get(20, {}).get("result", {}).get("resources", [])
+    uris = [r["uri"] for r in resources]
+    check(
+        "resources/list 返回 5 个资源",
+        uris == [
+            "engine://protocol", "engine://tools", "engine://state",
+            "engine://view", "engine://verification",
+        ],
+        str(uris),
+    )
+
+    def resource_text(msg_id: int) -> str:
+        return responses.get(msg_id, {}).get("result", {}).get("contents", [{}])[0].get("text", "")
+
+    view = resource_text(21)
+    check("resources/read 画面 24 行且含玩家", len(view.splitlines()) == 24 and "@" in view)
+    state_text = resource_text(22)
+    check("resources/read 状态含 tick", "tick" in state_text and "entities" in state_text)
+    check("未知资源返回错误", responses.get(23, {}).get("error", {}).get("code") == -32602)
+
+    prompts = responses.get(24, {}).get("result", {}).get("prompts", [])
+    check(
+        "prompts/list 返回 3 个模板",
+        [p["name"] for p in prompts] == ["play_level", "verify_change", "read_state"],
+    )
+    prompt_text = responses.get(25, {}).get("result", {}).get("messages", [{}])[0].get("content", {}).get("text", "")
+    check("prompts/get 参数注入 seed", "seed=7" in prompt_text, prompt_text[:80])
+    check("未知提示词返回错误", responses.get(26, {}).get("error", {}).get("code") == -32602)
 
     def tool_text(msg_id: int) -> dict:
         content = responses.get(msg_id, {}).get("result", {}).get("content", [])

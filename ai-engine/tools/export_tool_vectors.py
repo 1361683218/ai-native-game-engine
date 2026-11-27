@@ -54,6 +54,22 @@ SEQUENCES = [
         ],
     },
     {
+        "name": "render_fresh",
+        "seed": 1,
+        "calls": [
+            {"tool": "render", "args": {}},
+        ],
+    },
+    {
+        "name": "render_after_step",
+        "seed": 42,
+        "calls": [
+            {"tool": "step", "args": {"ticks": 50, "inputs": {"right": True, "jump": True}}},
+            {"tool": "render", "args": {}},
+            {"tool": "get_state", "args": {}},
+        ],
+    },
+    {
         "name": "error_paths",
         "seed": 1,
         "calls": [

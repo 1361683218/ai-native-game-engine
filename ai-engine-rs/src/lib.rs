@@ -3,7 +3,9 @@
 //! 与 Python 版 ai-engine 共享同一状态协议，通过状态哈希做跨语言一致性验证。
 
 pub mod engine;
+pub mod mcp;
 pub mod platformer;
+pub mod render;
 pub mod rng;
 pub mod state;
 pub mod tools;

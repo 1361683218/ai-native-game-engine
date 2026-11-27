@@ -61,7 +61,9 @@ class TestDeterminism(unittest.TestCase):
 class TestTools(unittest.TestCase):
     def test_all_tools_have_schema(self):
         names = {s["name"] for s in TOOL_SCHEMAS}
-        self.assertEqual(names, {"reset", "step", "query", "spawn", "get_state", "get_status"})
+        self.assertEqual(
+            names, {"reset", "step", "query", "spawn", "get_state", "get_status", "render"}
+        )
 
     def test_reset_is_deterministic(self):
         e = Engine(seed=1)
@@ -127,6 +129,26 @@ class TestVerification(unittest.TestCase):
             result = verify_golden(other, path)
             self.assertFalse(result["ok"])
             self.assertIn("expected", result)
+
+    def test_render_is_pure_and_well_formed(self):
+        from engine.render import render
+
+        e = Engine(seed=1)
+        before = e.state_hash
+        frame = render(e.world)
+        self.assertEqual(e.state_hash, before, "渲染不应修改状态")
+        lines = frame.split("\n")
+        self.assertEqual(len(lines), 24)
+        self.assertTrue(all(len(line) == 80 for line in lines))
+        self.assertIn("@", frame)
+        self.assertIn("G", frame)
+        self.assertIn("#", frame)
+
+    def test_render_tool_returns_ascii(self):
+        e = Engine(seed=1)
+        result = call_tool(e, "render", {})
+        self.assertTrue(result["ok"])
+        self.assertIn("@", result["ascii"])
 
     def test_bot_can_complete_level(self):
         e = Engine(seed=1)

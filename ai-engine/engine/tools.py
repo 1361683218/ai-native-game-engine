@@ -80,6 +80,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": "返回当前对局状态：running / won / dead，以及 tick 数。",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "name": "render",
+        "description": "把当前世界渲染成 ASCII 画面（80x24）。@ 玩家 / # 平台 / G 终点 / . 空地。渲染不进入状态哈希。",
+        "parameters": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -142,6 +147,12 @@ def _get_status(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _render(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .render import render
+
+    return {"ok": True, "ascii": render(engine.world), "width": 80, "height": 24}
+
+
 _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "reset": _reset,
     "step": _step,
@@ -149,6 +160,7 @@ _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "spawn": _spawn,
     "get_state": _get_state,
     "get_status": _get_status,
+    "render": _render,
 }
 
 
