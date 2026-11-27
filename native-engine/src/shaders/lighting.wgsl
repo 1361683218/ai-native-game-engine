@@ -177,5 +177,6 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     let fog_amount = 1.0 - exp(-dist * u.fog_params.w * height_factor);
     color = mix(color, u.fog_params.rgb, clamp(fog_amount, 0.0, 1.0));
 
-    return vec4<f32>(color * u.post_params.x, 1.0); // 线性 HDR
+    // 曝光统一在 composite 阶段应用（Eye Adaptation 要测未曝光的纯 HDR）
+    return vec4<f32>(color, 1.0); // 线性 HDR
 }

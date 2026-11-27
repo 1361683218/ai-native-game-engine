@@ -31,6 +31,12 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ao_radius": 3.5,
     "post.ao_fade": 0.01,
     "post.taa_enabled": True,
+    "post.auto_exposure": True,
+    "post.exposure_key": 0.4,
+    "post.exposure_min": 0.01,
+    "post.exposure_max": 8.0,
+    "post.exposure_speed_up": 3.0,
+    "post.exposure_speed_down": 1.0,
 }
 
 # 预设：AI 用名字选视觉基调，不用记参数

@@ -71,6 +71,8 @@ fn fs_blur_v(in: VertexOut) -> @location(0) vec4<f32> {
 // Pass 3: 合成 + ACES tone mapping（Filament ToneMapper.cpp 源码公式）
 // 需要第二个纹理绑定：bloom 结果
 @group(0) @binding(3) var bloom_tex: texture_2d<f32>;
+// Eye Adaptation：1x1 曝光纹理，r = 曝光 scale（自动曝光时由 exposure pass 更新）
+@group(0) @binding(4) var exposure_tex: texture_2d<f32>;
 
 fn aces_fitted(color: vec3<f32>) -> vec3<f32> {
     let a = 2.785085; let b = 0.107772; let c = 2.936045;
@@ -84,8 +86,9 @@ fn aces_fitted(color: vec3<f32>) -> vec3<f32> {
 fn fs_composite(in: VertexOut) -> @location(0) vec4<f32> {
     let scene = textureSample(src_tex, linear_sampler, in.uv).rgb;
     let bloom = textureSample(bloom_tex, linear_sampler, in.uv).rgb;
+    let exposure = textureLoad(exposure_tex, vec2<i32>(0, 0), 0).x;
     var color = scene + bloom * u.params.y;
-    color = aces_fitted(color * u.params.z);
+    color = aces_fitted(color * exposure);
     color = pow(color, vec3<f32>(1.0 / 2.2));
     return vec4<f32>(color, 1.0);
 }

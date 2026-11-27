@@ -53,6 +53,13 @@ pub struct Scene {
     pub ao_radius: f32,
     pub ao_fade: f32,
     pub taa_enabled: bool,
+    // Eye Adaptation：自动曝光（默认开），亮度范围 clamp，进亮/进暗速度不对称
+    pub auto_exposure: bool,
+    pub exposure_min: f32,
+    pub exposure_max: f32,
+    pub exposure_speed_up: f32,
+    pub exposure_speed_down: f32,
+    pub exposure_key: f32,  // 中灰目标亮度（UE 用 0.18，相对 HDR 场景用更高值）
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -125,6 +132,12 @@ impl Scene {
             ao_radius: f32_val(&post, "ao_radius", 3.5),
             ao_fade: f32_val(&post, "ao_fade", 0.01),
             taa_enabled: post.get("taa_enabled").and_then(Value::as_bool).unwrap_or(true),
+            auto_exposure: post.get("auto_exposure").and_then(Value::as_bool).unwrap_or(true),
+            exposure_min: f32_val(&post, "exposure_min", 0.01),
+            exposure_max: f32_val(&post, "exposure_max", 8.0),
+            exposure_speed_up: f32_val(&post, "exposure_speed_up", 3.0),
+            exposure_speed_down: f32_val(&post, "exposure_speed_down", 1.0),
+            exposure_key: f32_val(&post, "exposure_key", 0.4),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);
