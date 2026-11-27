@@ -23,6 +23,8 @@ cp "$ROOT/target/release/native-engine" "$APP/Contents/MacOS/native-engine"
 echo "==> 2.5/4 复制场景资源"
 mkdir -p "$APP/Contents/Resources/scenes"
 cp "$ROOT"/scenes/*.json "$APP/Contents/Resources/scenes/"
+echo "==> 2.6/4 复制 glTF 模型资产"
+cp -R "$ROOT/assets" "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

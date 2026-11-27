@@ -112,6 +112,28 @@ impl Mat4 {
         }
     }
 
+    /// 绕 X 轴旋转（弧度）
+    pub fn rotate_x(angle: f32) -> Self {
+        let c = angle.cos(); let s = angle.sin();
+        Self { cols: [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, c, s, 0.0],
+            [0.0, -s, c, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]}
+    }
+
+    /// 绕 Y 轴旋转（弧度）
+    pub fn rotate_y(angle: f32) -> Self {
+        let c = angle.cos(); let s = angle.sin();
+        Self { cols: [
+            [c, 0.0, -s, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [s, 0.0, c, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]}
+    }
+
     pub fn multiply(self, rhs: &Self) -> Self {
         let mut out = Self::identity();
         for c in 0..4 {

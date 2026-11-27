@@ -21,11 +21,13 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 模块 | 文件 | 说明 |
 |---|---|---|
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
-| 程序化几何 | `src/geometry.rs` | 立方体/平面/球，无外部模型 |
+| 程序化几何 | `src/geometry.rs` | 立方体/平面/球（带 UV） |
+| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：accessor/bufferView/纹理/节点变换，不依赖 gltf crate** |
+| 模型资产 | `assets/models/DamagedHelmet/` | Khronos 官方 PBR 测试模型（CC-BY 4.0），15K 顶点/5 张 PBR 纹理 |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码** |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
 | 天空 Pass | `src/shaders/sky.wgsl` | 全屏三角形程序化天空 + 太阳盘 |
-| PBR Pass | `src/shaders/pbr.wgsl` | Cook-Torrance + 阴影 + 高度雾 + 自发光 → 线性 HDR |
+| PBR Pass | `src/shaders/pbr.wgsl` | Cook-Torrance + 阴影 + 高度雾 + 自发光 + **glTF 纹理采样(baseColor/金属粗糙度/法线)** → 线性 HDR |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
 | 渲染器 | `src/renderer.rs` | 6 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
@@ -62,7 +64,8 @@ ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV 
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
 - [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
-- [x] MCP 工具层（10 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] MCP 工具层（11 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] glTF 2.0 模型接入（自研解析器 + PBR 纹理采样 + AI add_model 工具）
 
 ---
 
@@ -81,6 +84,7 @@ list_capabilities → new_scene → add_entity/set_scene → validate
 | `new_scene` | 建场景，preset 选视觉基调（mist-mountain/sunset/night/studio） |
 | `set_scene` | 点分路径设置参数，如 `fog.density` / `post.bloom_intensity` |
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
+| **`add_model`** | **加载 glTF PBR 模型（内置 damaged-helmet），自动转正坐标系** |
 | `validate` | 校验实体数/形状/字段 |
 | **`render`** | **渲染 PNG + 返回像素统计（平均亮度/非黑占比/色彩数）** |
 | `scene_state` | 场景 JSON + 渲染历史 |
@@ -111,6 +115,9 @@ cargo run --release -- output/render.png scenes/demo.json 1.5
 # 原生窗口模式：macOS 窗口 + 实时交互
 cargo run --release -- --window scenes/demo.json
 # 或简写 -w
+
+# glTF 模型场景（DamagedHelmet，真实 PBR 纹理）
+cargo run --release -- output/model.png scenes/model_demo.json 1.5
 
 bash tools/package_mac.sh                      # 打包成 .app + .dmg
 python3 -m unittest discover -s tests          # 5 项管线回归测试
@@ -169,7 +176,7 @@ cargo test                                     # 4 项相机交互单测
 原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
 - ✅ 管线层：6 pass 全链路（阴影→天空→PBR→bloom→tonemap），HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
-- ❌ 内容层：只有基本几何体，无真实 3D 模型、无纹理、无草地/水面、无角色动画
+- ⚠️ 内容层：已接入真实 glTF 模型 + PBR 纹理（DamagedHelmet 验证）；但无草地/水面、无角色动画，模型库只有 1 个资产
 - ❌ 高级特性：Nanite/Lumen/SSAO/SSR/TAA/体积雾都还没实现
 
 **离 Fable 5.2 或 UE 的质感还差得远**——差距不在管线骨架，在资产精细度和高级渲染特性。

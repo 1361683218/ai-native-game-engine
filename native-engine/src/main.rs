@@ -5,6 +5,7 @@
 //! 所有渲染代码自主可控，pass 顺序提炼自 UE5.6 / Filament 源码。
 
 mod geometry;
+mod gltf;
 mod math;
 mod renderer;
 mod scene;
@@ -60,17 +61,24 @@ fn main() {
     let explicit_window = args.iter().any(|a| a == "--window" || a == "-w");
     // .app bundle 双击启动（无参数）默认进窗口模式
     // 检测方式：exe 的 ../../Info.plist 存在（Contents/MacOS/exe → Contents/Info.plist）
-    let in_bundle = std::env::current_exe()
+    let bundle_resources = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().and_then(|macos| macos.parent().map(|contents| contents.join("Info.plist"))))
-        .map(|plist| plist.exists())
-        .unwrap_or(false);
-    let window_mode = explicit_window || (in_bundle && args.len() == 1);
-    if in_bundle {
-        println!("app bundle 模式，进入原生窗口");
+        .and_then(|p| p.parent().and_then(|macos| macos.parent().map(|contents| (
+            contents.join("Info.plist"),
+            contents.join("Resources"),
+        ))))
+        .filter(|(plist, _)| plist.exists());
+    let in_bundle = bundle_resources.is_some();
+    if let Some((_, resources)) = &bundle_resources {
+        // app 双击时 cwd 不是 bundle，切到 Resources 让 scenes/ assets/ 相对路径生效
+        let _ = std::env::set_current_dir(resources);
     }
+    let window_mode = explicit_window || (in_bundle && args.len() == 1);
 
     if window_mode {
+        if in_bundle {
+            println!("app bundle 模式，进入原生窗口");
+        }
         let explicit = args.get(1).filter(|s| !s.starts_with('-'));
         let scene_path = resolve_scene(explicit.map(String::as_str));
         window::run(&scene_path);

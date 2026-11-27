@@ -43,8 +43,8 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 10)
-        for expected in ("new_scene", "add_entity", "render", "validate", "package"):
+        self.assertEqual(len(tools), 11)
+        for expected in ("new_scene", "add_entity", "add_model", "render", "validate", "package"):
             self.assertIn(expected, names)
 
     def test_unknown_method(self):
@@ -58,6 +58,7 @@ class TestTools(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["shapes"], ["plane", "cube", "sphere"])
         self.assertIn("fog.density", r["scene_fields"])
+        self.assertIn("damaged-helmet", r["models"])
         self.assertEqual(r["max_entities"], 8)
 
     def test_scene_build_flow(self):
@@ -99,6 +100,18 @@ class TestTools(unittest.TestCase):
         self.assertTrue(results[1]["ok"])
         self.assertEqual(results[1]["count"], 0)
         self.assertEqual(len(results[2]["scene"]["entities"]), 0)
+
+    def test_add_model(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "model-flow"}),
+            req(2, "add_model", {"id": "helmet", "model": "damaged-helmet", "position": [0, 1, 0]}),
+            req(3, "scene_state"),
+        ])]
+        self.assertTrue(results[1]["ok"])
+        ent = results[1]["entity"]
+        self.assertTrue(ent["model"].endswith("DamagedHelmet.gltf"))
+        self.assertEqual(ent["rotation"], [90.0, 0.0, 0.0], "应自动转正坐标系")
+        self.assertEqual(results[2]["scene"]["entities"][1]["id"], "helmet")
 
     def test_entity_cap(self):
         requests = [req(1, "new_scene", {"name": "cap"})]

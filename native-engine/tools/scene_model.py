@@ -54,6 +54,16 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 MAX_ENTITIES = 8  # uniform buffer 容量：8 实体 × 2 slot
 
+# 内置 glTF 模型资产（AI 用名字选，不用记路径）
+MODELS: dict[str, str] = {
+    "damaged-helmet": "assets/models/DamagedHelmet/DamagedHelmet.gltf",
+}
+
+# 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）
+MODEL_ROTATIONS: dict[str, list[float]] = {
+    "damaged-helmet": [90.0, 0.0, 0.0],
+}
+
 
 def blank_scene(name: str = "untitled", preset: str = "mist-mountain") -> dict[str, Any]:
     """创建一个基础场景：默认含地面。"""
@@ -89,6 +99,7 @@ def new_entity(entity_id: str, shape: str = "cube", **kwargs: Any) -> dict[str, 
         "roughness": 0.5,
         "emissive": 0.0,
         "spin": 0.0,
+        "rotation": [0.0, 0.0, 0.0],
     }
     if shape == "plane":
         e["size"] = 10.0
@@ -126,7 +137,7 @@ def validate(scene: dict[str, Any]) -> list[str]:
         shape = e.get("shape", "cube")
         if shape not in SHAPES:
             problems.append(f"实体 {eid} 形状 {shape} 不支持，可选 {list(SHAPES)}")
-        for vec_key in ("position", "scale", "color"):
+        for vec_key in ("position", "scale", "color", "rotation"):
             if vec_key in e and (not isinstance(e[vec_key], list) or len(e[vec_key]) != 3):
                 problems.append(f"实体 {eid} 的 {vec_key} 必须是三元数组")
         for num_key in ("metallic", "roughness", "emissive", "spin", "size", "radius"):

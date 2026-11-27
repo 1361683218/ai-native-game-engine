@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
-    MAX_ENTITIES, PRESETS, SCENE_FIELDS, SHAPES,
+    MAX_ENTITIES, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
     blank_scene, new_entity, set_field, validate,
 )
 
@@ -86,6 +86,22 @@ TOOLS = [
                 "radius": {"type": "number", "description": "sphere 半径"},
             },
             "required": ["id", "shape"],
+        },
+    },
+    {
+        "name": "add_model",
+        "description": "加载 glTF PBR 模型（有真实纹理/法线/金属度）。model 用内置名字或自定义 .gltf 路径；自动转正坐标系。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "model": {"type": "string", "description": "damaged-helmet 或 .gltf 路径"},
+                "position": {"type": "array", "items": {"type": "number"}},
+                "scale": {"type": "array", "items": {"type": "number"}},
+                "spin": {"type": "number"},
+                "rotation": {"type": "array", "items": {"type": "number"}, "description": "欧拉角度 [x,y,z]，不传则用模型预设"},
+            },
+            "required": ["id", "model"],
         },
     },
     {
@@ -164,6 +180,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "shapes": list(SHAPES),
             "scene_fields": SCENE_FIELDS,
             "presets": list(PRESETS),
+            "models": list(MODELS),
             "max_entities": MAX_ENTITIES,
             "render_pipeline": "ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap",
         }
@@ -197,6 +214,26 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": f"实体 id 重复: {ent['id']}"}
         scene["entities"].append(ent)
         return {"ok": True, "entity": ent, "count": len(scene["entities"])}
+
+    if name == "add_model":
+        if len(scene["entities"]) >= MAX_ENTITIES:
+            return {"ok": False, "error": f"实体数已达上限 {MAX_ENTITIES}"}
+        model_key = args["model"]
+        # 内置名字 → 路径；自定义路径直接用
+        path = MODELS.get(model_key, model_key)
+        rotation = args.get("rotation", MODEL_ROTATIONS.get(model_key, [0.0, 0.0, 0.0]))
+        try:
+            ent = new_entity(
+                args["id"], "cube",  # shape 只是占位，引擎读 model 字段
+                model=path, rotation=rotation,
+                **{k: v for k, v in args.items() if k not in ("id", "model", "rotation")},
+            )
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if any(e["id"] == ent["id"] for e in scene["entities"]):
+            return {"ok": False, "error": f"实体 id 重复: {ent['id']}"}
+        scene["entities"].append(ent)
+        return {"ok": True, "entity": ent, "note": "glTF 模型将在 render 时加载纹理并渲染"}
 
     if name == "remove_entity":
         before = len(scene["entities"])

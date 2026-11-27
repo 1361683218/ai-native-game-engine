@@ -18,6 +18,8 @@ pub struct Entity {
     pub roughness: f32,
     pub emissive: f32,       // 自发光强度（触发 bloom）
     pub spin: f32,           // 绕 Y 轴自转速度（0 = 静止）
+    pub model: Option<String>, // glTF 模型路径（相对项目根）
+    pub rotation: [f32; 3],   // 欧拉角（度），用于模型坐标系补偿
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +84,8 @@ impl Scene {
                     roughness: f32_val(e, "roughness", 0.5),
                     emissive: f32_val(e, "emissive", 0.0),
                     spin: f32_val(e, "spin", 0.0),
+                    model: e.get("model").and_then(Value::as_str).map(str::to_string),
+                    rotation: f32_arr(e, "rotation", [0.0, 0.0, 0.0]),
                 });
             }
         }
