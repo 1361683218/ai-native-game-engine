@@ -52,6 +52,7 @@ pub struct Scene {
     pub ao_intensity: f32,
     pub ao_radius: f32,
     pub ao_fade: f32,
+    pub taa_enabled: bool,
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -123,6 +124,7 @@ impl Scene {
             ao_intensity: f32_val(&post, "ao_intensity", 1.0),
             ao_radius: f32_val(&post, "ao_radius", 3.5),
             ao_fade: f32_val(&post, "ao_fade", 0.01),
+            taa_enabled: post.get("taa_enabled").and_then(Value::as_bool).unwrap_or(true),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);

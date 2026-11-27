@@ -148,6 +148,13 @@ impl Mat4 {
         out
     }
 
+    /// 给投影矩阵加子像素 jitter（TAA 用）。列主序：cols[2][0/1] 是 NDC x/y 的偏移项。
+    pub fn jittered(mut self, x: f32, y: f32) -> Self {
+        self.cols[2][0] += x;
+        self.cols[2][1] += y;
+        self
+    }
+
     /// 4x4 逆矩阵（Gauss-Jordan 消元，列主序）。
     /// Lighting pass 用它从深度重建世界坐标：world = inv(viewProj) * (uv, depth, 1)。
     pub fn inverse(&self) -> Self {

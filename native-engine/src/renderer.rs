@@ -12,6 +12,7 @@ use wgpu::util::DeviceExt;
 const GBUFFER_SHADER: &str = include_str!("shaders/gbuffer.wgsl");
 const LIGHTING_SHADER: &str = include_str!("shaders/lighting.wgsl");
 const SSAO_SHADER: &str = include_str!("shaders/ssao.wgsl");
+const TAA_SHADER: &str = include_str!("shaders/taa.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
@@ -41,6 +42,17 @@ struct AOUniforms {
     params: [f32; 4],  // x=world_radius, y=fov_scale, z=fade_mul, w=fade_add
     texel: [f32; 4],
 }
+
+/// TAA pass uniform
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct TAAUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    prev_view_proj: [[f32; 4]; 4],
+    texel: [f32; 4],
+    params: [f32; 4], // x=当前帧权重, y=历史有效(0/1)
+}
+
 // Uniforms = 4 mat4 + 7 vec4 = 368 字节，动态 offset 需 256 对齐 → stride 512
 pub const UNIFORM_STRIDE: usize = 512;
 const SHADOW_SIZE: u32 = 2048;
@@ -195,12 +207,21 @@ struct Targets {
     gbuffer_b_view: wgpu::TextureView,
     gbuffer_c_view: wgpu::TextureView,
     ao_view: wgpu::TextureView,
+    taa_view: wgpu::TextureView,          // TAA 输出（供 bloom 读）
+    taa_texture: wgpu::Texture,
+    history_textures: [wgpu::Texture; 2],
+    taa_bg: [wgpu::BindGroup; 2],         // 两个 ping-pong bind group
     ssao_bg: wgpu::BindGroup,
     lighting_bg: wgpu::BindGroup,
     bright_bg: wgpu::BindGroup,
     blur_h_bg: wgpu::BindGroup,
     blur_v_bg: wgpu::BindGroup,
     composite_bg: wgpu::BindGroup,
+}
+
+impl Targets {
+    fn taa_texture(&self) -> &wgpu::Texture { &self.taa_texture }
+    fn history_texture(&self, slot: usize) -> &wgpu::Texture { &self.history_textures[slot] }
 }
 
 pub struct Renderer {
@@ -212,6 +233,7 @@ pub struct Renderer {
     uniform_buffer: wgpu::Buffer,
     light_buffer: wgpu::Buffer,
     ao_buffer: wgpu::Buffer,
+    taa_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
@@ -220,25 +242,44 @@ pub struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     gbuffer_pipeline: wgpu::RenderPipeline,
     ssao_pipeline: wgpu::RenderPipeline,
+    taa_pipeline: wgpu::RenderPipeline,
     lighting_pipeline: wgpu::RenderPipeline,
     bright_pipeline: wgpu::RenderPipeline,
     blur_h_pipeline: wgpu::RenderPipeline,
     blur_v_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
     ssao_bgl: wgpu::BindGroupLayout,
+    taa_bgl: wgpu::BindGroupLayout,
     lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     shadow_bg: wgpu::BindGroup,
     // 尺寸相关
     targets: Targets,
+    frame_index: u32,
+    prev_view_proj: Option<Mat4>,
+    taa_enabled: bool,
     hdr_format: wgpu::TextureFormat,
     ldr_format: wgpu::TextureFormat,
+}
+
+/// Halton 低差异序列（UE HaltonUtilities.h 的简化版，base 2/3）
+fn halton(index: u32, base: u32) -> f32 {
+    let mut f = 1.0f32;
+    let mut r = 0.0f32;
+    let mut i = index;
+    while i > 0 {
+        f /= base as f32;
+        r += f * (i % base) as f32;
+        i /= base;
+    }
+    r
 }
 
 impl Renderer {
     pub async fn new(device: wgpu::Device, queue: wgpu::Queue, scene: Scene, width: u32, height: u32, final_format: wgpu::TextureFormat) -> Self {
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
-        let ldr_format = final_format; // 离屏=Rgba8Unorm, 窗口=surface 实际格式
+        let ldr_format = final_format;
+        let taa_enabled = scene.taa_enabled; // 离屏=Rgba8Unorm, 窗口=surface 实际格式
         let gbuffer_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("GBuffer Shader"), source: wgpu::ShaderSource::Wgsl(GBUFFER_SHADER.into()),
         });
@@ -247,6 +288,9 @@ impl Renderer {
         });
         let ssao_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("SSAO Shader"), source: wgpu::ShaderSource::Wgsl(SSAO_SHADER.into()),
+        });
+        let taa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("TAA Shader"), source: wgpu::ShaderSource::Wgsl(TAA_SHADER.into()),
         });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
@@ -271,6 +315,12 @@ impl Renderer {
         let ao_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("AO Uniform Buffer"),
             size: std::mem::size_of::<AOUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let taa_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("TAA Uniform Buffer"),
+            size: std::mem::size_of::<TAAUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -392,6 +442,45 @@ impl Renderer {
                         multisampled: false,
                     },
                     count: None,
+                },
+            ],
+        });
+
+        // TAA BGL：uniform + 当前帧色 + 历史色 + 深度 + sampler
+        let taa_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("TAA BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
                 },
             ],
         });
@@ -560,6 +649,32 @@ impl Renderer {
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: Default::default(), bias: Default::default(),
             }),
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        let taa_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("TAA Layout"), bind_group_layouts: &[Some(&taa_bgl)], immediate_size: 0,
+        });
+        // TAA pass：时序累积，输出线性 HDR
+        let taa_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("TAA Pipeline"),
+            layout: Some(&taa_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &taa_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &taa_module, entry_point: Some("fs_taa"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
             multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
             multiview_mask: None, cache: None,
         });
@@ -795,21 +910,21 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &shadow_view, &shadow_sampler,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &shadow_view, &shadow_sampler,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, ao_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, taa_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
             meshes,
-            shadow_pipeline, gbuffer_pipeline, ssao_pipeline, lighting_pipeline,
+            shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            ssao_bgl, lighting_bgl, post_bgl,
+            ssao_bgl, taa_bgl, lighting_bgl, post_bgl,
             shadow_bg,
-            targets, hdr_format, ldr_format,
+            targets, frame_index: 0, prev_view_proj: None, taa_enabled, hdr_format, ldr_format,
         };
-        r.update_uniforms(0.0);
+        r.update_uniforms(0.0, (0.0, 0.0));
         r
     }
 
@@ -820,6 +935,7 @@ impl Renderer {
         post_bgl: &wgpu::BindGroupLayout, post_buffer: &wgpu::Buffer, linear_sampler: &wgpu::Sampler,
         lighting_bgl: &wgpu::BindGroupLayout, light_buffer: &wgpu::Buffer,
         ssao_bgl: &wgpu::BindGroupLayout, ao_buffer: &wgpu::Buffer,
+        taa_bgl: &wgpu::BindGroupLayout, taa_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
@@ -841,6 +957,19 @@ impl Renderer {
         let gbuffer_c = ct("GBufferC Albedo", width, height, hdr_format, false);
         // SSAO 单通道 AO 纹理（R16Float，非过滤，textureLoad 读取）
         let ao_tex = ct("SSAO AO", width, height, wgpu::TextureFormat::R16Float, false);
+        // TAA：输出纹理 + 两张 ping-pong 历史（都需 filterable 供历史采样）
+        let taa_tex = ct("TAA Output", width, height, hdr_format, true);
+        let hist_tex = |label: &str| device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: hdr_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                 | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let hist0 = hist_tex("TAA History 0");
+        let hist1 = hist_tex("TAA History 1");
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Depth Target"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -858,6 +987,27 @@ impl Renderer {
         let gbuffer_b_view = gbuffer_b.create_view(&wgpu::TextureViewDescriptor::default());
         let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
         let ao_view = ao_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let taa_view = taa_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let history_views = [
+            hist0.create_view(&wgpu::TextureViewDescriptor::default()),
+            hist1.create_view(&wgpu::TextureViewDescriptor::default()),
+        ];
+
+        // TAA bg[i]：当前帧=hdr, 历史=history[1-i]；TAA 输出到 taa_tex，
+        // 之后再 copy taa_tex → history[i]（由 render 里的 copy pass 完成）
+        let make_taa_bg = |hist: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("TAA BG"), layout: taa_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: taa_buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hist) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                ],
+            })
+        };
+        let taa_bg = [make_taa_bg(&history_views[1]), make_taa_bg(&history_views[0])];
 
         let ssao_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("SSAO BG"), layout: ssao_bgl,
@@ -894,14 +1044,15 @@ impl Renderer {
                 ],
             })
         };
-        let bright_bg = make_bg("Bright BG", &hdr_view, &hdr_view);
+        let bright_bg = make_bg("Bright BG", &taa_view, &taa_view);
         let blur_h_bg = make_bg("BlurH BG", &bright_view, &bright_view);
         let blur_v_bg = make_bg("BlurV BG", &blur_view, &blur_view);
-        let composite_bg = make_bg("Composite BG", &hdr_view, &bright_view);
+        let composite_bg = make_bg("Composite BG", &taa_view, &bright_view);
 
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
-            gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view, ssao_bg, lighting_bg,
+            gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view,
+            taa_view, taa_texture: taa_tex, history_textures: [hist0, hist1], taa_bg, ssao_bg, lighting_bg,
             bright_bg, blur_h_bg, blur_v_bg, composite_bg,
         }
     }
@@ -920,20 +1071,27 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.shadow_view, &self.shadow_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.shadow_view, &self.shadow_sampler,
         );
-        self.update_uniforms(0.0);
+        // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
+        self.frame_index = 0;
+        self.prev_view_proj = None;
+        self.update_uniforms(0.0, (0.0, 0.0));
     }
 
     pub fn camera_mut(&mut self) -> &mut Camera { &mut self.camera }
 
     /// 更新所有 uniform（相机变化时每帧调用）
-    fn update_uniforms(&mut self, time: f32) {
+    fn update_uniforms(&mut self, time: f32, jitter: (f32, f32)) {
         let (eye, _forward, _right, _up) = self.camera.basis();
         let aspect = self.targets.width as f32 / self.targets.height as f32;
         let proj = Mat4::perspective(self.camera.fov.to_radians(), aspect, 0.1, 100.0);
         let view_mat = Mat4::look_at(eye, self.camera.target, Vec3::new(0.0, 1.0, 0.0));
-        let view_proj = proj.multiply(&view_mat);
+        // 未 jittered 的 viewProj：TAA 重投影用稳定版本
+        let stable_view_proj = proj.multiply(&view_mat);
+        let prev_vp = self.prev_view_proj.unwrap_or(stable_view_proj);
+        self.prev_view_proj = Some(stable_view_proj); // 留给下一帧
+        let view_proj = proj.jittered(jitter.0, jitter.1).multiply(&view_mat);
 
         let light_dir = Vec3::new(self.scene.light_dir[0], self.scene.light_dir[1], self.scene.light_dir[2]).normalize();
         let light_pos = light_dir * 18.0;
@@ -1011,6 +1169,18 @@ impl Renderer {
             texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.ao_buffer, 0, bytemuck::bytes_of(&ao_u));
+
+        // TAA uniform：inv 用未 jittered（稳定重建），prev 是上一帧 viewProj
+        let taa_u = TAAUniforms {
+            inv_view_proj: stable_view_proj.inverse().cols,
+            prev_view_proj: prev_vp.cols,
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
+            // blend: TAA 开=0.12（强时间平滑）；关=1.0（纯当前帧，等价 passthrough）
+            // valid: 第 0 帧无历史
+            params: [if self.taa_enabled { 0.12 } else { 1.0 },
+                     if self.taa_enabled && self.frame_index > 0 { 1.0 } else { 0.0 }, 0.0, 0.0],
+        };
+        self.queue.write_buffer(&self.taa_buffer, 0, bytemuck::bytes_of(&taa_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -1019,7 +1189,15 @@ impl Renderer {
         if self.scene.orbit_speed != 0.0 {
             self.camera.yaw += self.scene.orbit_speed * 0.016;
         }
-        self.update_uniforms(time);
+        // TAA jitter：Halton(2/3) ∈ [-0.5,0.5] 像素，换算成 NDC 偏移要 ×2/分辨率
+        // （UE 的 TemporalJitterPixels 是像素值，送入投影前除以 viewport）
+        let jitter = if self.taa_enabled {
+            let idx = self.frame_index + 1;
+            let jx = (halton(idx, 2) - 0.5) * 2.0 / self.targets.width as f32;
+            let jy = (halton(idx, 3) - 0.5) * 2.0 / self.targets.height as f32;
+            (jx, jy)
+        } else { (0.0, 0.0) };
+        self.update_uniforms(time, jitter);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Render Encoder") });
 
         // Pass 1: ShadowDepths
@@ -1084,7 +1262,24 @@ impl Renderer {
         // Pass 4: Lighting — 全屏读 GBuffer + AO + 深度重建世界坐标，逐像素算 PBR
         self.fullscreen_pass(&mut encoder, "Lighting Pass", &self.lighting_pipeline, &self.targets.lighting_bg, &self.targets.hdr_view);
 
-        // Pass 4a: Bright
+        // Pass 4: TAA — 当前帧 + 历史 → taa_view，再 copy 到历史槽供下帧用
+        let hist_slot = (self.frame_index % 2) as usize;
+        self.fullscreen_pass(&mut encoder, "TAA Pass", &self.taa_pipeline,
+                             &self.targets.taa_bg[hist_slot], &self.targets.taa_view);
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.targets.taa_texture(), mip_level: 0,
+                origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.targets.history_texture(hist_slot), mip_level: 0,
+                origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d { width: self.targets.width, height: self.targets.height, depth_or_array_layers: 1 },
+        );
+        self.frame_index += 1;
+
+        // Pass 5a: Bright
         self.fullscreen_pass(&mut encoder, "Bright Pass", &self.bright_pipeline, &self.targets.bright_bg, &self.targets.bright_view);
         // Pass 4b: Blur H
         self.fullscreen_pass(&mut encoder, "Blur H Pass", &self.blur_h_pipeline, &self.targets.blur_h_bg, &self.targets.blur_view);
@@ -1124,8 +1319,13 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
-        // 渲染：composite 输出到 HDR texture（离屏时也用 LDR view 更合适，但 final 目标是 ldr_format）
-        // 需要一个 LDR 离屏目标。临时创建一个。
+        // 离屏 TAA：多帧 jitter 累积（窗口模式天然有历史，离屏要自己循环）
+        // 重置历史，避免跨场景污染
+        self.frame_index = 0;
+        self.prev_view_proj = None;
+        let taa_frames = if self.taa_enabled { 8 } else { 1 };
+
+        // 渲染：composite 输出到 LDR 离屏目标。TAA 多帧累积时每帧覆盖，最后一帧为结果。
         let final_tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Offscreen LDR"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -1135,7 +1335,9 @@ impl Renderer {
             view_formats: &[],
         });
         let final_view = final_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.render(&final_view, time);
+        for _ in 0..taa_frames {
+            self.render(&final_view, time);
+        }
 
         // copy 到 readback（单独 encoder，因为 render 已 submit）
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Readback Encoder") });
@@ -1279,7 +1481,7 @@ mod tests {
             light_dir: [0.5, 0.85, 0.3], light_color: [1.0; 3], light_intensity: 4.0,
             sun_disc: 1.0, fog_color: [0.7; 3], fog_density: 0.02,
             bloom_threshold: 0.7, bloom_intensity: 1.0, exposure: 1.0,
-            ao_intensity: 0.8, ao_radius: 2.0, ao_fade: 0.01,
+            ao_intensity: 0.8, ao_radius: 2.0, ao_fade: 0.01, taa_enabled: true,
             point_lights: vec![],
             entities: vec![],
         };
