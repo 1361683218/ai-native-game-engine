@@ -46,10 +46,39 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 16)
+        self.assertEqual(len(tools), 18)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
-                         "undo", "scene_templates", "load_template", "render", "validate", "package"):
+                         "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
+                         "render", "validate", "package"):
             self.assertIn(expected, names)
+
+
+    def test_fog_preset_apply_and_undo(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "fog_presets"),
+            req(2, "load_template", {"name": "shrine"}),
+            req(3, "apply_fog_preset", {"name": "god_rays"}),
+            req(4, "scene_state"),
+            req(5, "undo"),
+            req(6, "scene_state"),
+        ])]
+        self.assertEqual([p["name"] for p in results[0]["presets"]],
+                         ["none", "morning_mist", "god_rays", "night_fog", "deep_forest"])
+        self.assertEqual(results[2]["preset"], "god_rays")
+        self.assertEqual(results[3]["scene"]["fog"]["density"], 0.022)
+        self.assertEqual(results[3]["scene"]["fog"]["scatter_g"], 0.75)
+        self.assertTrue(results[4]["ok"])
+        self.assertEqual(results[5]["scene"]["fog"]["density"], 0.018)
+
+    def test_fog_diagnosis_suggests_reduction(self):
+        # 雾浓 + 主体对比低 → suggested_patch 应给降密度 + 推远起雾
+        from tools.mcp_server import diagnose
+        d = diagnose({"avg_luma": 160, "color_bins": 12,
+                      "grid_luma": [160]*9, "tone": [0.1, 0.7, 0.2], "dominant": []},
+                     {"fog": {"density": 0.08, "start": 0.0}})
+        sets = d.get("suggested_patch", {}).get("set", {})
+        self.assertLess(sets.get("fog.density", 1), 0.08)
+        self.assertGreater(sets.get("fog.start", 0), 0)
 
     def test_prompts_protocol(self):
         responses = run_requests([

@@ -24,6 +24,12 @@ SCENE_FIELDS: dict[str, Any] = {
     "light.sun_disc": 1.8,
     "fog.color": [0.68, 0.77, 0.84],
     "fog.density": 0.018,
+    "fog.height_falloff": 0.08,
+    "fog.scatter_g": 0.4,
+    "fog.inscatter": 1.0,
+    "fog.start": 1.0,
+    "fog.max_distance": 60.0,
+    "fog.steps": 16,
     "post.bloom_threshold": 0.7,
     "post.bloom_intensity": 0.9,
     "post.exposure": 1.0,
@@ -340,3 +346,45 @@ SCENE_TEMPLATES = {
     "showcase": _template_showcase,
     "void-garden": _template_void_garden,
 }
+
+
+# ---------- 体积雾语义预设（AI 操控性核心）----------
+# AI 不用推 density/falloff/g 这些裸参数，一句 apply_fog_preset("god_rays") 得成品效果
+FOG_PRESETS: dict[str, dict[str, Any]] = {
+    "none": {
+        "fog.density": 0.0, "fog.height_falloff": 0.08, "fog.color": [0.68, 0.77, 0.84],
+        "fog.scatter_g": 0.0, "fog.inscatter": 0.0, "fog.start": 0.0,
+        "fog.max_distance": 60.0, "fog.steps": 16,
+    },
+    "morning_mist": {
+        "fog.density": 0.035, "fog.height_falloff": 0.18, "fog.color": [0.72, 0.80, 0.88],
+        "fog.scatter_g": 0.35, "fog.inscatter": 1.2, "fog.start": 2.0,
+        "fog.max_distance": 50.0, "fog.steps": 16,
+    },
+    "god_rays": {
+        "fog.density": 0.022, "fog.height_falloff": 0.12, "fog.color": [0.85, 0.82, 0.70],
+        "fog.scatter_g": 0.75, "fog.inscatter": 1.5, "fog.start": 3.0,
+        "fog.max_distance": 70.0, "fog.steps": 24,
+    },
+    "night_fog": {
+        "fog.density": 0.055, "fog.height_falloff": 0.30, "fog.color": [0.16, 0.20, 0.30],
+        "fog.scatter_g": 0.2, "fog.inscatter": 0.4, "fog.start": 0.0,
+        "fog.max_distance": 40.0, "fog.steps": 16,
+    },
+    "deep_forest": {
+        "fog.density": 0.035, "fog.height_falloff": 0.08, "fog.color": [0.32, 0.42, 0.36],
+        "fog.scatter_g": 0.55, "fog.inscatter": 1.2, "fog.start": 2.0,
+        "fog.max_distance": 45.0, "fog.steps": 20,
+    },
+}
+
+
+def fog_preset_names() -> list[str]:
+    return list(FOG_PRESETS)
+
+
+def fog_preset_fields(name: str) -> dict[str, Any]:
+    """返回预设的字段 patch（可直接喂给 apply_patch / patch_scene）。"""
+    if name not in FOG_PRESETS:
+        raise ValueError(f"未知雾预设 {name}，可选 {list(FOG_PRESETS)}")
+    return copy.deepcopy(FOG_PRESETS[name])

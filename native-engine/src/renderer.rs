@@ -15,6 +15,7 @@ const SSAO_SHADER: &str = include_str!("shaders/ssao.wgsl");
 const TAA_SHADER: &str = include_str!("shaders/taa.wgsl");
 const EXPOSURE_SHADER: &str = include_str!("shaders/exposure.wgsl");
 const SSR_SHADER: &str = include_str!("shaders/ssr.wgsl");
+const FOG_SHADER: &str = include_str!("shaders/volumetric_fog.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
@@ -73,6 +74,19 @@ struct Uniforms {
     light_view_proj: [[f32; 4]; 4],
     fog_params: [f32; 4],
     sun_params: [f32; 4],
+}
+
+/// Volumetric fog pass uniform
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct FogUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    light_view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],  // xyz=相机, w=fog_start
+    fog_color: [f32; 4],   // rgb=雾色, a=density
+    params: [f32; 4],      // x=height_falloff, y=scatter_g, z=inscatter, w=max_distance
+    sun: [f32; 4],         // xyz=sun dir, w=intensity
+    texel: [f32; 4],       // xy=1/wh, z=steps, w=shadow_bias
 }
 
 /// SSR pass uniform
@@ -230,11 +244,13 @@ struct Targets {
     gbuffer_c_view: wgpu::TextureView,
     ao_view: wgpu::TextureView,
     ssr_view: wgpu::TextureView,          // SSR 合成 HDR（供 TAA 读）
+    fog_view: wgpu::TextureView,          // 体积雾合成 HDR
     taa_view: wgpu::TextureView,          // TAA 输出（供 bloom 读）
     taa_texture: wgpu::Texture,
     history_textures: [wgpu::Texture; 2],
     taa_bg: [wgpu::BindGroup; 2],         // 两个 ping-pong bind group
     ssr_bg: wgpu::BindGroup,
+    fog_bg: wgpu::BindGroup,
     lum_view: wgpu::TextureView,          // 1x1 平均亮度
     exposure_views: [wgpu::TextureView; 2], // 1x1 曝光 ping-pong
     exposure_textures: [wgpu::Texture; 2],
@@ -267,6 +283,7 @@ pub struct Renderer {
     taa_buffer: wgpu::Buffer,
     exposure_buffer: wgpu::Buffer,
     ssr_buffer: wgpu::Buffer,
+    fog_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
@@ -277,6 +294,7 @@ pub struct Renderer {
     ssao_pipeline: wgpu::RenderPipeline,
     taa_pipeline: wgpu::RenderPipeline,
     ssr_pipeline: wgpu::RenderPipeline,
+    fog_pipeline: wgpu::RenderPipeline,
     exposure_lum_pipeline: wgpu::RenderPipeline,
     exposure_adapt_pipeline: wgpu::RenderPipeline,
     lighting_pipeline: wgpu::RenderPipeline,
@@ -288,6 +306,7 @@ pub struct Renderer {
     taa_bgl: wgpu::BindGroupLayout,
     exposure_bgl: wgpu::BindGroupLayout,
     ssr_bgl: wgpu::BindGroupLayout,
+    fog_bgl: wgpu::BindGroupLayout,
     lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     shadow_bg: wgpu::BindGroup,
@@ -337,6 +356,9 @@ impl Renderer {
         let ssr_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("SSR Shader"), source: wgpu::ShaderSource::Wgsl(SSR_SHADER.into()),
         });
+        let fog_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Fog Shader"), source: wgpu::ShaderSource::Wgsl(FOG_SHADER.into()),
+        });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
         });
@@ -378,6 +400,12 @@ impl Renderer {
         let ssr_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("SSR Uniform Buffer"),
             size: std::mem::size_of::<SSRUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fog_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Fog Uniform Buffer"),
+            size: std::mem::size_of::<FogUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -631,6 +659,45 @@ impl Renderer {
             ],
         });
 
+        // Fog BGL：uniform + 场景色 + 深度 + 阴影图 + sampler
+        let fog_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Fog BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None,
+                },
+            ],
+        });
+
         // SSAO BGL：uniform + GBufferA(法线) + 场景深度
         let ssao_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("SSAO BGL"),
@@ -812,6 +879,32 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &taa_module, entry_point: Some("fs_taa"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        // Volumetric fog pass：全屏 ray marching，输出 scene×transmittance + inscatter
+        let fog_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Fog Layout"), bind_group_layouts: &[Some(&fog_bgl)], immediate_size: 0,
+        });
+        let fog_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Fog Pipeline"),
+            layout: Some(&fog_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &fog_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &fog_module, entry_point: Some("fs_volumetric_fog"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1112,18 +1205,18 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &shadow_view, &shadow_sampler,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &fog_bgl, &fog_buffer, &shadow_view, &shadow_sampler,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, fog_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
             meshes,
             shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
-            ssr_pipeline, exposure_adapt_pipeline, lighting_pipeline,
+            ssr_pipeline, fog_pipeline, exposure_adapt_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, lighting_bgl, post_bgl,
+            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, fog_bgl, lighting_bgl, post_bgl,
             shadow_bg,
             targets, frame_index: 0, prev_view_proj: None, taa_enabled, exposure_dt: 0.2, hdr_format, ldr_format,
         };
@@ -1141,6 +1234,7 @@ impl Renderer {
         taa_bgl: &wgpu::BindGroupLayout, taa_buffer: &wgpu::Buffer,
         exposure_bgl: &wgpu::BindGroupLayout, exposure_buffer: &wgpu::Buffer,
         ssr_bgl: &wgpu::BindGroupLayout, ssr_buffer: &wgpu::Buffer,
+        fog_bgl: &wgpu::BindGroupLayout, fog_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
@@ -1163,6 +1257,7 @@ impl Renderer {
         // SSAO 单通道 AO 纹理（R16Float，非过滤，textureLoad 读取）
         let ao_tex = ct("SSAO AO", width, height, wgpu::TextureFormat::R16Float, false);
         // TAA：输出纹理 + 两张 ping-pong 历史（都需 filterable 供历史采样）
+        let fog_tex = ct("Volumetric Fog", width, height, hdr_format, false);
         let ssr_tex = ct("SSR Composite", width, height, hdr_format, false);
         let taa_tex = ct("TAA Output", width, height, hdr_format, true);
         let hist_tex = |label: &str| device.create_texture(&wgpu::TextureDescriptor {
@@ -1207,6 +1302,7 @@ impl Renderer {
         let gbuffer_b_view = gbuffer_b.create_view(&wgpu::TextureViewDescriptor::default());
         let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
         let ao_view = ao_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let fog_view = fog_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let ssr_view = ssr_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let taa_view = taa_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let history_views = [
@@ -1219,6 +1315,18 @@ impl Renderer {
             exposure1.create_view(&wgpu::TextureViewDescriptor::default()),
         ];
         let exposure_current_view = exposure_current.create_view(&wgpu::TextureViewDescriptor::default());
+
+        // Fog bg：场景色=ssr_view（雾在 SSR 之后），深度 + 阴影图
+        let fog_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Fog BG"), layout: fog_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: fog_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ssr_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+            ],
+        });
 
         // SSR bg：场景色=hdr_view（SSR 前），法线/材质=GBuffer，深度
         let ssr_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1240,7 +1348,7 @@ impl Renderer {
                 label: Some("TAA BG"), layout: taa_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: taa_buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ssr_view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&fog_view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hist) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth_view) },
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(linear_sampler) },
@@ -1318,7 +1426,7 @@ impl Renderer {
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
             gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view,
-            ssr_view, taa_view, taa_texture: taa_tex, history_textures: [hist0, hist1], taa_bg, ssr_bg,
+            fog_view, ssr_view, taa_view, taa_texture: taa_tex, history_textures: [hist0, hist1], taa_bg, ssr_bg, fog_bg,
             lum_view, exposure_views, exposure_textures: [exposure0, exposure1],
             exposure_current_texture: exposure_current,
             exposure_bg_lum, exposure_bg_adapt,
@@ -1340,7 +1448,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.shadow_view, &self.shadow_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.fog_bgl, &self.fog_buffer, &self.shadow_view, &self.shadow_sampler,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -1471,6 +1579,21 @@ impl Renderer {
             texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.ssr_buffer, 0, bytemuck::bytes_of(&ssr_u));
+
+        // Volumetric fog uniform
+        let fog_u = FogUniforms {
+            inv_view_proj: stable_view_proj.inverse().cols,
+            light_view_proj: light_view_proj.cols,
+            camera_pos: [eye.x, eye.y, eye.z, self.scene.fog_start],
+            fog_color: [self.scene.fog_color[0], self.scene.fog_color[1],
+                        self.scene.fog_color[2], self.scene.fog_density],
+            params: [self.scene.fog_height_falloff, self.scene.fog_scatter_g,
+                     self.scene.fog_inscatter, self.scene.fog_max_distance],
+            sun: [light_dir.x, light_dir.y, light_dir.z, self.scene.light_intensity],
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32,
+                    self.scene.fog_steps as f32, 0.002],
+        };
+        self.queue.write_buffer(&self.fog_buffer, 0, bytemuck::bytes_of(&fog_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -1555,6 +1678,10 @@ impl Renderer {
         // Pass 4: SSR — 屏幕空间反射，输出 scene+reflection 到 ssr_view（TAA 的输入）
         // intensity=0 时 shader 直接 passthrough，所以永远运行以保证管线一致
         self.fullscreen_pass(&mut encoder, "SSR Pass", &self.ssr_pipeline, &self.targets.ssr_bg, &self.targets.ssr_view);
+
+        // Pass 4: Volumetric Fog — ray marching 体积雾 + 方向光散射（雾在 SSR 后）
+        // density=0 时 shader passthrough，所以永远运行保证管线一致
+        self.fullscreen_pass(&mut encoder, "Volumetric Fog Pass", &self.fog_pipeline, &self.targets.fog_bg, &self.targets.fog_view);
 
         // Pass 4: TAA — 当前帧 + 历史 → taa_view，再 copy 到历史槽供下帧用
         let hist_slot = (self.frame_index % 2) as usize;
@@ -1799,6 +1926,8 @@ mod tests {
             exposure_speed_up: 3.0, exposure_speed_down: 1.0, exposure_key: 0.4,
             ssr_intensity: 0.0, ssr_max_roughness: 0.5, ssr_step: 0.35,
             ssr_thickness: 0.3, ssr_max_distance: 30.0,
+            fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
+            fog_start: 1.0, fog_max_distance: 60.0, fog_steps: 16,
             point_lights: vec![],
             entities: vec![],
         };

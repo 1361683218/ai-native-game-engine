@@ -171,11 +171,7 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     color *= mix(1.0, ao, 0.35);
     color += albedo * emissive;
 
-    // 高度雾
-    let dist = length(u.camera_pos.xyz - world_pos);
-    let height_factor = clamp(1.0 - world_pos.y * 0.08, 0.2, 1.0);
-    let fog_amount = 1.0 - exp(-dist * u.fog_params.w * height_factor);
-    color = mix(color, u.fog_params.rgb, clamp(fog_amount, 0.0, 1.0));
+    // 雾已移到独立的 VolumetricFog pass（体积散射 + 方向光 inscattering）
 
     // 曝光统一在 composite 阶段应用（Eye Adaptation 要测未曝光的纯 HDR）
     return vec4<f32>(color, 1.0); // 线性 HDR

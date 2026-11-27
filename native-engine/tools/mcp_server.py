@@ -26,8 +26,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
     MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, PRESETS, SCENE_FIELDS, SHAPES,
-    apply_patch, blank_scene, build_template, new_entity, new_light, set_field,
-    template_names, validate,
+    apply_patch, blank_scene, build_template, fog_preset_fields, fog_preset_names,
+    new_entity, new_light, set_field, template_names, validate,
 )
 
 PROTOCOL = "2024-11-05"
@@ -67,7 +67,7 @@ WORKFLOW = [
 ]
 
 
-def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
+def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict[str, Any]:
     """把构图级像素统计翻译成 AI 能直接执行的建议。
 
     suggested_patch 是可直接喂给 patch_scene 的 JSON —— AI 看到问题后
@@ -122,7 +122,28 @@ def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
 
     if sets:
         patch["set"] = sets
+    # 体积雾诊断：雾太浓会盖住主体（中心对比度下降 + 色彩层次丢失）
+    if scene is not None:
+        fog = scene.get("fog", {})
+        density = float(fog.get("density", 0.0))
+        if density > 0:
+            bins = stats.get("color_bins", 99)
+            center = float(grid[4]) if len(grid) == 9 else luma
+            contrast = abs(luma - center) / max(luma, 1.0)
+            # 雾浓的特征：色彩箱骤减（<20）且主体对比度低（<0.1）
+            if bins < 20 and contrast < 0.1:
+                problems.append(f"雾可能过浓：色彩层次 {bins} 箱、主体对比 {contrast:.0%}")
+                reduced = round(density * 0.5, 4)
+                sets["fog.density"] = reduced
+                sets["fog.start"] = float(fog.get("start", 0.0)) + 2.0
+                suggestions.append(f"降低雾密度 {density}→{reduced} 并推远起雾距离（已写入 suggested_patch）")
+            elif bins > 40 and density < 0.01:
+                suggestions.append("雾效很淡；想要氛围感可套 apply_fog_preset('morning_mist')")
+
     hard = [p for p in problems if "构图良好" not in p]
+    # 合并 sets 到 patch（历史 bug：之前 sets[...] 的建议没进 suggested_patch，AI 拿到的是空 patch）
+    if sets:
+        patch["set"] = sets
     return {
         "problems": problems or ["画面亮度与色彩分布正常"],
         "suggestions": suggestions,
@@ -214,6 +235,22 @@ TOOLS = [
                 "intensity": {"type": "number", "description": "强度，默认 8"},
             },
             "required": ["position"],
+        },
+    },
+    {
+        "name": "fog_presets",
+        "description": "列出体积雾语义预设（AI 不用推 density/falloff/g 裸参数，一句预设名得成品雾效）。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "apply_fog_preset",
+        "description": "一键套用体积雾预设（none/morning_mist/god_rays/night_fog/deep_forest）。自动快照可 undo。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "fog_presets 列出的预设名"},
+            },
+            "required": ["name"],
         },
     },
     {
@@ -338,9 +375,10 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "presets": list(PRESETS),
             "models": list(MODELS),
             "templates": template_names(),
+            "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
             "max_point_lights": MAX_POINT_LIGHTS,
-            "render_pipeline": "ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap",
+            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → SSR → VolumetricFog → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
             "diagnosis_fields": ["avg_luma", "grid_luma(3x3)", "tone[shadow,mid,highlight]", "dominant(top4)"],
@@ -355,6 +393,24 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     scene = _ensure_scene()
     assert scene is not None
+
+    if name == "fog_presets":
+        return {"ok": True, "presets": [
+            {"name": n, "fields": fog_preset_fields(n)} for n in fog_preset_names()
+        ], "next": "apply_fog_preset(name) 一键套用；也可 patch_scene(set={'fog.density': ...}) 微调"}
+
+    if name == "apply_fog_preset":
+        preset = args.get("name")
+        try:
+            fields = fog_preset_fields(preset)
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+        _snapshot()
+        for key, value in fields.items():
+            group, field = key.split(".", 1)
+            scene.setdefault(group, {})[field] = value
+        return {"ok": True, "preset": preset, "fog": scene["fog"],
+                "next": "render 看效果；不满意 undo 回退"}
 
     if name == "scene_templates":
         return {"ok": True, "templates": [
@@ -521,7 +577,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 except json.JSONDecodeError:
                     pass
         # 构图级诊断 + 可执行建议
-        diag = diagnose(stats)
+        diag = diagnose(stats, scene)
         _last_diagnosis = {"name": args.get("name", "render"), "stats": stats, **diag}
         _history.append({"tool": "render", "name": args.get("name", "render"), "stats": stats})
         result: dict[str, Any] = {
