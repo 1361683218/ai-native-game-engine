@@ -65,7 +65,7 @@ class TestTools(unittest.TestCase):
             names,
             {
                 "reset", "step", "query", "spawn", "get_state", "get_status",
-                "render", "render_ansi", "generate_level", "load_level", "evaluate_levels",
+                "render", "render_ansi", "generate_level", "load_level", "evaluate_levels", "optimize_level",
             },
         )
 

@@ -17,20 +17,20 @@ cargo test                      # 单元测试
 ```bash
 cargo build --release --bin mcp_server
 python3 tests/mcp_smoke.py                # 17 项协议冒烟测试
-cd ../ai-engine && python3 tests/mcp_parity.py   # 23 项两端协议对比
+cd ../ai-engine && python3 tests/mcp_parity.py   # 25 项两端协议对比
 ```
 
 stdio JSON-RPC 2.0 协议，无外部 SDK。引擎状态在 server 生命周期内保持，AI 可连续调用 reset/step/query。
 
 三类能力全部就位：
 
-- **tools（11 个）**：reset / step / query / spawn / get_state / get_status / render / render_ansi / generate_level / load_level / evaluate_levels，每个带 JSON Schema
+- **tools（12 个）**：reset / step / query / spawn / get_state / get_status / render / render_ansi / generate_level / load_level / evaluate_levels / optimize_level，每个带 JSON Schema
 - **resources（5 个）**：`engine://protocol`（状态协议）、`engine://tools`（工具清单）、`engine://state`（当前状态）、`engine://view`（ASCII 画面）、`engine://verification`（验收规则）
 - **prompts（4 个）**：`play_level`（带 seed 参数）、`verify_change`（改动验收）、`read_state`（状态读取）、`generate_level`（带 theme/difficulty 参数，用 spawn 搭关卡并验证可通关）
 
 resources 让 AI 读到引擎说明书和运行时状态，不用猜；prompts 给 AI 开箱即用的工作流。诊断信息走 stderr，stdout 只输出协议消息。
 
-**Python 版也有等价 MCP server**（`../ai-engine/mcp_server.py`）。`tests/mcp_parity.py` 发同一批 23 个请求给两端，逐条对比响应——这个对比抓出过两处 Rust schema 漏写的 description，是防止协议漂移的护栏。
+**Python 版也有等价 MCP server**（`../ai-engine/mcp_server.py`）。`tests/mcp_parity.py` 发同一批 25 个请求给两端，逐条对比响应——这个对比抓出过两处 Rust schema 漏写的 description，是防止协议漂移的护栏。
 
 接入 WorkBuddy / Claude Desktop 的配置：
 
@@ -102,11 +102,12 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 | `src/platformer.rs` | 定点数物理（SCALE=256），零实体克隆 |
 | `src/engine.rs` | 固定时间步循环 |
 | `src/verify.rs` | 跨语言重放、工具一致性、不变量断言、bot 通关 |
-| `src/tools.rs` | 11 个带 JSON Schema 的工具，AI 唯一操作入口 |
+| `src/tools.rs` | 12 个带 JSON Schema 的工具，AI 唯一操作入口 |
 | `src/render.rs` | ASCII 渲染层（可选，不进状态哈希） |
 | `src/mcp.rs` | MCP resources / prompts 定义与内容生成 |
 | `src/levelgen.rs` | 随机关卡生成（基于物理能力约束） |
 | `src/playability.rs` | 可玩性度量（通关率/步数/分数） |
+| `src/pipeline.rs` | 关卡优化管线（生成→评估→判定→迭代） |
 | `src/bin/mcp_server.rs` | stdio JSON-RPC MCP 协议层 |
 
 ## 踩过的坑
@@ -119,10 +120,10 @@ cd ../ai-engine-rs && ./target/release/ai-engine-rs  # Rust 端验证
 
 除了状态哈希向量，现在还有**工具层向量**：`../ai-engine/tests/tool_vectors.json`。
 
-Python 导出 11 组工具调用序列（重置、推进、查询、渲染、关卡生成、可玩性评估、错误路径）的返回结果，
+Python 导出 13 组工具调用序列（重置、推进、查询、渲染、关卡生成、可玩性评估、错误路径）的返回结果，
 Rust 逐条重放并对比结果 JSON。两个独立实现的"AI 接口"必须完全一致。
 
-运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 11 组。
+运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 13 组。
 
 ## 跨平台验证
 
@@ -177,9 +178,25 @@ qemu-aarch64 target/aarch64-unknown-linux-musl/release/ai-engine-rs
 
 这是"可验证闭环"的第一层质量信号：它证明关卡**可玩**，不证明**好玩**。
 
+## 关卡优化管线
+
+`src/pipeline.rs` / `../ai-engine/engine/pipeline.py` 实现闭合的反馈循环：
+
+```
+给定 seed + difficulty + target_ticks
+    ↓
+生成关卡 → bot 评估 → 达标？ ─是→ 返回最佳关卡 + 迭代历史
+    ↑                  │
+    └── 否 ← 派生新种子 ┘
+```
+
+`optimize_level` 工具暴露给 AI。`generate_level` prompt 已改为优先走管线，手工 spawn 只作兜底。
+两端逐轮对比轨迹（含 6 轮未达标的完整历史），验证的是整条管线而非单点。
+
+实测：目标可达时 1 轮收敛；不可达时迭代满上限并选出最接近目标的可通关关卡。
+
 ## 下一步
 
 1. 在 Linux 环境用 `cross` 验证 aarch64-linux 二进制运行
-2. 把可玩性度量接入 `generate_level` prompt，让 AI 生成后自动评分迭代
-3. 渲染层扩展：雪碧图 / 2D 像素
-4. L1：用真 AI 策略替换 scripted_bot，验证层接口不变
+2. 渲染层扩展：雪碧图 / 2D 像素
+3. L1：用真 AI 策略替换 scripted_bot，验证层接口不变

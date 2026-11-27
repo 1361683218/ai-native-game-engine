@@ -103,6 +103,20 @@ SEQUENCES = [
         ],
     },
     {
+        "name": "pipeline_converged",
+        "seed": 1,
+        "calls": [
+            {"tool": "optimize_level", "args": {"seed": 1, "difficulty": "easy", "target_ticks": 130, "tolerance": 0.05, "max_iterations": 6}},
+        ],
+    },
+    {
+        "name": "pipeline_exhausted",
+        "seed": 1,
+        "calls": [
+            {"tool": "optimize_level", "args": {"seed": 1, "difficulty": "easy", "target_ticks": 200, "tolerance": 0.05, "max_iterations": 6}},
+        ],
+    },
+    {
         "name": "error_paths",
         "seed": 1,
         "calls": [

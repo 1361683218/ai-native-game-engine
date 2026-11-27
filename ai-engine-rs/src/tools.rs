@@ -127,6 +127,21 @@ pub fn tool_schemas() -> Vec<Value> {
                 "required": ["seeds", "difficulty"]
             }
         }),
+        json!({
+            "name": "optimize_level",
+            "description": "关卡优化管线：生成→评估→判定→换种子重试，直到达标。返回最佳关卡和完整迭代历史。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "seed": {"type": "integer", "description": "起始种子"},
+                    "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+                    "target_ticks": {"type": "integer", "description": "期望通关步数"},
+                    "tolerance": {"type": "number", "description": "允许偏差比例，默认 0.15"},
+                    "max_iterations": {"type": "integer", "description": "最多迭代轮数，默认 8"}
+                },
+                "required": ["seed", "difficulty", "target_ticks"]
+            }
+        }),
     ]
 }
 
@@ -282,6 +297,18 @@ fn do_evaluate_levels(engine: &Engine, args: &Map<String, Value>) -> Value {
     json!({"ok": true, "report": report, "state_hash": engine.state_hash()})
 }
 
+fn do_optimize_level(engine: &Engine, args: &Map<String, Value>) -> Value {
+    let seed = arg_i64(args, "seed", 1);
+    let difficulty = args.get("difficulty").and_then(Value::as_str).unwrap_or("medium");
+    let target_ticks = arg_i64(args, "target_ticks", 150);
+    let tolerance = args.get("tolerance").and_then(Value::as_f64).unwrap_or(0.15);
+    let max_iterations = arg_i64(args, "max_iterations", 8);
+    match crate::pipeline::optimize_level(seed, difficulty, target_ticks, tolerance, max_iterations) {
+        Ok(result) => json!({"ok": true, "result": result, "state_hash": engine.state_hash()}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
 fn do_load_level(engine: &mut Engine, args: &Map<String, Value>) -> Value {
     let Some(entities) = args.get("entities").and_then(Value::as_array) else {
         return json!({"ok": false, "error": "entities 必须是数组"});
@@ -317,12 +344,14 @@ pub fn call_tool(engine: &mut Engine, name: &str, arguments: Option<&Value>) -> 
         "generate_level" => do_generate_level(engine, &args),
         "load_level" => do_load_level(engine, &args),
         "evaluate_levels" => do_evaluate_levels(engine, &args),
+        "optimize_level" => do_optimize_level(engine, &args),
         _ => json!({
             "ok": false,
             "error": format!("未知工具: {}", name),
             "available": [
                 "reset", "step", "query", "spawn", "get_state", "get_status",
-                "render", "render_ansi", "generate_level", "load_level", "evaluate_levels"
+                "render", "render_ansi", "generate_level", "load_level",
+                "evaluate_levels", "optimize_level"
             ]
         }),
     }

@@ -166,17 +166,17 @@ def prompts_get(name: str, arguments: dict[str, Any] | None = None) -> dict[str,
         }.get(difficulty, (5, "平台间距适中，既有挑战又能通关"))
         text = (
             f"你正在为 AI 原生游戏引擎设计一个「{theme}」主题关卡，难度 {difficulty}。\n"
-            f"世界大小：320x180 逻辑单位。坐标规则：x/y/w/h 用整数，SCALE 不必自己乘（直接写像素值即可）。\n"
-            f"已有工具：spawn(kind, components) 生成实体，query/render 检查，step 推进，get_status 看结果。\n"
-            f"实体类型：platform（需 solid=true）、goal、coin（可选装饰）。\n"
-            f"步骤：\n"
-            f"1. reset(seed=1) 得到基础世界（已有地面和玩家）\n"
-            f"2. 用 spawn 添加约 {platform_count} 块 platform，提示：{hint}\n"
-            f"3. 用 spawn 放置 goal，确保从出生点能到达\n"
-            f"4. 用 render 查看画面，确认布局合理\n"
-            f"5. 用 step + right/jump 反复推进，直到 get_status 返回 won\n"
-            f"6. 若卡住：调整平台位置重试；通关后调用 get_state 记录状态哈希\n"
-            f"约束：终点必须可达，玩家不能一出生就掉出世界。\n"
+            f"优先用优化管线自动闭环，不要手工盲目试错：\n"
+            f"1. 调用 optimize_level(seed, difficulty=\"{difficulty}\", target_ticks, tolerance, max_iterations)\n"
+            f"   它会反复生成→评估→判定，返回最佳关卡和每轮迭代历史\n"
+            f"2. 检查返回的 reached 字段：true 表示找到达标关卡，false 表示已尽力\n"
+            f"3. 查看 history 里每轮的 ticks/score，理解为什么达标或不达标\n"
+            f"4. 用 load_level(entities=result.level) 把最佳关卡落地到世界\n"
+            f"5. 用 render 看画面，用 step + right/jump 亲自验证一遍\n"
+            f"6. 若想调整目标：改 target_ticks 或 tolerance 重跑管线\n"
+            f"手工兜底（管线不可用时）：reset(seed=1) → spawn 约 {platform_count} 块 platform → spawn goal → render 检查\n"
+            f"设计提示：{hint}。物理约束：真实跳高 4.77px，平台高差需 ≤3px。\n"
+            f"实体类型：platform（solid=true）、goal、coin（可选装饰）。\n"
         )
     else:
         return None

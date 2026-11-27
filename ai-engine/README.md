@@ -48,6 +48,7 @@ Python 无第三方依赖，3.10+（实测 3.13）。Rust 需要 cargo（实测 
 | 渲染层 | `engine/render.py` | ASCII / 彩色 ANSI 渲染（可选，不进状态哈希） |
 | 关卡生成 | `engine/levelgen.py` | 基于物理约束的随机关卡生成 |
 | 可玩性 | `engine/playability.py` | 批量评估通关率、步数、综合分数 |
+| 优化管线 | `engine/pipeline.py` | 生成→评估→判定→迭代闭环 |
 | MCP 内容 | `engine/mcp_content.py` | resources / prompts 定义，与 Rust 版严格对应 |
 | MCP 服务 | `mcp_server.py` | stdio JSON-RPC server，与 Rust 版协议一致 |
 

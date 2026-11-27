@@ -47,6 +47,8 @@ REQUESTS = [
     req(20, "no_such_method"),
     req(30, "tools/call", {"name": "generate_level", "arguments": {"seed": 42, "difficulty": "easy"}}),
     req(31, "tools/call", {"name": "evaluate_levels", "arguments": {"seeds": [0, 1, 2], "difficulty": "easy"}}),
+    req(32, "tools/call", {"name": "optimize_level", "arguments": {"seed": 1, "difficulty": "easy", "target_ticks": 130, "tolerance": 0.05, "max_iterations": 6}}),
+    req(33, "prompts/get", {"name": "generate_level", "arguments": {"theme": "阶梯", "difficulty": "medium"}}),
 ]
 
 

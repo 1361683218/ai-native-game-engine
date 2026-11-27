@@ -130,6 +130,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "required": ["seeds", "difficulty"],
         },
     },
+    {
+        "name": "optimize_level",
+        "description": "关卡优化管线：生成→评估→判定→换种子重试，直到达标。返回最佳关卡和完整迭代历史。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "seed": {"type": "integer", "description": "起始种子"},
+                "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+                "target_ticks": {"type": "integer", "description": "期望通关步数"},
+                "tolerance": {"type": "number", "description": "允许偏差比例，默认 0.15"},
+                "max_iterations": {"type": "integer", "description": "最多迭代轮数，默认 8"},
+            },
+            "required": ["seed", "difficulty", "target_ticks"],
+        },
+    },
 ]
 
 
@@ -253,6 +268,22 @@ def _evaluate_levels(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "report": report, "state_hash": engine.state_hash}
 
 
+def _optimize_level(engine: Engine, args: dict[str, Any]) -> dict[str, Any]:
+    from .pipeline import optimize_level
+
+    seed = int(args.get("seed", 1))
+    difficulty = args.get("difficulty", "medium")
+    target_ticks = int(args.get("target_ticks", 150))
+    tolerance = float(args.get("tolerance", 0.15))
+    max_iterations = int(args.get("max_iterations", 8))
+    try:
+        result = optimize_level(seed, difficulty, target_ticks, tolerance, max_iterations)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    # 管线内部用独立引擎，不污染当前世界
+    return {"ok": True, "result": result, "state_hash": engine.state_hash}
+
+
 _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "reset": _reset,
     "step": _step,
@@ -265,6 +296,7 @@ _IMPL: dict[str, Callable[[Engine, dict[str, Any]], dict[str, Any]]] = {
     "generate_level": _generate_level,
     "load_level": _load_level,
     "evaluate_levels": _evaluate_levels,
+    "optimize_level": _optimize_level,
 }
 
 

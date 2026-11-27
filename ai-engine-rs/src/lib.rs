@@ -5,6 +5,7 @@
 pub mod engine;
 pub mod levelgen;
 pub mod mcp;
+pub mod pipeline;
 pub mod playability;
 pub mod platformer;
 pub mod render;

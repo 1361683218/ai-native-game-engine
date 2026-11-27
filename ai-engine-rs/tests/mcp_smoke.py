@@ -80,10 +80,10 @@ def main() -> None:
     tools = responses.get(2, {}).get("result", {}).get("tools", [])
     names = [t["name"] for t in tools]
     check(
-        "tools/list 返回 11 个工具",
+        "tools/list 返回 12 个工具",
         names == [
             "reset", "step", "query", "spawn", "get_state", "get_status",
-            "render", "render_ansi", "generate_level", "load_level", "evaluate_levels",
+            "render", "render_ansi", "generate_level", "load_level", "evaluate_levels", "optimize_level",
         ],
         str(names),
     )
