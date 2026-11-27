@@ -21,6 +21,9 @@ pub struct Entity {
     pub spin: f32,           // 绕 Y 轴自转速度（0 = 静止）
     pub model: Option<String>, // glTF 模型路径（相对项目根）
     pub rotation: [f32; 3],   // 欧拉角（度），用于模型坐标系补偿
+    // 模块化资产拼装：只取指定 primitive，并可选忽略资产自带的"展示布局"节点平移
+    pub primitive: Option<usize>,
+    pub ignore_node_transform: bool,
 }
 
 /// 点光源：position xyz + radius w；color rgb + intensity a（延迟渲染，最多 4 个）
@@ -150,6 +153,9 @@ impl Scene {
                     spin: f32_val(e, "spin", 0.0),
                     model: e.get("model").and_then(Value::as_str).map(str::to_string),
                     rotation: f32_arr(e, "rotation", [0.0, 0.0, 0.0]),
+                    primitive: e.get("primitive").and_then(Value::as_u64).map(|x| x as usize),
+                    ignore_node_transform: e.get("ignore_node_transform")
+                        .and_then(Value::as_bool).unwrap_or(false),
                 });
             }
         }

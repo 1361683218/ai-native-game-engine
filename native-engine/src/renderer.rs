@@ -63,6 +63,8 @@ struct TAAUniforms {
 
 // Uniforms = 4 mat4 + 7 vec4 = 368 字节，动态 offset 需 256 对齐 → stride 512
 pub const UNIFORM_STRIDE: usize = 512;
+// 一个 glTF 模型可含上百 primitive（Sponza 103），每个 primitive 占 2 个 slot（实体+阴影）
+const MAX_DRAWS: usize = 256;
 const SHADOW_SIZE: u32 = 2048;
 
 #[repr(C)]
@@ -134,10 +136,14 @@ struct Mesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
-    pbr_bind_group: wgpu::BindGroup, // 每实体独立（含该实体的纹理）
+    pbr_bind_group: wgpu::BindGroup, // 每 primitive 独立（含该 primitive 的材质纹理）
     _textures: Vec<wgpu::Texture>,   // 保活：bind group 引用而这些纹理
     use_textures: bool,
-    model_transform: Mat4,           // glTF 节点变换（程序化几何为单位矩阵）
+    model_transform: Mat4,           // glTF 节点层级变换（程序化几何为单位矩阵）
+    entity_index: usize,             // 属于哪个场景实体（位置/缩放/自旋/颜色从它取）
+    base_color_factor: [f32; 4],     // glTF pbrMetallicRoughness 因子
+    metallic_factor: f32,
+    roughness_factor: f32,
 }
 
 /// 从图片文件加载为 wgpu 纹理（sRGB 色彩空间）
@@ -403,7 +409,7 @@ impl Renderer {
         let camera = Camera::from_scene(&scene);
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Uniform Buffer"),
-            size: (UNIFORM_STRIDE * 32) as u64,
+            size: (UNIFORM_STRIDE * MAX_DRAWS * 2) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1202,95 +1208,106 @@ impl Renderer {
         let cylinder_data = cylinder(1.0, 2.0, 32);
         let cone_data = cone(1.0, 2.0, 32);
         let torus_data = torus(1.0, 0.3, 40, 12);
-        let meshes: Vec<Mesh> = scene.entities.iter().map(|e| {
-            // 1. 几何：glTF 模型 or 程序化
-            let (v, idx, model_transform, use_tex, mut textures, mat) = if let Some(model_path) = &e.model {
-                match gltf::load_model(Path::new(model_path)) {
-                    Ok(m) => {
-                        println!("加载 glTF 模型 {}: {} 顶点 / {} 三角形", m.name, m.vertices.len(), m.indices.len()/3);
-                        (m.vertices, m.indices, m.transform, true, Vec::<wgpu::Texture>::new(), Some(m.material))
-                    }
-                    Err(err) => {
-                        eprintln!("glTF 加载失败 {}: {}（退回立方体）", model_path, err);
-                        (cube_data.0.clone(),
-                         cube_data.1.iter().map(|&x| x as u32).collect(),
-                         Mat4::identity(), false, Vec::new(), None)
-                    }
-                }
-            } else {
-                let (vv, ii) = match e.shape.as_str() {
-                    "plane" => plane(e.size),
-                    "sphere" => sphere_data.clone(),
-                    "cylinder" => if e.radius == 1.0 && e.height == 2.0 {
-                        cylinder_data.clone()
-                    } else {
-                        cylinder(e.radius, e.height, 32)
-                    },
-                    "cone" => if e.radius == 1.0 && e.height == 2.0 {
-                        cone_data.clone()
-                    } else {
-                        cone(e.radius, e.height, 32)
-                    },
-                    "torus" => torus_data.clone(),
-                    _ => cube_data.clone(),
-                };
-                // 程序化几何是 u16；统一升到 u32，与 glTF 高模共用一个索引格式
-                (vv, ii.into_iter().map(|x| x as u32).collect(), Mat4::identity(), false, Vec::new(), None)
-            };
-
-            // 2. 纹理视图（glTF 实体加载真实纹理，否则 dummy）
-            let (base_view, mr_view, nrm_view) = if use_tex {
-                let mat = mat.as_ref().unwrap();
-                let model_dir = Path::new(e.model.as_ref().unwrap()).parent().unwrap_or(Path::new("."));
-                let mut load = |name: &Option<String>, label: &str| -> wgpu::TextureView {
-                    if let Some(fname) = name {
-                        match load_texture(&device, &queue, &model_dir.join(fname), label) {
-                            Ok(t) => { let view = t.create_view(&wgpu::TextureViewDescriptor::default()); textures.push(t); view }
-                            Err(err) => { eprintln!("纹理加载失败 {}: {}", fname, err); dummy_view.clone() }
+        // 一个场景实体可能展开为多个 GPU mesh（glTF 多 primitive / 节点层级）。
+        // 每个 mesh 独占 uniform slot，绘制时按 mesh 索引取 slot。
+        let meshes: Vec<Mesh> = scene.entities.iter().enumerate().flat_map(|(entity_index, e)| {
+            // 每个 part = (顶点, 索引, 节点变换, glTF 材质因子)
+            let parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>)> =
+                if let Some(model_path) = &e.model {
+                    match gltf::load_model(Path::new(model_path)) {
+                        Ok(m) => {
+                            let total: usize = m.submeshes.iter().map(|s| s.indices.len() / 3).sum();
+                            let verts: usize = m.submeshes.iter().map(|s| s.vertices.len()).sum();
+                            println!("加载 glTF 模型 {}: {} submesh / {} 顶点 / {} 三角形",
+                                m.name, m.submeshes.len(), verts, total);
+                            m.submeshes.into_iter().enumerate()
+                                .filter(|(pi, _)| e.primitive.map(|p| p == *pi).unwrap_or(true))
+                                .map(|(_, sm)| {
+                                    let mat = sm.material;
+                                    // 模块化资产：忽略 glTF 展示布局的平移/旋转，按场景位置重新摆位
+                                    let transform = if e.ignore_node_transform {
+                                        Mat4::identity()
+                                    } else { sm.transform };
+                                    (sm.vertices, sm.indices, transform,
+                                     mat.base_color_factor, mat.metallic_factor, mat.roughness_factor,
+                                     Some(mat))
+                                }).collect()
                         }
-                    } else { dummy_view.clone() }
+                        Err(err) => {
+                            eprintln!("glTF 加载失败 {}: {}（退回立方体）", model_path, err);
+                            vec![(cube_data.0.clone(),
+                                  cube_data.1.iter().map(|&x| x as u32).collect(),
+                                  Mat4::identity(), [1.0; 4], 0.0, 0.5, None)]
+                        }
+                    }
+                } else {
+                    let (vv, ii) = match e.shape.as_str() {
+                        "plane" => plane(e.size),
+                        "sphere" => sphere_data.clone(),
+                        "cylinder" => if e.radius == 1.0 && e.height == 2.0 {
+                            cylinder_data.clone()
+                        } else { cylinder(e.radius, e.height, 32) },
+                        "cone" => if e.radius == 1.0 && e.height == 2.0 {
+                            cone_data.clone()
+                        } else { cone(e.radius, e.height, 32) },
+                        "torus" => torus_data.clone(),
+                        _ => cube_data.clone(),
+                    };
+                    vec![(vv, ii.into_iter().map(|x| x as u32).collect(),
+                          Mat4::identity(), [1.0; 4], e.metallic, e.roughness, None)]
                 };
-                let b = load(&mat.base_color_texture, "BaseColor");
-                let mr = load(&mat.metallic_roughness_texture, "MetalRough");
-                let n = load(&mat.normal_texture, "Normal");
-                (b, mr, n)
-            } else {
-                (dummy_view.clone(), dummy_view.clone(), dummy_view.clone())
-            };
 
-            // 3. 每实体 PBR bind group（uniform 动态 offset 在绘制时传）
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("PBR BG"), layout: &pbr_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &uniform_buffer, offset: 0,
-                            size: Some(std::num::NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64).unwrap()),
-                        }),
-                    },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&base_view) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&mr_view) },
-                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&nrm_view) },
-                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&tex_sampler) },
-                ],
-            });
+            parts.into_iter().filter_map(|(v, idx, model_transform, bcf, mf, rf, mat)| {
+                if idx.is_empty() { return None; }
+                let model_dir = e.model.as_ref()
+                    .map(|p| Path::new(p).parent().unwrap_or(Path::new(".")).to_path_buf());
+                let mut textures: Vec<wgpu::Texture> = Vec::new();
+                let (base_view, mr_view, nrm_view) = if let (Some(m), Some(dir)) = (&mat, &model_dir) {
+                    let mut load = |name: &Option<String>, label: &str| -> wgpu::TextureView {
+                        if let Some(fname) = name {
+                            match load_texture(&device, &queue, &dir.join(fname), label) {
+                                Ok(t) => { let view = t.create_view(&wgpu::TextureViewDescriptor::default()); textures.push(t); view }
+                                Err(err) => { eprintln!("纹理加载失败 {}: {}", fname, err); dummy_view.clone() }
+                            }
+                        } else { dummy_view.clone() }
+                    };
+                    (load(&m.base_color_texture, "BaseColor"),
+                     load(&m.metallic_roughness_texture, "MetalRough"),
+                     load(&m.normal_texture, "Normal"))
+                } else { (dummy_view.clone(), dummy_view.clone(), dummy_view.clone()) };
+                let use_tex = mat.as_ref().map(|m| m.base_color_texture.is_some()).unwrap_or(false);
 
-            Mesh {
-                vertex_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Vertex Buffer"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX,
-                }),
-                index_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Index Buffer"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX,
-                }),
-                index_count: idx.len() as u32,
-                pbr_bind_group: bg,
-                _textures: textures,
-                use_textures: use_tex,
-                model_transform,
-            }
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("PBR BG"), layout: &pbr_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &uniform_buffer, offset: 0,
+                                size: Some(std::num::NonZeroU64::new(std::mem::size_of::<Uniforms>() as u64).unwrap()),
+                            }),
+                        },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&base_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&mr_view) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&nrm_view) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&tex_sampler) },
+                    ],
+                });
+                Some(Mesh {
+                    vertex_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Vertex Buffer"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    index_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Index Buffer"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::INDEX,
+                    }),
+                    index_count: idx.len() as u32,
+                    pbr_bind_group: bg, _textures: textures, use_textures: use_tex,
+                    model_transform, entity_index, base_color_factor: bcf,
+                    metallic_factor: mf, roughness_factor: rf,
+                })
+            }).collect::<Vec<_>>()
         }).collect();
 
         // sky / post uniform buffer（每帧更新相机，先创建占位）
@@ -1606,9 +1623,9 @@ impl Renderer {
         let light_proj = Mat4::orthographic(-12.0, 12.0, -12.0, 12.0, 0.1, 60.0);
         let light_view_proj = light_proj.multiply(&light_view);
 
-        let model_transforms: Vec<Mat4> = self.meshes.iter().map(|m| m.model_transform).collect();
-        let use_textures: Vec<bool> = self.meshes.iter().map(|m| m.use_textures).collect();
-        for (i, e) in self.scene.entities.iter().enumerate() {
+        // 每个 GPU mesh（primitive）一个 uniform slot：变换来自所属实体，材质因子来自 primitive
+        for (i, mesh) in self.meshes.iter().enumerate() {
+            let e = &self.scene.entities[mesh.entity_index];
             let spin = e.spin * time;
             let (c, s) = (spin.cos(), spin.sin());
             let sx = e.scale[0]; let sy = e.scale[1]; let sz = e.scale[2];
@@ -1618,14 +1635,16 @@ impl Renderer {
             model.cols[1] = [0.0, sy * radius_scale, 0.0, 0.0];
             model.cols[2] = [s * sz * radius_scale, 0.0, c * sz * radius_scale, 0.0];
             model.cols[3] = [e.position[0], e.position[1], e.position[2], 1.0];
-            // 叠 glTF 节点变换（Y-up→引擎坐标等）
-            model = model.multiply(&model_transforms[i]);
+            // 叠 glTF 节点层级变换（含父节点 TRS）
+            model = model.multiply(&mesh.model_transform);
             // 场景侧欧拉角补偿（如把 Z-up 模型转正）
             if e.rotation[0] != 0.0 || e.rotation[1] != 0.0 || e.rotation[2] != 0.0 {
                 let rx = Mat4::rotate_x(e.rotation[0].to_radians());
                 let ry = Mat4::rotate_y(e.rotation[1].to_radians());
                 model = model.multiply(&ry.multiply(&rx));
             }
+            // glTF baseColorFactor 乘场景实体色（场景色默认 1.0 即纯材质）
+            let bcf = mesh.base_color_factor;
             let u = Uniforms {
                 view_proj: view_proj.cols,
                 model: model.cols,
@@ -1633,8 +1652,8 @@ impl Renderer {
                 camera_pos: [eye.x, eye.y, eye.z, 1.0],
                 light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
                 light_color: [self.scene.light_color[0], self.scene.light_color[1], self.scene.light_color[2], self.scene.light_intensity],
-                albedo: [e.color[0], e.color[1], e.color[2], e.metallic],
-                params: [e.roughness, 1.0, e.emissive, if use_textures[i] { 1.0 } else { 0.0 }],
+                albedo: [e.color[0] * bcf[0], e.color[1] * bcf[1], e.color[2] * bcf[2], e.metallic * mesh.metallic_factor],
+                params: [e.roughness * mesh.roughness_factor, 1.0, e.emissive, if mesh.use_textures { 1.0 } else { 0.0 }],
                 light_view_proj: light_view_proj.cols,
                 fog_params: [self.scene.fog_color[0], self.scene.fog_color[1], self.scene.fog_color[2], self.scene.fog_density],
                 sun_params: [light_dir.x, light_dir.y, light_dir.z, self.scene.sun_disc],

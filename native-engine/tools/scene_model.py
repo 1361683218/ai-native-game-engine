@@ -89,7 +89,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-MAX_ENTITIES = 16  # uniform buffer 容量：16 实体 × 2 slot
+MAX_ENTITIES = 32  # 场景实体上限（uniform buffer 512 slot，足够 32 实体 × 多 primitive）
 MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
 
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）
@@ -100,16 +100,19 @@ MODELS: dict[str, str] = {
     "water-bottle": "assets/models/WaterBottle/WaterBottle.gltf",
     "boombox": "assets/models/BoomBox/BoomBox.gltf",
     "avocado": "assets/models/Avocado/Avocado.gltf",
+    "fort-module": "assets/models/FortModule/FortModule.gltf",  # 22 个建筑模块（45 primitive）
 }
 
 # 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）
 MODEL_ROTATIONS: dict[str, list[float]] = {
     "damaged-helmet": [90.0, 0.0, 0.0],
-    "scifi-helmet": [90.0, 180.0, 0.0],  # 源节点四元数把模型转成侧躺；实测此角度机械面罩朝镜头
+    # 旧解析器误读场景首个 Camera 节点的变换当模型变换；新解析器遍历真实 mesh 节点后无需补偿
+    "scifi-helmet": [0.0, 0.0, 0.0],
     "corset": [0.0, 0.0, 0.0],
     "water-bottle": [0.0, 0.0, 0.0],
     "boombox": [0.0, 0.0, 0.0],
     "avocado": [0.0, 0.0, 0.0],
+    "fort-module": [0.0, 0.0, 0.0],
 }
 
 # 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），
@@ -121,6 +124,7 @@ MODEL_SCALES: dict[str, float] = {
     "water-bottle": 5.8,
     "boombox": 60.0,
     "avocado": 13.0,
+    "fort-module": 1.0,
 }
 
 

@@ -87,3 +87,30 @@ class TestAssetLibrary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLargeScene(unittest.TestCase):
+    def test_fortress_scene_is_valid(self):
+        scene_path = ROOT / "scenes" / "fortress.json"
+        if not scene_path.exists():
+            self.skipTest("未生成城堡场景")
+        scene = json.loads(scene_path.read_text(encoding="utf-8"))
+        self.assertFalse(validate(scene))
+        modules = [e for e in scene["entities"] if e.get("model")]
+        self.assertGreaterEqual(len(modules), 20)
+        self.assertTrue(all(e.get("primitive") is not None for e in modules))
+        self.assertTrue(all(e.get("ignore_node_transform") for e in modules))
+
+    def test_fortress_renders(self):
+        scene_path = ROOT / "scenes" / "fortress.json"
+        bin_path = ROOT / "target" / "release" / "native-engine"
+        if not scene_path.exists() or not bin_path.exists():
+            self.skipTest("未生成城堡场景或未编译")
+        out = ROOT / "projects" / "_fortress_test.png"
+        r = subprocess.run(
+            [str(bin_path), str(out), str(scene_path), "3.0"],
+            cwd=ROOT, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
+        self.assertIn("45 submesh", r.stdout)
+        self.assertTrue(out.stat().st_size > 10_000)

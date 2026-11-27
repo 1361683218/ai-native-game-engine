@@ -220,8 +220,8 @@
       "emissive": 0.0,
       "spin": 0.0,
       "rotation": [
-        90.0,
-        180.0,
+        0.0,
+        0.0,
         0.0
       ],
       "model": "assets/models/SciFiHelmet/SciFiHelmet.gltf"

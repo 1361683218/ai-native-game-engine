@@ -22,7 +22,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 |---|---|---|
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
 | 程序化几何 | `src/geometry.rs` | 立方体/平面/球/圆柱/圆锥/圆环（带 UV），支持柱廊、尖塔、光环等布景 |
-| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：accessor/bufferView/纹理/节点变换，不依赖 gltf crate；u16/u32 索引统一升 u32，支持 7 万顶点高模** |
+| **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：多 buffer / 多 mesh / 多 primitive / 节点层级 TRS / 逐材质纹理，不依赖 gltf crate；u16/u32 索引统一升 u32** |
 | 模型资产 | `assets/models/` | **5 个 CC0 PBR 模型 + 1 个旧样例**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet），新资产纹理压到 1024px，每个目录附 `LICENSE.txt` |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
@@ -35,7 +35,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
 | **Exposure Pass** | `src/shaders/exposure.wgsl` | **自动曝光**：16×16 稀疏采样求平均亮度 → 中灰目标 → 对数域指数自适应（明暗速度不对称）；1x1 纹理纯 GPU 无 readback |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 13 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 13 pass 编排、动态 uniform（512 slot）、**一 primitive 一 draw**、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
 | **AI 工具层** | `tools/mcp_server.py` | 21 个 MCP 工具，AI 不写 Rust 就能建场景/运镜/渲染/打包 |
@@ -108,7 +108,7 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 | **`patch_scene`** | **批量原子修改：一次设多字段+加实体/模型/灯+删实体；失败不留半成品** |
 | **`undo`** | **撤销上次变更，最多回溯 32 步（改坏了放心试）** |
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
-| **`add_model`** | **6 个内置 CC0 模型按名字加载，自动转正坐标系并套默认缩放（不同模型原始单位差 1000 倍）** |
+| **`add_model`** | **7 个内置模型按名字加载（含 22 组件城堡模块），自动转正并套默认缩放；实体可指定 `primitive` + `ignore_node_transform` 做模块化拼装** |
 | **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
 | `validate` | 校验实体数/形状/字段 |
 | **`render`** | **画面（image content）+ 构图诊断 + `suggested_patch`（可直接喂给 patch_scene）；`preview={...}` 临时试参不改当前场景** |
@@ -173,7 +173,11 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），AI 用 `add_model(id, model="corset")` 时会自动套 `MODEL_SCALES` 归一到 0.8~2 个世界单位。场景模板 `asset-gallery` 一次摆出 5 个模型。为兼容 7 万顶点高模，解析器与渲染链路把索引从 u16 统一升到 u32（`wgpu::IndexFormat::Uint32`），并修正了此前把 u32 索引先转 f32 再截断的溢出 bug。
 
-**验证**：Python 回归含运镜插值、预设/覆盖、MCP 工具、patch 原子性、undo、preview 与资产库；Rust 含几何拓扑与全量模型解析（索引越界回归）。首/中/尾三帧均已抽查，镜头真实推进且主体未穿模。
+**大场景（模块化拼装）**：`assets/models/FortModule/` 是 Poly Haven CC0 的城堡模块——22 个建筑组件、45 个 primitive、28K 顶点，每块都有真实砖石拓扑与 PBR 贴图。原资产是"模块展示布局"（散落在 50×50 米），我们给场景实体加了 `primitive` / `ignore_node_transform` 字段，AI 不改 Rust 就能把组件重摆成环形城墙：`python3 tools/assemble_fort.py --name fortress` 生成 `scenes/fortress.json`（30 实体 / 29 个模块），`render_video.py` 渲染 96 帧运镜。这也验证了 glTF 管线的完整升级——多 buffer、多 mesh、多 primitive、节点层级 TRS、逐 primitive 材质，单模型 45 个 submesh 各自独立 draw。实体上限同步从 16 提到 32（uniform buffer 512 slot）。
+
+**验证**：Python 42/42（含大场景拼装/渲染）、Rust 7/7（含全量模型解析与索引越界回归）。城堡运镜 96 帧/24fps/960×540 已抽查，32 张纹理全部校验通过。
+
+**授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 
 **仓库卫生**：验收截图只留在本地 `output/`，已从 git 移除并加忽略规则——二进制证据不入库，仓库只放代码、文档和运行必需资产（DamagedHelmet 纹理）。
 
