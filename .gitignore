@@ -6,7 +6,7 @@ __pycache__/
 venv/
 
 # Rust
-ai-engine-rs/target/
+archive/ai-engine-rs/target/
 Cargo.lock
 
 # WorkBuddy 项目数据（不推送）
@@ -17,10 +17,10 @@ Cargo.lock
 *.swp
 
 # Node / Web Engine
-web-engine/node_modules/
-web-engine/package-lock.json
-web-engine/tools/_probe.mjs
-web-engine/vendor/
+archive/web-engine/node_modules/
+archive/web-engine/package-lock.json
+archive/web-engine/tools/_probe.mjs
+archive/web-engine/vendor/
 
 # 引擎源码研究（部分克隆，仅本地参考，不入库）
 engine-study/filament/
