@@ -25,3 +25,11 @@ web-engine/vendor/
 # 引擎源码研究（部分克隆，仅本地参考，不入库）
 engine-study/filament/
 engine-study/bevy/
+
+# Native Engine 构建产物
+native-engine/target/
+native-engine/dist/
+
+# 引擎源码研究下载物（不完整，仅本地临时）
+engine-study/*.zip
+engine-study/filament-src/
