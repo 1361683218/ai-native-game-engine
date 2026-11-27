@@ -26,6 +26,9 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.bloom_threshold": 0.7,
     "post.bloom_intensity": 0.9,
     "post.exposure": 1.0,
+    "post.ao_intensity": 1.0,
+    "post.ao_radius": 3.5,
+    "post.ao_fade": 0.01,
 }
 
 # 预设：AI 用名字选视觉基调，不用记参数

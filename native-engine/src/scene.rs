@@ -48,6 +48,10 @@ pub struct Scene {
     pub bloom_threshold: f32,
     pub bloom_intensity: f32,
     pub exposure: f32,
+    // SSAO：强度 0=关闭；半径（世界单位）；距离淡出斜率
+    pub ao_intensity: f32,
+    pub ao_radius: f32,
+    pub ao_fade: f32,
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -116,6 +120,9 @@ impl Scene {
             bloom_threshold: f32_val(&post, "bloom_threshold", 0.7),
             bloom_intensity: f32_val(&post, "bloom_intensity", 0.9),
             exposure: f32_val(&post, "exposure", 1.0),
+            ao_intensity: f32_val(&post, "ao_intensity", 1.0),
+            ao_radius: f32_val(&post, "ao_radius", 3.5),
+            ao_fade: f32_val(&post, "ao_fade", 0.01),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);

@@ -61,6 +61,7 @@ class TestTools(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["shapes"], ["plane", "cube", "sphere"])
         self.assertIn("fog.density", r["scene_fields"])
+        self.assertIn("post.ao_intensity", r["scene_fields"])
         self.assertIn("damaged-helmet", r["models"])
         self.assertEqual(r["max_entities"], 8)
         self.assertTrue(r["workflow"], "应给 AI 工作流引导")

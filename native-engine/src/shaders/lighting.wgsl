@@ -27,6 +27,7 @@ struct LightUniforms {
 @group(0) @binding(5) var shadow_map: texture_depth_2d;
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var linear_sampler: sampler;
+@group(0) @binding(8) var ao_texture: texture_2d<f32>;
 
 struct FullscreenOut {
     @builtin(position) pos: vec4<f32>,
@@ -117,7 +118,7 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     let roughness = max(gb.b, 0.045);
     let emissive = gb.a;
     let albedo = gc.rgb;
-    let ao = gc.a;
+    let ao = textureLoad(ao_texture, vec2<i32>(in.pos.xy), 0).r; // SSAO 接触阴影
 
     let V = normalize(u.camera_pos.xyz - world_pos);
     let L = normalize(u.light_dir.xyz);
@@ -165,6 +166,9 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     color += f0 * sky_color(reflect_dir) * metallic * u.post_params.z;
 
     color *= mix(0.7, 1.0, visibility);
+    // SSAO 接触阴影：直接压暗表面（UE 里 AO 主要压 GI，本引擎 GI 占比低，
+    // 所以额外用 ao² 温和地影响整体，避免接触处被方向光淹没看不见）
+    color *= mix(1.0, ao, 0.35);
     color += albedo * emissive;
 
     // 高度雾

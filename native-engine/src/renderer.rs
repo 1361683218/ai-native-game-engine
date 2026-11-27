@@ -11,6 +11,7 @@ use wgpu::util::DeviceExt;
 
 const GBUFFER_SHADER: &str = include_str!("shaders/gbuffer.wgsl");
 const LIGHTING_SHADER: &str = include_str!("shaders/lighting.wgsl");
+const SSAO_SHADER: &str = include_str!("shaders/ssao.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
@@ -28,6 +29,17 @@ struct LightUniforms {
     post_params: [f32; 4], // x=exposure, y=ambient强度, z=金属反射强度, w=点光源数
     point_lights: [[f32; 4]; 4], // xyz=位置, w=半径
     point_colors: [[f32; 4]; 4],  // rgb=颜色, a=强度
+}
+
+/// SSAO pass uniform
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct AOUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],
+    params: [f32; 4],  // x=world_radius, y=fov_scale, z=fade_mul, w=fade_add
+    texel: [f32; 4],
 }
 // Uniforms = 4 mat4 + 7 vec4 = 368 字节，动态 offset 需 256 对齐 → stride 512
 pub const UNIFORM_STRIDE: usize = 512;
@@ -182,6 +194,8 @@ struct Targets {
     gbuffer_a_view: wgpu::TextureView,
     gbuffer_b_view: wgpu::TextureView,
     gbuffer_c_view: wgpu::TextureView,
+    ao_view: wgpu::TextureView,
+    ssao_bg: wgpu::BindGroup,
     lighting_bg: wgpu::BindGroup,
     bright_bg: wgpu::BindGroup,
     blur_h_bg: wgpu::BindGroup,
@@ -197,6 +211,7 @@ pub struct Renderer {
     // 静态资源
     uniform_buffer: wgpu::Buffer,
     light_buffer: wgpu::Buffer,
+    ao_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
@@ -204,11 +219,13 @@ pub struct Renderer {
     meshes: Vec<Mesh>,
     shadow_pipeline: wgpu::RenderPipeline,
     gbuffer_pipeline: wgpu::RenderPipeline,
+    ssao_pipeline: wgpu::RenderPipeline,
     lighting_pipeline: wgpu::RenderPipeline,
     bright_pipeline: wgpu::RenderPipeline,
     blur_h_pipeline: wgpu::RenderPipeline,
     blur_v_pipeline: wgpu::RenderPipeline,
     composite_pipeline: wgpu::RenderPipeline,
+    ssao_bgl: wgpu::BindGroupLayout,
     lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     shadow_bg: wgpu::BindGroup,
@@ -228,6 +245,9 @@ impl Renderer {
         let lighting_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Lighting Shader"), source: wgpu::ShaderSource::Wgsl(LIGHTING_SHADER.into()),
         });
+        let ssao_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("SSAO Shader"), source: wgpu::ShaderSource::Wgsl(SSAO_SHADER.into()),
+        });
         let shadow_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shadow Shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
         });
@@ -245,6 +265,12 @@ impl Renderer {
         let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Light Uniform Buffer"),
             size: std::mem::size_of::<LightUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ao_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("AO Uniform Buffer"),
+            size: std::mem::size_of::<AOUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -370,7 +396,35 @@ impl Renderer {
             ],
         });
 
-        // Lighting BGL：3 张 GBuffer + 场景深度 + 阴影图 + 2 个 sampler + uniform
+        // SSAO BGL：uniform + GBufferA(法线) + 场景深度
+        let ssao_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("SSAO BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+            ],
+        });
+
+        // Lighting BGL：3 张 GBuffer + 场景深度 + 阴影图 + 2 个 sampler + AO + uniform
         let lighting_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Lighting BGL"),
             entries: &[
@@ -425,10 +479,18 @@ impl Renderer {
                     binding: 6, visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None,
                 },
-                // binding 7: 线性 sampler（保留给以后 SSAO/纹理）
+                // binding 7: 线性 sampler
                 wgpu::BindGroupLayoutEntry {
                     binding: 7, visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
+                },
+                // binding 8: SSAO 纹理（单通道 AO）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
                 },
             ],
         });
@@ -498,6 +560,32 @@ impl Renderer {
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: Default::default(), bias: Default::default(),
             }),
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        let ssao_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("SSAO Layout"), bind_group_layouts: &[Some(&ssao_bgl)], immediate_size: 0,
+        });
+        // SSAO pass：全屏输出单通道 AO（R16Float）
+        let ssao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("SSAO Pipeline"),
+            layout: Some(&ssao_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &ssao_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &ssao_module, entry_point: Some("fs_ssao"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R16Float, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
             multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
             multiview_mask: None, cache: None,
         });
@@ -707,17 +795,17 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &shadow_view, &shadow_sampler,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &shadow_view, &shadow_sampler,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
             meshes,
-            shadow_pipeline, gbuffer_pipeline, lighting_pipeline,
+            shadow_pipeline, gbuffer_pipeline, ssao_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            lighting_bgl, post_bgl,
+            ssao_bgl, lighting_bgl, post_bgl,
             shadow_bg,
             targets, hdr_format, ldr_format,
         };
@@ -731,6 +819,7 @@ impl Renderer {
         hdr_format: wgpu::TextureFormat,
         post_bgl: &wgpu::BindGroupLayout, post_buffer: &wgpu::Buffer, linear_sampler: &wgpu::Sampler,
         lighting_bgl: &wgpu::BindGroupLayout, light_buffer: &wgpu::Buffer,
+        ssao_bgl: &wgpu::BindGroupLayout, ao_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
@@ -750,6 +839,8 @@ impl Renderer {
         let gbuffer_a = ct("GBufferA Normal", width, height, hdr_format, false);
         let gbuffer_b = ct("GBufferB Material", width, height, hdr_format, false);
         let gbuffer_c = ct("GBufferC Albedo", width, height, hdr_format, false);
+        // SSAO 单通道 AO 纹理（R16Float，非过滤，textureLoad 读取）
+        let ao_tex = ct("SSAO AO", width, height, wgpu::TextureFormat::R16Float, false);
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Depth Target"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -766,6 +857,16 @@ impl Renderer {
         let gbuffer_a_view = gbuffer_a.create_view(&wgpu::TextureViewDescriptor::default());
         let gbuffer_b_view = gbuffer_b.create_view(&wgpu::TextureViewDescriptor::default());
         let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
+        let ao_view = ao_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let ssao_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SSAO BG"), layout: ssao_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ao_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&gbuffer_a_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth_view) },
+            ],
+        });
 
         let lighting_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Lighting BG"), layout: lighting_bgl,
@@ -778,6 +879,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(shadow_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&ao_view) },
             ],
         });
 
@@ -799,7 +901,7 @@ impl Renderer {
 
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
-            gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, lighting_bg,
+            gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view, ssao_bg, lighting_bg,
             bright_bg, blur_h_bg, blur_v_bg, composite_bg,
         }
     }
@@ -818,7 +920,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.shadow_view, &self.shadow_sampler,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.shadow_view, &self.shadow_sampler,
         );
         self.update_uniforms(0.0);
     }
@@ -897,6 +999,18 @@ impl Renderer {
             point_lights, point_colors,
         };
         self.queue.write_buffer(&self.light_buffer, 0, bytemuck::bytes_of(&light_u));
+
+        // SSAO uniform：fov_scale = 高度 × invTanHalfFov（UE :870）
+        let fov_scale = self.targets.height as f32 / (self.camera.fov.to_radians() * 0.5).tan();
+        let ao_u = AOUniforms {
+            inv_view_proj: view_proj.inverse().cols,
+            view_proj: view_proj.cols,
+            camera_pos: [eye.x, eye.y, eye.z, 1.0],
+            // radius=ao_radius, fov_scale, fade_mul=ao_fade/距离, 强度通过 lighting 侧 mix
+            params: [self.scene.ao_radius, fov_scale, self.scene.ao_fade, self.scene.ao_intensity],
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.0, 0.0],
+        };
+        self.queue.write_buffer(&self.ao_buffer, 0, bytemuck::bytes_of(&ao_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -965,7 +1079,9 @@ impl Renderer {
             }
         }
 
-        // Pass 3: Lighting — 全屏读 GBuffer + 深度重建世界坐标，逐像素算 PBR
+        // Pass 3: SSAO — 从 GBuffer+深度算接触阴影（单通道 AO 纹理）
+        self.fullscreen_pass(&mut encoder, "SSAO Pass", &self.ssao_pipeline, &self.targets.ssao_bg, &self.targets.ao_view);
+        // Pass 4: Lighting — 全屏读 GBuffer + AO + 深度重建世界坐标，逐像素算 PBR
         self.fullscreen_pass(&mut encoder, "Lighting Pass", &self.lighting_pipeline, &self.targets.lighting_bg, &self.targets.hdr_view);
 
         // Pass 4a: Bright
@@ -1163,6 +1279,7 @@ mod tests {
             light_dir: [0.5, 0.85, 0.3], light_color: [1.0; 3], light_intensity: 4.0,
             sun_disc: 1.0, fog_color: [0.7; 3], fog_density: 0.02,
             bloom_threshold: 0.7, bloom_intensity: 1.0, exposure: 1.0,
+            ao_intensity: 0.8, ao_radius: 2.0, ao_fade: 0.01,
             point_lights: vec![],
             entities: vec![],
         };

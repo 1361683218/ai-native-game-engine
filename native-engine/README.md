@@ -27,9 +27,10 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码** |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
-| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + 阴影 + 天空 + 雾 → 线性 HDR |
+| **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
+| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 7 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 8 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
 | **AI 工具层** | `tools/mcp_server.py` | 12 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
@@ -37,7 +38,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
-ShadowDepths → GBuffer(MRT×3) → Lighting(全屏延迟) → Bright → BlurH → BlurV → Tonemap
+ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(全屏延迟) → Bright → BlurH → BlurV → Tonemap
 ```
 
 **为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
@@ -65,7 +66,8 @@ ShadowDepths → GBuffer(MRT×3) → Lighting(全屏延迟) → Bright → BlurH
 - [x] 数据驱动场景（JSON → 实体，AI 写 JSON 搭场景）
 - [x] 打包 dmg（验证过）
 - [ ] FrameGraph（依赖驱动的 pass 编排，UE `FRDGBuilder`）
-- [ ] SSAO / SSR
+- [x] SSAO（简化版 GTAO，接触阴影）
+- [ ] SSR
 - [ ] TAA / Eye Adaptation
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
@@ -187,10 +189,10 @@ cargo test                                     # 4 项相机交互单测
 ## 诚实状态
 
 原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
-- ✅ 管线层：7 pass 延迟渲染（阴影→GBuffer→全屏光照→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
+- ✅ 管线层：8 pass 延迟渲染（阴影→GBuffer→SSAO→全屏光照→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ⚠️ 内容层：已接入真实 glTF 模型 + PBR 纹理（DamagedHelmet 验证）；但无草地/水面、无角色动画，模型库只有 1 个资产
-- ❌ 高级特性：Nanite/Lumen/SSAO/SSR/TAA/体积雾都还没实现
+- ❌ 高级特性：Nanite/Lumen/SSR/TAA/体积雾还没实现（SSAO 已实现简化版）
 
 **离 Fable 5.2 或 UE 的质感还差得远**——差距不在管线骨架，在资产精细度和高级渲染特性。
 这是接下来逐层要补的，不假装达标。
