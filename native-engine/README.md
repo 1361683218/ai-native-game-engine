@@ -20,7 +20,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 | 模块 | 文件 | 说明 |
 |---|---|---|
-| 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 inverse/orthographic），不依赖 glam |
+| 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
 | 程序化几何 | `src/geometry.rs` | 立方体/平面/球，无外部模型 |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码** |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
@@ -30,6 +30,8 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 渲染器 | `src/renderer.rs` | 6 pass 编排、动态 uniform、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
+| **AI 工具层** | `tools/mcp_server.py` | 10 个 MCP 工具，AI 不写 Rust 就能建场景/渲染/打包 |
+| 场景模型 | `tools/scene_model.py` | Python 侧场景 schema、预设、校验（对齐 Rust scene.rs） |
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
@@ -60,7 +62,43 @@ ShadowDepths → SkyAtmosphere → BasePass(HDR) → Bright → BlurH → BlurV 
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
 - [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
-- [ ] MCP 工具层（AI 通过工具调引擎）
+- [x] MCP 工具层（10 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+
+---
+
+## AI 工具层（MCP）—— 为 AI 而生
+
+**AI 不写一行 Rust，通过 10 个结构化工具调完整引擎**：
+
+```
+list_capabilities → new_scene → add_entity/set_scene → validate
+    → render（返回像素诊断）→ 看截图迭代 → launch_window / package(dmg)
+```
+
+| 工具 | 作用 |
+|---|---|
+| `list_capabilities` | 形状/场景字段/视觉预设/实体上限 |
+| `new_scene` | 建场景，preset 选视觉基调（mist-mountain/sunset/night/studio） |
+| `set_scene` | 点分路径设置参数，如 `fog.density` / `post.bloom_intensity` |
+| `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
+| `validate` | 校验实体数/形状/字段 |
+| **`render`** | **渲染 PNG + 返回像素统计（平均亮度/非黑占比/色彩数）** |
+| `scene_state` | 场景 JSON + 渲染历史 |
+| `launch_window` | 启动原生窗口交互 |
+| `package` | 打包 dmg |
+
+**关键闭环**：`render` 不只给路径，还返回可判定的像素诊断——AI 能自动发现"全黑/过曝/纯色"这类硬故障，看截图后调参数再渲染。这是"AI 自己验收画面"的接口。
+
+**接入 WorkBuddy**：在 `~/.workbuddy/mcp.json` 的 `mcpServers` 里加：
+```json
+"native-engine": {
+  "command": "python3",
+  "args": ["/Users/wujing/WorkBuddy/2026-11-27-10-57-54/native-engine/tools/mcp_server.py"]
+}
+```
+（我没有擅自改你的全局配置，按需要自行添加。）
+
+**验证**：8 项 MCP 回归测试全过，含一次完整 AI 建场景→渲染闭环（5 实体、night 预设、像素诊断正常）。
 
 ---
 

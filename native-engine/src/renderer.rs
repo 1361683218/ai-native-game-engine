@@ -786,10 +786,32 @@ impl Renderer {
                 img.put_pixel(x, y, image::Rgba([src[p], src[p + 1], src[p + 2], src[p + 3]]));
             }
         }
+        // 像素统计：给 AI 一个可判定的画面诊断（不是全黑/全白/纯色）
+        let mut sum_luma = 0.0f64;
+        let mut non_dark = 0u32;
+        let mut color_bins = std::collections::HashSet::new();
+        let total = (w * h) as u32;
+        for y in 0..h {
+            let start = (y * padded_row) as usize;
+            let src = &mapped[start..start + bytes_per_row as usize];
+            for x in 0..w {
+                let p = (x * 4) as usize;
+                let (r, g, b) = (src[p] as f64, src[p + 1] as f64, src[p + 2] as f64);
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                sum_luma += luma;
+                if luma > 20.0 { non_dark += 1; }
+                // 粗粒度颜色分箱（每通道 8 档），衡量色彩丰富度
+                let bin = ((r / 32.0) as u16) * 64 + ((g / 32.0) as u16) * 8 + ((b / 32.0) as u16);
+                color_bins.insert(bin);
+            }
+        }
         drop(mapped);
         readback.unmap();
         img.save(path).expect("保存 PNG 失败");
+        let avg_luma = sum_luma / total as f64;
         println!("渲染完成: {}", path);
+        println!("STATS_JSON:{{\"avg_luma\":{:.2},\"non_dark_ratio\":{:.4},\"color_bins\":{},\"width\":{},\"height\":{}}}",
+                 avg_luma, non_dark as f64 / total as f64, color_bins.len(), w, h);
     }
 
     /// 呈现 surface 帧（wgpu 30: queue.present 接管所有权）
