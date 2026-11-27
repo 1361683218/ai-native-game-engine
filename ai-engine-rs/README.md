@@ -94,9 +94,29 @@ Rust 逐条重放并对比结果 JSON。两个独立实现的"AI 接口"必须�
 
 运行主程序会同时验证两层：状态哈希 8 条 + 工具调用 5 组。
 
+## 跨平台验证
+
+```bash
+bash tests/cross_platform.sh   # aarch64 原生 + wasm32 运行时完整验证
+```
+
+已验证的平台：
+
+| 平台 | 编译 | 运行 | 状态哈希 |
+|---|---|---|---|
+| aarch64-apple-darwin（本机原生） | ✓ Mach-O arm64 | ✓ | 8 条状态 + 5 组工具全过 |
+| wasm32-unknown-unknown | ✓ 标准 wasm MVP | ✓ Node 加载运行 | 5 场景与 Python 基准逐字节一致 |
+| aarch64-unknown-linux-gnu | ✓ 库产物 | 需 glibc sysroot（环境所限未跑二进制） | — |
+
+**WebAssembly 验证是最强的跨平台证据**：Python → 原生 Rust → WebAssembly，三种执行环境对同一输入算出相同哈希，包括 bot 通关 757 帧的 `dbb7b764...`。
+
+`wasm-bridge/` 是纯 C ABI 桥接（不用 wasm-bindgen），Node 通过 `WebAssembly.instantiate` 直接调用：
+- `engine_init(seed)` / `engine_step(input_mask)` / `engine_hash(out_ptr)` / `engine_tick()` / `engine_status()`
+- `tests/wasm_parity.mjs` 加载 wasm 跑 5 个场景，对比 Python 导出的向量
+
 ## 下一步
 
-1. 用 `cross` 验证 aarch64 / wasm32 交叉编译
+1. 在 Linux 环境用 `cross` 验证 aarch64-linux 二进制运行
 2. 加 ASCII 渲染层（可选，不进状态哈希）
 3. MCP server 增加 resources/prompts 能力
 4. 让 Python 版也暴露 MCP，验证两端协议一致
