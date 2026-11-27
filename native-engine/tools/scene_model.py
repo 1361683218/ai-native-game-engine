@@ -89,7 +89,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-MAX_ENTITIES = 32  # 场景实体上限（uniform buffer 512 slot，足够 32 实体 × 多 primitive）
+MAX_ENTITIES = 96  # 场景实体上限（uniform buffer 512 slot = 256 实体；96 留足大场景余量）
 MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
 
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）

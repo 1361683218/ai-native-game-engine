@@ -23,9 +23,9 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 数学库 | `src/math.rs` | 从零实现 Vec3/Mat4（含 orthographic），不依赖 glam |
 | 程序化几何 | `src/geometry.rs` | 立方体/平面/球/圆柱/圆锥/圆环（带 UV），支持柱廊、尖塔、光环等布景 |
 | **glTF 解析器** | `src/gltf.rs` | **从零解析 glTF 2.0：多 buffer / 多 mesh / 多 primitive / 节点层级 TRS / 逐材质纹理，不依赖 gltf crate；u16/u32 索引统一升 u32** |
-| 模型资产 | `assets/models/` | **5 个 CC0 PBR 模型 + 1 个旧样例**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet），新资产纹理压到 1024px，每个目录附 `LICENSE.txt` |
+| 模型资产 | `assets/models/` | **6 个 PBR 模型 + 1 套 CC0 建筑模块**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet / FortModule），纹理压到 1024px，每个目录附 `LICENSE.txt` |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
-| 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样 |
+| 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样；正交范围按场景尺寸自适应（大场景不再截断） |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
 | **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR |
@@ -173,9 +173,13 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），AI 用 `add_model(id, model="corset")` 时会自动套 `MODEL_SCALES` 归一到 0.8~2 个世界单位。场景模板 `asset-gallery` 一次摆出 5 个模型。为兼容 7 万顶点高模，解析器与渲染链路把索引从 u16 统一升到 u32（`wgpu::IndexFormat::Uint32`），并修正了此前把 u32 索引先转 f32 再截断的溢出 bug。
 
-**大场景（模块化拼装）**：`assets/models/FortModule/` 是 Poly Haven CC0 的城堡模块——22 个建筑组件、45 个 primitive、28K 顶点，每块都有真实砖石拓扑与 PBR 贴图。原资产是"模块展示布局"（散落在 50×50 米），我们给场景实体加了 `primitive` / `ignore_node_transform` 字段，AI 不改 Rust 就能把组件重摆成环形城墙：`python3 tools/assemble_fort.py --name fortress` 生成 `scenes/fortress.json`（30 实体 / 29 个模块），`render_video.py` 渲染 96 帧运镜。这也验证了 glTF 管线的完整升级——多 buffer、多 mesh、多 primitive、节点层级 TRS、逐 primitive 材质，单模型 45 个 submesh 各自独立 draw。实体上限同步从 16 提到 32（uniform buffer 512 slot）。
+**大场景（模块化拼装）**：`assets/models/FortModule/` 是 Poly Haven CC0 的城堡模块——22 个建筑组件、45 个 primitive、28K 顶点，每块都有真实砖石拓扑与 PBR 贴图。原资产是"模块展示布局"（散落在 50×50 米），我们给场景实体加了 `primitive` / `ignore_node_transform` 字段，AI 不改 Rust 就能重新摆位：`python3 tools/assemble_fort.py --name fortress` 生成 `scenes/fortress.json`（46 实体 / 45 个建筑模块），`render_video.py` 渲染 96 帧运镜。这也验证了 glTF 管线的完整升级——多 buffer、多 mesh、多 primitive、节点层级 TRS、逐 primitive 材质，单模型 45 个 submesh 各自独立 draw。实体上限从 16 提到 96（uniform buffer 512 slot = 256 实体）。
 
-**验证**：Python 42/42（含大场景拼装/渲染）、Rust 7/7（含全量模型解析与索引越界回归）。城堡运镜 96 帧/24fps/960×540 已抽查，32 张纹理全部校验通过。
+**拼装对齐的关键**：模块旋转后几何中心也要跟着旋转——`pos = target - Ry(yaw) * center`。早期版本直接减原始 center，墙段旋转后整体偏移，接缝永远对不上。当前按八边形摆放：半径 17.6m 时边长 14.58m，正好等于资产墙段实长 14.56m，墙段首尾闭合；8 个转角落在顶点、4 座圆塔在交替顶点外缘。
+
+**程序化几何贴图**：实体新增 `texture` 字段（路径相对项目根），plane 的 UV 按每 10m 一块重复，城堡地面因此铺上了同资产的石砖贴图，不再是一块纯灰平面。注意雾参数必须从 `scene.fog` 读（`start` / `max_distance` / `scatter_g` / `inscatter`），写进 `post` 会被 `scene.rs` 静默忽略——这条坑已踩过。阴影正交范围改为按场景实体自适应，固定 ±12m 会在大场景上产生锯齿状阴影边界。
+
+**验证**：Python 43/43（含大场景拼装/渲染、地面贴图）、Rust 7/7（含全量模型解析与索引越界回归）。城堡运镜 96 帧/24fps/960×540，首/中/尾三帧目视检查，墙段闭合、阴影自然、地面纹理正常，33 张纹理全部校验通过。
 
 **授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 

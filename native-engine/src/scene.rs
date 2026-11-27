@@ -24,6 +24,8 @@ pub struct Entity {
     // 模块化资产拼装：只取指定 primitive，并可选忽略资产自带的"展示布局"节点平移
     pub primitive: Option<usize>,
     pub ignore_node_transform: bool,
+    // 程序化几何可贴外部纹理（路径相对项目根），如地面铺石砖
+    pub texture: Option<String>,
 }
 
 /// 点光源：position xyz + radius w；color rgb + intensity a（延迟渲染，最多 4 个）
@@ -156,6 +158,7 @@ impl Scene {
                     primitive: e.get("primitive").and_then(Value::as_u64).map(|x| x as usize),
                     ignore_node_transform: e.get("ignore_node_transform")
                         .and_then(Value::as_bool).unwrap_or(false),
+                    texture: e.get("texture").and_then(Value::as_str).map(str::to_string),
                 });
             }
         }

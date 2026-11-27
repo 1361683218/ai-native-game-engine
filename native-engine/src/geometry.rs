@@ -49,12 +49,17 @@ pub fn cube() -> (Vec<Vertex>, Vec<u16>) {
 /// 平面（地面），法线 +Y
 pub fn plane(size: f32) -> (Vec<Vertex>, Vec<u16>) {
     let s = size;
-    let verts = vec![
+    // UV 按 10m 一块重复：程序化地面贴纹理时不会把整张图拉伸到 110m
+    let r = size / 10.0;
+    let mut verts = vec![
         Vertex::new([-s, 0.0, -s], [0.0, 1.0, 0.0]),
         Vertex::new([s, 0.0, -s], [0.0, 1.0, 0.0]),
         Vertex::new([s, 0.0, s], [0.0, 1.0, 0.0]),
         Vertex::new([-s, 0.0, s], [0.0, 1.0, 0.0]),
     ];
+    for (v, uv) in verts.iter_mut().zip([[0.0, 0.0], [r, 0.0], [r, r], [0.0, r]]) {
+        v.uv = uv;
+    }
     // 从上方(+Y)看逆时针 = 正面朝上；原顺序是顺时针会被背面剔除
     (verts, vec![0, 2, 1, 0, 3, 2])
 }

@@ -1274,8 +1274,22 @@ impl Renderer {
                     (load(&m.base_color_texture, "BaseColor"),
                      load(&m.metallic_roughness_texture, "MetalRough"),
                      load(&m.normal_texture, "Normal"))
+                } else if let Some(tex_path) = &e.texture {
+                    // 程序化几何外部贴图（如城堡地面铺石砖），路径相对项目根
+                    match load_texture(&device, &queue, Path::new(tex_path), "EntityTexture") {
+                        Ok(t) => {
+                            let view = t.create_view(&wgpu::TextureViewDescriptor::default());
+                            textures.push(t);
+                            (view, dummy_view.clone(), dummy_view.clone())
+                        }
+                        Err(err) => {
+                            eprintln!("实体纹理加载失败 {}: {}", tex_path, err);
+                            (dummy_view.clone(), dummy_view.clone(), dummy_view.clone())
+                        }
+                    }
                 } else { (dummy_view.clone(), dummy_view.clone(), dummy_view.clone()) };
-                let use_tex = mat.as_ref().map(|m| m.base_color_texture.is_some()).unwrap_or(false);
+                let use_tex = e.texture.is_some()
+                    || mat.as_ref().map(|m| m.base_color_texture.is_some()).unwrap_or(false);
 
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("PBR BG"), layout: &pbr_bgl,
@@ -1618,9 +1632,20 @@ impl Renderer {
         let view_proj = proj.jittered(jitter.0, jitter.1).multiply(&view_mat);
 
         let light_dir = Vec3::new(self.scene.light_dir[0], self.scene.light_dir[1], self.scene.light_dir[2]).normalize();
-        let light_pos = light_dir * 18.0;
+        // 阴影正交范围按场景尺寸自适应：固定 ±12 会截断大场景（城堡半径 18m+），
+        // 表现为地面上出现锯齿状阴影边界。地面自身不投影，排除出范围计算。
+        let mut extent = self.scene.camera_distance.max(10.0) * 0.8;
+        for e in &self.scene.entities {
+            if e.model.is_none() && e.shape == "plane" { continue; }
+            let reach = e.position.iter().map(|v| v.abs()).fold(0.0, f32::max)
+                + e.size * 0.5 * e.scale.iter().map(|v| v.abs()).fold(0.0, f32::max)
+                + 10.0; // glTF 模块局部几何偏移余量
+            extent = extent.max(reach);
+        }
+        extent = extent.clamp(10.0, 120.0);
+        let light_pos = light_dir * (extent * 2.0 + 10.0);
         let light_view = Mat4::look_at(light_pos, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-        let light_proj = Mat4::orthographic(-12.0, 12.0, -12.0, 12.0, 0.1, 60.0);
+        let light_proj = Mat4::orthographic(-extent, extent, -extent, extent, 0.1, extent * 4.0 + 40.0);
         let light_view_proj = light_proj.multiply(&light_view);
 
         // 每个 GPU mesh（primitive）一个 uniform slot：变换来自所属实体，材质因子来自 primitive

@@ -114,3 +114,13 @@ class TestLargeScene(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
         self.assertIn("45 submesh", r.stdout)
         self.assertTrue(out.stat().st_size > 10_000)
+
+    def test_fortress_ground_texture(self):
+        scene_path = ROOT / "scenes" / "fortress.json"
+        if not scene_path.exists():
+            self.skipTest("未生成城堡场景")
+        scene = json.loads(scene_path.read_text(encoding="utf-8"))
+        ground = next(e for e in scene["entities"] if e["shape"] == "plane")
+        tex = ground.get("texture")
+        self.assertTrue(tex, "地面应带石砖贴图")
+        self.assertTrue((ROOT / tex).exists(), f"贴图不存在: {tex}")

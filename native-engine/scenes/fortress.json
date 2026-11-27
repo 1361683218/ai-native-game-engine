@@ -1,165 +1,293 @@
 {
   "name": "fortress",
-  "description": "环形城堡：22 个 CC0 建筑模块用 primitive 重摆位拼成可漫游大场景",
+  "description": "闭合八边形城堡：22 个 CC0 建筑模块重新摆位，可低机位漫游",
   "camera": {
-    "distance": 72.0,
-    "height": 22.0,
+    "distance": 62.0,
+    "height": 26.0,
     "target_y": 4.0,
     "fov": 52.0,
     "yaw": 35.0,
     "orbit_speed": 0.0,
-    "path_duration": 6.0,
+    "path_duration": 8.0,
     "path": [
       {
         "t": 0.0,
-        "yaw": -20.0,
-        "distance": 82.0,
-        "height": 28.0,
+        "yaw": -30.0,
+        "distance": 56.0,
+        "height": 24.0,
         "target_y": 5.0,
         "fov": 54.0,
         "easing": "cubic"
       },
       {
-        "t": 0.5,
-        "yaw": 35.0,
-        "distance": 66.0,
-        "height": 18.0,
+        "t": 0.35,
+        "yaw": 20.0,
+        "distance": 40.0,
+        "height": 12.0,
         "target_y": 4.0,
         "fov": 50.0,
         "easing": "cubic"
       },
       {
+        "t": 0.7,
+        "yaw": 85.0,
+        "distance": 21.0,
+        "height": 5.0,
+        "target_y": 3.5,
+        "fov": 48.0,
+        "easing": "cubic"
+      },
+      {
         "t": 1.0,
-        "yaw": 95.0,
-        "distance": 48.0,
-        "height": 10.0,
-        "target_y": 3.0,
-        "fov": 46.0,
+        "yaw": 150.0,
+        "distance": 11.0,
+        "height": 2.6,
+        "target_y": 3.2,
+        "fov": 52.0,
         "easing": "smooth"
       }
     ]
   },
   "light": {
     "direction": [
-      -0.55,
-      0.42,
-      0.72
+      -0.35,
+      0.82,
+      0.45
     ],
     "color": [
       1.0,
-      0.78,
-      0.52
+      0.79,
+      0.58
     ],
-    "intensity": 4.2,
-    "sun_disc": 3.0
+    "intensity": 3.6,
+    "sun_disc": 3.2
   },
   "fog": {
     "color": [
-      0.62,
-      0.58,
-      0.55
-    ],
-    "density": 0.004,
-    "height_falloff": 0.04
-  },
-  "post": {
-    "bloom_threshold": 1.4,
-    "bloom_intensity": 0.5,
-    "exposure": 1.25,
-    "auto_exposure": false,
-    "fog_density": 0.005,
-    "fog_start": 35.0,
-    "fog_max_distance": 180.0,
-    "fog_steps": 16,
-    "fog_inscatter": 1.0,
-    "fog_scatter_g": 0.6,
-    "fog_color": [
-      0.55,
-      0.52,
-      0.58
-    ],
-    "sky_horizon": [
       0.36,
       0.28,
       0.3
     ],
+    "density": 0.0035,
+    "height_falloff": 0.05,
+    "scatter_g": 0.7,
+    "inscatter": 0.9,
+    "start": 40.0,
+    "max_distance": 150.0,
+    "steps": 16
+  },
+  "post": {
+    "bloom_threshold": 1.5,
+    "bloom_intensity": 0.45,
+    "exposure": 1.18,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.34,
+      0.24,
+      0.26
+    ],
     "sky_zenith": [
-      0.09,
-      0.11,
-      0.22
+      0.06,
+      0.08,
+      0.18
     ],
     "ambient_sky": [
-      0.3,
-      0.32,
-      0.42
+      0.34,
+      0.37,
+      0.48
     ],
     "ambient_ground": [
-      0.16,
-      0.14,
-      0.12
+      0.2,
+      0.18,
+      0.16
     ],
     "dof_enabled": false
   },
   "lights": [
     {
       "position": [
-        -8.0,
-        6.0,
-        14.0
+        12.0,
+        7.0,
+        0.0
       ],
-      "radius": 22.0,
+      "radius": 26.0,
       "color": [
         1.0,
-        0.65,
-        0.35
+        0.62,
+        0.32
       ],
-      "intensity": 6.0
+      "intensity": 7.0
     },
     {
       "position": [
-        9.0,
-        5.0,
+        -10.0,
+        6.0,
         -12.0
       ],
-      "radius": 20.0,
+      "radius": 22.0,
       "color": [
-        0.4,
-        0.65,
+        0.42,
+        0.64,
         1.0
       ],
-      "intensity": 4.0
+      "intensity": 5.0
     }
   ],
   "entities": [
     {
       "id": "ground",
       "shape": "plane",
-      "size": 90.0,
+      "size": 130.0,
       "position": [
         0.0,
         -0.5,
         0.0
       ],
       "color": [
-        0.18,
-        0.2,
-        0.17
+        0.42,
+        0.4,
+        0.37
       ],
       "metallic": 0.0,
       "roughness": 0.92,
       "emissive": 0.0,
+      "spin": 0.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "gate_0_24",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 24,
+      "ignore_node_transform": true,
+      "position": [
+        16.3586,
+        -3.9146,
+        0.0003
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_straight_01_0",
+      "id": "gate_0_25",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 25,
+      "ignore_node_transform": true,
+      "position": [
+        16.3586,
+        -3.9146,
+        0.0003
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "gate_1_24",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 24,
+      "ignore_node_transform": true,
+      "position": [
+        16.3586,
+        -3.9146,
+        -7.4097
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "gate_1_25",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 25,
+      "ignore_node_transform": true,
+      "position": [
+        16.3586,
+        -3.9146,
+        -7.4097
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_1_4",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 4,
       "ignore_node_transform": true,
       "position": [
-        23.69475392997265,
-        -5.8340665102005005,
-        -7.281375885009766
+        15.9637,
+        -5.8341,
+        5.6663
       ],
       "scale": [
         1.0,
@@ -168,7 +296,7 @@
       ],
       "rotation": [
         0.0,
-        -0.0,
+        -45.0,
         0.0
       ],
       "color": [
@@ -182,15 +310,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_straight_01_1",
+      "id": "wall_1_5",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 5,
       "ignore_node_transform": true,
       "position": [
-        23.69475392997265,
-        -5.8340665102005005,
-        -7.281375885009766
+        15.9637,
+        -5.8341,
+        5.6663
       ],
       "scale": [
         1.0,
@@ -199,7 +327,7 @@
       ],
       "rotation": [
         0.0,
-        -0.0,
+        -45.0,
         0.0
       ],
       "color": [
@@ -213,15 +341,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_straight_01_0",
+      "id": "wall_2_12",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 12,
       "ignore_node_transform": true,
       "position": [
-        21.023503228263102,
-        -5.6768625973491,
-        5.59043604700822
+        7.4096,
+        -5.6769,
+        16.1068
       ],
       "scale": [
         1.0,
@@ -230,7 +358,7 @@
       ],
       "rotation": [
         0.0,
-        -29.999999999999996,
+        -90.0,
         0.0
       ],
       "color": [
@@ -244,108 +372,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_straight_01_1",
+      "id": "wall_2_13",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 13,
       "ignore_node_transform": true,
       "position": [
-        21.023503228263102,
-        -5.6768625973491,
-        5.59043604700822
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -29.999999999999996,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thin_straight_02_0",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 18,
-      "ignore_node_transform": true,
-      "position": [
-        11.665888915838739,
-        -4.473046839237213,
-        15.106960563534308
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -59.99999999999999,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thin_straight_02_1",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 19,
-      "ignore_node_transform": true,
-      "position": [
-        11.665888915838739,
-        -4.473046839237213,
-        15.106960563534308
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -59.99999999999999,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thin_straight_04_0",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 20,
-      "ignore_node_transform": true,
-      "position": [
-        -1.4919931318151962,
-        -5.6768625973491,
-        22.295286959015026
+        7.4096,
+        -5.6769,
+        16.1068
       ],
       "scale": [
         1.0,
@@ -368,170 +403,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_straight_04_1",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 21,
-      "ignore_node_transform": true,
-      "position": [
-        -1.4919931318151962,
-        -5.6768625973491,
-        22.295286959015026
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -90.0,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thin_straight_03_0",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 28,
-      "ignore_node_transform": true,
-      "position": [
-        -14.493256064831018,
-        -5.473892569425516,
-        18.811947457512296
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -119.99999999999999,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thin_straight_03_1",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 29,
-      "ignore_node_transform": true,
-      "position": [
-        -14.493256064831018,
-        -5.473892569425516,
-        18.811947457512296
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -119.99999999999999,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_stairs_straight_01_0",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 35,
-      "ignore_node_transform": true,
-      "position": [
-        -24.285973834284317,
-        -3.6593292951583862,
-        5.590299606323227
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -150.0,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_stairs_straight_01_1",
-      "shape": "cube",
-      "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 36,
-      "ignore_node_transform": true,
-      "position": [
-        -24.285973834284317,
-        -3.6593292951583862,
-        5.590299606323227
-      ],
-      "scale": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "rotation": [
-        0.0,
-        -150.0,
-        0.0
-      ],
-      "color": [
-        1.0,
-        1.0,
-        1.0
-      ],
-      "metallic": 0.0,
-      "roughness": 1.0,
-      "emissive": 0.0,
-      "spin": 0.0
-    },
-    {
-      "id": "modular_fort_01_wall_thick_straight_02_0",
+      "id": "wall_3_39",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 39,
       "ignore_node_transform": true,
       "position": [
-        -28.160074941813946,
-        -4.580690383911133,
-        -7.281375885009762
+        -5.769,
+        -4.5807,
+        16.0664
       ],
       "scale": [
         1.0,
@@ -540,7 +420,7 @@
       ],
       "rotation": [
         0.0,
-        -180.0,
+        -135.0,
         0.0
       ],
       "color": [
@@ -554,15 +434,46 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_straight_02_1",
+      "id": "wall_3_40",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 40,
       "ignore_node_transform": true,
       "position": [
-        -28.160074941813946,
-        -4.580690383911133,
-        -7.281375885009762
+        -5.769,
+        -4.5807,
+        16.0664
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -135.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_4_18",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 18,
+      "ignore_node_transform": true,
+      "position": [
+        -16.2659,
+        -4.473,
+        7.4097
       ],
       "scale": [
         1.0,
@@ -585,15 +496,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_corner_02_0",
+      "id": "wall_4_19",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 0,
+      "primitive": 19,
       "ignore_node_transform": true,
       "position": [
-        -26.053338910636093,
-        -5.673677444458008,
-        -15.858679018798288
+        -16.2659,
+        -4.473,
+        7.4097
       ],
       "scale": [
         1.0,
@@ -602,7 +513,7 @@
       ],
       "rotation": [
         0.0,
-        -210.00000000000003,
+        -180.0,
         0.0
       ],
       "color": [
@@ -616,15 +527,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_corner_02_1",
+      "id": "wall_5_30",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 1,
+      "primitive": 30,
       "ignore_node_transform": true,
       "position": [
-        -26.053338910636093,
-        -5.673677444458008,
-        -15.858679018798288
+        -16.4591,
+        -4.4587,
+        -6.1618
       ],
       "scale": [
         1.0,
@@ -633,7 +544,7 @@
       ],
       "rotation": [
         0.0,
-        -210.00000000000003,
+        -225.0,
         0.0
       ],
       "color": [
@@ -647,15 +558,201 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_corner_01_0",
+      "id": "wall_5_31",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 31,
+      "ignore_node_transform": true,
+      "position": [
+        -16.4591,
+        -4.4587,
+        -6.1618
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -225.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_5_32",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 32,
+      "ignore_node_transform": true,
+      "position": [
+        -16.4591,
+        -4.4587,
+        -6.1618
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -225.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_6_41",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 41,
+      "ignore_node_transform": true,
+      "position": [
+        -7.2813,
+        -5.4318,
+        -16.0374
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -270.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_6_42",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 42,
+      "ignore_node_transform": true,
+      "position": [
+        -7.2813,
+        -5.4318,
+        -16.0374
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -270.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_7_35",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 35,
+      "ignore_node_transform": true,
+      "position": [
+        5.9545,
+        -3.6593,
+        -16.4334
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -315.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "wall_7_36",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 36,
+      "ignore_node_transform": true,
+      "position": [
+        5.9545,
+        -3.6593,
+        -16.4334
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -315.0,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "corner_0_8",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 8,
       "ignore_node_transform": true,
       "position": [
-        -16.14069552719594,
-        -5.656869888305664,
-        -25.214607858066426
+        15.7308,
+        -5.6569,
+        3.5957
       ],
       "scale": [
         1.0,
@@ -664,7 +761,7 @@
       ],
       "rotation": [
         0.0,
-        -239.99999999999997,
+        -22.5,
         0.0
       ],
       "color": [
@@ -678,15 +775,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thick_corner_01_1",
+      "id": "corner_0_9",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 9,
       "ignore_node_transform": true,
       "position": [
-        -16.14069552719594,
-        -5.656869888305664,
-        -25.214607858066426
+        15.7308,
+        -5.6569,
+        3.5957
       ],
       "scale": [
         1.0,
@@ -695,7 +792,7 @@
       ],
       "rotation": [
         0.0,
-        -239.99999999999997,
+        -22.5,
         0.0
       ],
       "color": [
@@ -709,15 +806,77 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_01_0",
+      "id": "corner_1_0",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 0,
+      "ignore_node_transform": true,
+      "position": [
+        8.5778,
+        -5.6737,
+        13.2386
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -67.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "corner_1_1",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 1,
+      "ignore_node_transform": true,
+      "position": [
+        8.5778,
+        -5.6737,
+        13.2386
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -67.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "corner_2_14",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 14,
       "ignore_node_transform": true,
       "position": [
-        -2.2796690350849125,
-        -5.676845396254947,
-        -25.731223702430725
+        -6.6661,
+        -5.6768,
+        15.391
       ],
       "scale": [
         1.0,
@@ -726,7 +885,7 @@
       ],
       "rotation": [
         0.0,
-        -270.0,
+        -112.5,
         0.0
       ],
       "color": [
@@ -740,15 +899,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_01_1",
+      "id": "corner_2_15",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 15,
       "ignore_node_transform": true,
       "position": [
-        -2.2796690350849125,
-        -5.676845396254947,
-        -25.731223702430725
+        -6.6661,
+        -5.6768,
+        15.391
       ],
       "scale": [
         1.0,
@@ -757,7 +916,7 @@
       ],
       "rotation": [
         0.0,
-        -270.0,
+        -112.5,
         0.0
       ],
       "color": [
@@ -771,15 +930,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_02_0",
+      "id": "corner_3_16",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 16,
       "ignore_node_transform": true,
       "position": [
-        10.11116491115979,
-        -5.676993811582236,
-        -24.963503311535582
+        -13.9947,
+        -5.677,
+        8.4452
       ],
       "scale": [
         1.0,
@@ -788,7 +947,7 @@
       ],
       "rotation": [
         0.0,
-        -300.0,
+        -157.5,
         0.0
       ],
       "color": [
@@ -802,15 +961,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_02_1",
+      "id": "corner_3_17",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 17,
       "ignore_node_transform": true,
       "position": [
-        10.11116491115979,
-        -5.676993811582236,
-        -24.963503311535582
+        -13.9947,
+        -5.677,
+        8.4452
       ],
       "scale": [
         1.0,
@@ -819,7 +978,7 @@
       ],
       "rotation": [
         0.0,
-        -300.0,
+        -157.5,
         0.0
       ],
       "color": [
@@ -833,15 +992,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_03_0",
+      "id": "corner_4_26",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 26,
       "ignore_node_transform": true,
       "position": [
-        19.484259052584008,
-        -5.676864147186279,
-        -10.285758612446442
+        -13.7597,
+        -5.6769,
+        -8.6373
       ],
       "scale": [
         1.0,
@@ -850,7 +1009,7 @@
       ],
       "rotation": [
         0.0,
-        -330.0,
+        -202.5,
         0.0
       ],
       "color": [
@@ -864,15 +1023,15 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_wall_thin_corner_03_1",
+      "id": "corner_4_27",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 27,
       "ignore_node_transform": true,
       "position": [
-        19.484259052584008,
-        -5.676864147186279,
-        -10.285758612446442
+        -13.7597,
+        -5.6769,
+        -8.6373
       ],
       "scale": [
         1.0,
@@ -881,7 +1040,7 @@
       ],
       "rotation": [
         0.0,
-        -330.0,
+        -202.5,
         0.0
       ],
       "color": [
@@ -895,24 +1054,24 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_tower_round_0",
+      "id": "corner_5_33",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 2,
+      "primitive": 33,
       "ignore_node_transform": true,
       "position": [
-        22.62783196550645,
-        -9.51304280757904,
-        22.62674775701798
+        -6.4839,
+        -5.5349,
+        -13.7757
       ],
       "scale": [
-        0.8,
-        0.8,
-        0.8
+        1.0,
+        1.0,
+        1.0
       ],
       "rotation": [
         0.0,
-        0.0,
+        -247.5,
         0.0
       ],
       "color": [
@@ -926,24 +1085,24 @@
       "spin": 0.0
     },
     {
-      "id": "modular_fort_01_tower_round_1",
+      "id": "corner_5_34",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 3,
+      "primitive": 34,
       "ignore_node_transform": true,
       "position": [
-        22.62783196550645,
-        -9.51304280757904,
-        22.62674775701798
+        -6.4839,
+        -5.5349,
+        -13.7757
       ],
       "scale": [
-        0.8,
-        0.8,
-        0.8
+        1.0,
+        1.0,
+        1.0
       ],
       "rotation": [
         0.0,
-        0.0,
+        -247.5,
         0.0
       ],
       "color": [
@@ -957,15 +1116,15 @@
       "spin": 0.0
     },
     {
-      "id": "plaza_modular_fort_01_wall_thick_end_02_0",
+      "id": "corner_6_37",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 6,
+      "primitive": 37,
       "ignore_node_transform": true,
       "position": [
-        -2.3052460700273514,
-        -5.656885504722595,
-        3.5753612518310547
+        5.4708,
+        -5.307,
+        -16.8461
       ],
       "scale": [
         1.0,
@@ -974,7 +1133,7 @@
       ],
       "rotation": [
         0.0,
-        0.0,
+        -292.5,
         0.0
       ],
       "color": [
@@ -988,15 +1147,46 @@
       "spin": 0.0
     },
     {
-      "id": "plaza_modular_fort_01_wall_thick_thin_transition_01_0",
+      "id": "corner_6_38",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 38,
+      "ignore_node_transform": true,
+      "position": [
+        5.4708,
+        -5.307,
+        -16.8461
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        -292.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "corner_7_10",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
       "primitive": 10,
       "ignore_node_transform": true,
       "position": [
-        -2.304145530942897,
-        -5.667237877845763,
-        4.2217340980615035
+        14.7907,
+        -5.6672,
+        -8.0513
       ],
       "scale": [
         1.0,
@@ -1005,7 +1195,7 @@
       ],
       "rotation": [
         0.0,
-        0.0,
+        -337.5,
         0.0
       ],
       "color": [
@@ -1019,15 +1209,15 @@
       "spin": 0.0
     },
     {
-      "id": "plaza_modular_fort_01_wall_thick_end_01_0",
+      "id": "corner_7_11",
       "shape": "cube",
       "model": "assets/models/FortModule/FortModule.gltf",
-      "primitive": 22,
+      "primitive": 11,
       "ignore_node_transform": true,
       "position": [
-        -2.3052460700273514,
-        -5.473892450332642,
-        3.5753612518310547
+        14.7907,
+        -5.6672,
+        -8.0513
       ],
       "scale": [
         1.0,
@@ -1036,7 +1226,255 @@
       ],
       "rotation": [
         0.0,
+        -337.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_0_2",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 2,
+      "ignore_node_transform": true,
+      "position": [
+        19.4482,
+        -5.8981,
+        8.0552
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
         0.0,
+        -22.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_0_3",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 3,
+      "ignore_node_transform": true,
+      "position": [
+        19.4482,
+        -5.8981,
+        8.0552
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -22.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_1_2",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 2,
+      "ignore_node_transform": true,
+      "position": [
+        -8.0552,
+        -5.8981,
+        19.4482
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -112.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_1_3",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 3,
+      "ignore_node_transform": true,
+      "position": [
+        -8.0552,
+        -5.8981,
+        19.4482
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -112.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_2_2",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 2,
+      "ignore_node_transform": true,
+      "position": [
+        -19.4482,
+        -5.8981,
+        -8.0552
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -202.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_2_3",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 3,
+      "ignore_node_transform": true,
+      "position": [
+        -19.4482,
+        -5.8981,
+        -8.0552
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -202.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_3_2",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 2,
+      "ignore_node_transform": true,
+      "position": [
+        8.0552,
+        -5.8981,
+        -19.4482
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -292.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 1.0,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "tower_3_3",
+      "shape": "cube",
+      "model": "assets/models/FortModule/FortModule.gltf",
+      "primitive": 3,
+      "ignore_node_transform": true,
+      "position": [
+        8.0552,
+        -5.8981,
+        -19.4482
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ],
+      "rotation": [
+        0.0,
+        -292.5,
         0.0
       ],
       "color": [

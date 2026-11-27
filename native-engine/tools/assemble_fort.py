@@ -1,12 +1,17 @@
-"""把 Poly Haven 的散落式堡垒模块拼装成环形城墙场景。
+"""把 Poly Haven 的散落式堡垒模块拼装成闭合八边形城堡。
 
-用法：python3 tools/assemble_fort.py [--radius 26] [--name fortress]
+用法：python3 tools/assemble_fort.py [--radius 17.6] [--name fortress]
 输出：scenes/<name>.json
 
-原理：FortModule 资产在 glTF 里是"模块展示布局"（22 个组件散布在 50x50 米），
-每个组件由 1-3 个 primitive 组成。这里按 glTF 节点顺序读出每个组件的 primitive
-索引与几何中心，再用场景实体的 primitive / ignore_node_transform 字段把它们
-重新摆到环形城墙上——AI 不改 Rust 代码就能拼装大场景。
+FortModule 资产在 glTF 里是"模块展示布局"（22 个组件散布在 50x50 米），
+每个组件 1-3 个 primitive。这里按类型把墙段 / 转角 / 塔楼重新摆位：
+
+  八边形边长 = 2 * R * tan(pi/8)，R=17.6 时边长 14.58m
+  ≈ 资产墙段实长 14.56m → 墙段首尾相接，无缺口。
+
+关键坑：实体旋转后，几何中心的补偿必须同步旋转：
+  pos = target - Ry(yaw) * center
+早期版本直接用 target - center，墙段旋转后整体偏移，接缝永远对不上。
 """
 from __future__ import annotations
 
@@ -25,7 +30,7 @@ GLTF_PATH = ROOT / MODEL_PATH
 
 
 def module_groups() -> list[dict]:
-    """从 glTF 读出 (name, primitive indices, 几何中心) 分组。"""
+    """从 glTF 读出 (name, primitive indices, 几何中心, 包围盒尺寸) 分组。"""
     d = json.loads(GLTF_PATH.read_text(encoding="utf-8"))
     groups: list[dict] = []
     sub = 0
@@ -35,12 +40,15 @@ def module_groups() -> list[dict]:
             continue
         prims = d["meshes"][mi]["primitives"]
         inds = []
+        lo = [1e9] * 3
+        hi = [-1e9] * 3
         center = [0.0, 0.0, 0.0]
         for p in prims:
             acc = d["accessors"][p["attributes"]["POSITION"]]
-            lo, hi = acc["min"], acc["max"]
             for j in range(3):
-                center[j] += (lo[j] + hi[j]) / 2
+                lo[j] = min(lo[j], acc["min"][j])
+                hi[j] = max(hi[j], acc["max"][j])
+                center[j] += (acc["min"][j] + acc["max"][j]) / 2
             inds.append(sub)
             sub += 1
         n = len(prims)
@@ -49,110 +57,130 @@ def module_groups() -> list[dict]:
             "mesh": mi,
             "primitives": inds,
             "center": [c / n for c in center],
+            "size": [hi[j] - lo[j] for j in range(3)],
         })
     return groups
 
 
-def build(radius: float = 26.0, name: str = "fortress") -> dict:
+def place(scene: dict, g: dict, target: list[float], yaw_deg: float,
+          scale: float = 1.0, eid: str | None = None, prims: list[int] | None = None) -> None:
+    """把一个模块放到 target，几何中心按旋转后的位置反向补偿。"""
+    # Ry(yaw) * center：列主序 rotate_y 为 (c*x + s*z, y, -s*x + c*z)
+    a = math.radians(yaw_deg)
+    c, s = math.cos(a), math.sin(a)
+    cx, cy, cz = g["center"]
+    rc = [cx * c + cz * s, cy, -cx * s + cz * c]
+    pos = [target[j] - rc[j] * scale for j in range(3)]
+    for pi in (prims if prims is not None else g["primitives"]):
+        scene["entities"].append({
+            "id": f"{eid or g['name']}_{pi}", "shape": "cube", "model": MODEL_PATH,
+            "primitive": pi, "ignore_node_transform": True,
+            "position": [round(v, 4) for v in pos],
+            "scale": [scale, scale, scale], "rotation": [0.0, yaw_deg, 0.0],
+            "color": [1.0, 1.0, 1.0], "metallic": 0.0, "roughness": 1.0,
+            "emissive": 0.0, "spin": 0.0,
+        })
+
+
+def build(radius: float = 17.6, name: str = "fortress") -> dict:
     groups = module_groups()
+    by_name = {g["name"].replace("modular_fort_01_", ""): g for g in groups}
     scene = blank_scene(name, "sunset")
-    scene["description"] = "环形城堡：22 个 CC0 建筑模块用 primitive 重摆位拼成可漫游大场景"
-    # 大场地 + 黄昏侧光
-    scene["entities"][0]["size"] = 90.0
-    scene["entities"][0]["color"] = [0.18, 0.20, 0.17]
+    scene["description"] = "闭合八边形城堡：22 个 CC0 建筑模块重新摆位，可低机位漫游"
+    scene["entities"][0]["size"] = 130.0
+    scene["entities"][0]["color"] = [0.42, 0.40, 0.37]
+    # 复用堡垒墙砖贴图做内场石砖地（每 4m 一块，UV 在 plane 里按尺寸重复）
+    scene["entities"][0]["texture"] = (
+        "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    )
     scene["light"] = {
-        "direction": [-0.55, 0.42, 0.72], "color": [1.0, 0.78, 0.52],
-        "intensity": 4.2, "sun_disc": 3.0,
+        "direction": [-0.35, 0.82, 0.45], "color": [1.0, 0.79, 0.58],
+        "intensity": 3.6, "sun_disc": 3.2,
     }
-    scene["fog"] = {"color": [0.62, 0.58, 0.55], "density": 0.004, "height_falloff": 0.04}
+    # 注意：雾参数必须从 scene.fog 读；写进 post 会被 scene.rs 忽略
+    scene["fog"] = {
+        "color": [0.36, 0.28, 0.30], "density": 0.0035, "height_falloff": 0.05,
+        "scatter_g": 0.7, "inscatter": 0.9, "start": 40.0,
+        "max_distance": 150.0, "steps": 16,
+    }
     scene["post"].update({
-        "auto_exposure": False, "exposure": 1.25, "bloom_threshold": 1.4,
-        "bloom_intensity": 0.5, "fog_density": 0.005, "fog_start": 35.0,
-        "fog_max_distance": 180.0, "fog_steps": 16, "fog_inscatter": 1.0,
-        "fog_scatter_g": 0.6, "fog_color": [0.55, 0.52, 0.58],
-        "sky_horizon": [0.36, 0.28, 0.30], "sky_zenith": [0.09, 0.11, 0.22],
-        "ambient_sky": [0.30, 0.32, 0.42], "ambient_ground": [0.16, 0.14, 0.12],
+        "auto_exposure": False, "exposure": 1.18, "bloom_threshold": 1.5,
+        "bloom_intensity": 0.45,
+        "sky_horizon": [0.34, 0.24, 0.26], "sky_zenith": [0.06, 0.08, 0.18],
+        "ambient_sky": [0.34, 0.37, 0.48], "ambient_ground": [0.20, 0.18, 0.16],
         "dof_enabled": False,
     })
+
+    # 八边形：边中点角度 i*45°，顶点角度 i*45°+22.5°
+    # 墙段长边沿局部 Z；切线方向 (-sin φ, cos φ) 对应绕 Y 轴 -φ
+    r_edge = radius
+    r_corner = radius / math.cos(math.pi / 8)
     scene["camera"] = {
-        "distance": 72.0, "height": 22.0, "target_y": 4.0,
+        "distance": 62.0, "height": 26.0, "target_y": 4.0,
         "fov": 52.0, "yaw": 35.0, "orbit_speed": 0.0,
-        "path_duration": 6.0,
+        "path_duration": 8.0,
         "path": [
-            {"t": 0.0, "yaw": -20.0, "distance": 82.0, "height": 28.0, "target_y": 5.0, "fov": 54.0, "easing": "cubic"},
-            {"t": 0.5, "yaw": 35.0, "distance": 66.0, "height": 18.0, "target_y": 4.0, "fov": 50.0, "easing": "cubic"},
-            {"t": 1.0, "yaw": 95.0, "distance": 48.0, "height": 10.0, "target_y": 3.0, "fov": 46.0, "easing": "smooth"},
+            {"t": 0.0, "yaw": -30.0, "distance": 56.0, "height": 24.0, "target_y": 5.0, "fov": 54.0, "easing": "cubic"},
+            {"t": 0.35, "yaw": 20.0, "distance": 40.0, "height": 12.0, "target_y": 4.0, "fov": 50.0, "easing": "cubic"},
+            {"t": 0.7, "yaw": 85.0, "distance": 21.0, "height": 5.0, "target_y": 3.5, "fov": 48.0, "easing": "cubic"},
+            {"t": 1.0, "yaw": 150.0, "distance": 11.0, "height": 2.6, "target_y": 3.2, "fov": 52.0, "easing": "smooth"},
         ],
     }
 
-    # 组件分类：塔楼 / 直墙 / 转角 / 门 / 台阶步道
-    towers = [g for g in groups if "tower" in g["name"]]
-    gates = [g for g in groups if "gate" in g["name"]]
-    walls = [g for g in groups if "straight" in g["name"] and "walkway" not in g["name"]]
-    corners = [g for g in groups if "corner" in g["name"] and "walkway" not in g["name"]]
-    others = [g for g in groups if g not in towers + gates + walls + corners]
+    # 七段完整墙 + 一条门（两扇半门拼成），按边中点排布
+    wall_names = [
+        "wall_thick_straight_01", "wall_thin_straight_01",
+        "wall_thick_straight_02", "wall_thin_straight_02",
+        "wall_walkway_straight_01", "wall_walkway_straight_02",
+        "wall_stairs_straight_01",
+    ]
+    gate = by_name["wall_thin_gate_01"]
+    for edge in range(8):
+        phi = math.radians(edge * 45.0)
+        tx, tz = math.cos(phi) * r_edge, math.sin(phi) * r_edge
+        yaw = -edge * 45.0
+        if edge == 0:
+            # 主入口：两扇半门沿切线各占 7.41m，拼成 14.82m 边
+            for k, offset in enumerate((3.705, -3.705)):
+                ox, oz = -math.sin(phi) * offset, math.cos(phi) * offset
+                place(scene, gate, [tx + ox, 0.0, tz + oz], yaw,
+                      eid=f"gate_{k}")
+        else:
+            g = by_name[wall_names[(edge - 1) % len(wall_names)]]
+            place(scene, g, [tx, 0.0, tz], yaw, eid=f"wall_{edge}")
 
-    # 环形城墙：12 个方位，每处放直墙/转角/门
-    ring = walls + corners + gates
-    used = 0
-    for i, g in enumerate(ring):
-        if used >= 12:
-            break
-        ang = (i / min(len(ring), 12)) * math.tau
-        x, z = math.cos(ang) * radius, math.sin(ang) * radius
-        # 墙段长边沿局部 Z；环形切线方向 = (-sin, cos)，对应绕 Y 轴 -ang 度
-        yaw_deg = math.degrees(ang)
-        for pi, prim in enumerate(g["primitives"]):
-            eid = f"{g['name']}_{pi}"
-            # 几何中心补偿：ignore_node_transform 后几何留在局部坐标，减去中心让它绕原点
-            cx, cy, cz = g["center"]
-            scene["entities"].append({
-                "id": eid, "shape": "cube", "model": MODEL_PATH,
-                "primitive": prim, "ignore_node_transform": True,
-                "position": [x - cx, -cy, z - cz],
-                "scale": [1.0, 1.0, 1.0], "rotation": [0.0, -yaw_deg, 0.0],
-                "color": [1.0, 1.0, 1.0], "metallic": 0.0, "roughness": 1.0,
-                "emissive": 0.0, "spin": 0.0,
-            })
-        used += 1
+    # 八个顶点放转角模块（含一个过渡模块），让墙段首尾闭合
+    corner_names = [
+        "wall_thick_corner_01", "wall_thick_corner_02",
+        "wall_thin_corner_01", "wall_thin_corner_02",
+        "wall_thin_corner_03", "wall_walkway_corner_01",
+        "wall_walkway_corner_02", "wall_thick_thin_transition_01",
+    ]
+    for i, cname in enumerate(corner_names):
+        theta = math.radians(22.5 + i * 45.0)
+        tx, tz = math.cos(theta) * r_corner, math.sin(theta) * r_corner
+        place(scene, by_name[cname], [tx, 0.0, tz], -(22.5 + i * 45.0),
+              eid=f"corner_{i}")
 
-    # 四座塔楼放在环外四角
-    for i, g in enumerate(towers):
-        ang = (i / max(len(towers), 1)) * math.tau + math.pi / 4
-        x, z = math.cos(ang) * (radius + 6), math.sin(ang) * (radius + 6)
-        cx, cy, cz = g["center"]
-        for pi, prim in enumerate(g["primitives"]):
-            scene["entities"].append({
-                "id": f"{g['name']}_{pi}", "shape": "cube", "model": MODEL_PATH,
-                "primitive": prim, "ignore_node_transform": True,
-                "position": [x - cx, -cy, z - cz], "scale": [0.8, 0.8, 0.8],
-                "rotation": [0.0, -i * 37.0, 0.0],
-                "color": [1.0, 1.0, 1.0], "metallic": 0.0, "roughness": 1.0,
-                "emissive": 0.0, "spin": 0.0,
-            })
-
-    # 入口广场：台阶 + 步道放中心（跟随主门方位）
-    for k, g in enumerate(others[:3]):
-        cx, cy, cz = g["center"]
-        for pi, prim in enumerate(g["primitives"][:1]):
-            scene["entities"].append({
-                "id": f"plaza_{g['name']}_{pi}", "shape": "cube", "model": MODEL_PATH,
-                "primitive": prim, "ignore_node_transform": True,
-                "position": [-cx, -cy, 6 - cz], "scale": [1.0, 1.0, 1.0],
-                "rotation": [0.0, 0.0, 0.0], "color": [1.0, 1.0, 1.0],
-                "metallic": 0.0, "roughness": 1.0, "emissive": 0.0, "spin": 0.0,
-            })
+    # 四座圆塔放在交替顶点外缘，缩放 0.62 避免压过城墙
+    tower = by_name["tower_round"]
+    for i, idx in enumerate((0, 2, 4, 6)):
+        theta = math.radians(22.5 + idx * 45.0)
+        rt = r_corner + 2.0
+        tx, tz = math.cos(theta) * rt, math.sin(theta) * rt
+        place(scene, tower, [tx, 0.0, tz], -(22.5 + idx * 45.0),
+              scale=0.62, eid=f"tower_{i}")
 
     scene["lights"] = [
-        new_light([-8, 6, 14], [1.0, 0.65, 0.35], 22.0, 6.0),
-        new_light([9, 5, -12], [0.4, 0.65, 1.0], 20.0, 4.0),
+        new_light([12, 7, 0], [1.0, 0.62, 0.32], 26.0, 7.0),
+        new_light([-10, 6, -12], [0.42, 0.64, 1.0], 22.0, 5.0),
     ]
     return scene
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--radius", type=float, default=26.0)
+    ap.add_argument("--radius", type=float, default=17.6)
     ap.add_argument("--name", default="fortress")
     args = ap.parse_args()
     scene = build(args.radius, args.name)

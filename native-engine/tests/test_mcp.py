@@ -110,7 +110,7 @@ class TestTools(unittest.TestCase):
         self.assertIn("post.sky_horizon", r["scene_fields"])
         self.assertIn("damaged-helmet", [m["name"] for m in r["models"]])
         self.assertIn("scifi-helmet", [m["name"] for m in r["models"]])
-        self.assertEqual(r["max_entities"], 32)
+        self.assertEqual(r["max_entities"], 96)
         self.assertTrue(r["workflow"], "应给 AI 工作流引导")
         self.assertIn("camera_recipes", r)
         self.assertIn("camera.distance", r["camera_recipes"]["model_closeup"])
@@ -189,11 +189,11 @@ class TestTools(unittest.TestCase):
 
     def test_entity_cap(self):
         requests = [req(1, "new_scene", {"name": "cap"})]
-        for i in range(32):  # 已有 ground，加 32 个 → 超过上限 32
+        for i in range(96):  # 已有 ground，加 96 个 → 超过上限 96
             requests.append(req(2 + i, "add_entity", {"id": f"e{i}", "shape": "cube"}))
         results = [tool_result(r) for r in run_requests(requests)]
-        self.assertTrue(results[-1]["ok"] is False, "第 33 个实体应被拒绝")
-        self.assertTrue(all(r["ok"] for r in results[:-1]), "前 32 个实体应成功")
+        self.assertTrue(results[-1]["ok"] is False, "第 97 个实体应被拒绝")
+        self.assertTrue(all(r["ok"] for r in results[:-1]), "前 96 个实体应成功")
 
 
 class TestRenderClosedLoop(unittest.TestCase):
