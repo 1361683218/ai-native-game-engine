@@ -3,6 +3,7 @@
 验证 AI 通过结构化工具完成闭环：
   查能力 → 建场景 → 加实体 → 校验 → 渲染（像素诊断）→ 状态回溯
 """
+import base64
 import json
 import subprocess
 import sys
@@ -11,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "tools" / "mcp_server.py"
+sys.path.insert(0, str(ROOT / "tools"))
+from mcp_server import diagnose  # noqa: E402
 
 
 def run_requests(requests: list[dict]) -> list[dict]:
@@ -60,6 +63,10 @@ class TestTools(unittest.TestCase):
         self.assertIn("fog.density", r["scene_fields"])
         self.assertIn("damaged-helmet", r["models"])
         self.assertEqual(r["max_entities"], 8)
+        self.assertTrue(r["workflow"], "应给 AI 工作流引导")
+        self.assertIn("camera_recipes", r)
+        self.assertIn("camera.distance", r["camera_recipes"]["model_closeup"])
+        self.assertEqual(len(r["diagnosis_fields"]), 4)
 
     def test_scene_build_flow(self):
         """从零建场景 → 加实体 → 校验 → 状态回溯。"""
@@ -122,8 +129,8 @@ class TestTools(unittest.TestCase):
 
 
 class TestRenderClosedLoop(unittest.TestCase):
-    def test_render_returns_pixel_diagnostics(self):
-        """render 工具必须返回可判定的像素统计，这是 AI 自测的关键。"""
+    def test_render_returns_composition_diagnostics(self):
+        """render 必须返回构图级统计 + 可执行建议，这是 AI 自测的关键。"""
         results = [tool_result(r) for r in run_requests([
             req(1, "new_scene", {"name": "render-test", "preset": "studio"}),
             req(2, "add_entity", {"id": "orb", "shape": "sphere", "position": [0, 1.2, 0],
@@ -133,12 +140,68 @@ class TestRenderClosedLoop(unittest.TestCase):
         r = results[2]
         self.assertTrue(r["ok"], r.get("error"))
         stats = r["stats"]
-        for key in ("avg_luma", "non_dark_ratio", "color_bins", "width", "height"):
+        for key in ("avg_luma", "non_dark_ratio", "color_bins", "width", "height",
+                    "grid_luma", "tone", "dominant"):
             self.assertIn(key, stats)
+        self.assertEqual(len(stats["grid_luma"]), 9, "应有 3x3 区域亮度")
+        self.assertEqual(len(stats["tone"]), 3, "应有 shadow/mid/highlight 占比")
+        self.assertLessEqual(len(stats["dominant"]), 4)
         self.assertGreater(stats["non_dark_ratio"], 0.5, "画面不应几乎全黑")
         self.assertGreater(stats["color_bins"], 3, "画面不应是纯色")
         self.assertTrue(Path(r["png"]).exists(), "PNG 未生成")
         self.assertTrue(r["diagnosis"], "应返回画面诊断")
+        self.assertIsInstance(r["suggestions"], list, "应返回可执行建议")
+
+    def test_render_returns_image_content(self):
+        """支持的 AI 客户端应能直接看到画面，而不只是数字。"""
+        resp = run_requests([
+            req(1, "new_scene", {"name": "img-test"}),
+            req(2, "render", {"name": "img-test"}),
+        ])[1]
+        content = resp["result"]["content"]
+        self.assertEqual(content[0]["type"], "text", "text 必须保持第一项，兼容老客户端")
+        self.assertEqual(len(content), 2)
+        img = content[1]
+        self.assertEqual(img["type"], "image")
+        self.assertEqual(img["mimeType"], "image/png")
+        data = base64.b64decode(img["data"])
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", "应是合法 PNG")
+        self.assertGreater(len(data), 10000, "图片内容不应为空")
+
+    def test_render_can_skip_image(self):
+        resp = run_requests([
+            req(1, "new_scene", {"name": "noimg-test"}),
+            req(2, "render", {"name": "noimg-test", "include_image": False}),
+        ])[1]
+        self.assertEqual(len(resp["result"]["content"]), 1, "无视觉客户端不应收到图片")
+
+    def test_state_exposes_last_diagnosis(self):
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "diag-state"}),
+            req(2, "render", {"name": "diag-state", "include_image": False}),
+            req(3, "scene_state"),
+        ])]
+        self.assertTrue(results[2]["ok"])
+        self.assertEqual(results[2]["last_diagnosis"]["name"], "diag-state")
+
+
+class TestDiagnosis(unittest.TestCase):
+    def test_detects_weak_subject(self):
+        """中心亮度与全图接近 → 主体不显著，应给相机建议。"""
+        d = diagnose({
+            "avg_luma": 166.0, "grid_luma": [171, 171, 171, 170, 163, 171, 171, 163, 171],
+            "tone": [0.03, 0.95, 0.02], "dominant": [{"rgb": [160, 160, 160], "ratio": 0.92}],
+            "color_bins": 22,
+        })
+        text = " ".join(d["problems"] + d["suggestions"])
+        self.assertIn("主体不显著", text)
+        self.assertIn("camera.distance", text, "建议应可执行")
+
+    def test_detects_black_and_overexposed(self):
+        black = diagnose({"avg_luma": 5, "grid_luma": [0] * 9, "tone": [1, 0, 0], "dominant": [], "color_bins": 1})
+        self.assertIn("全黑", " ".join(black["problems"]))
+        bright = diagnose({"avg_luma": 250, "grid_luma": [250] * 9, "tone": [0, 0, 1], "dominant": [], "color_bins": 30})
+        self.assertIn("过曝", " ".join(bright["problems"]))
 
 
 if __name__ == "__main__":

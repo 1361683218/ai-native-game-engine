@@ -36,3 +36,7 @@ engine-study/filament-src/
 
 # Native Engine MCP 工具生成的场景产物（测试时自动重建）
 native-engine/projects/
+
+# 验收截图 / 测试渲染产物：本地保留，不入库
+**/output/*.png
+web-engine/projects/*/final.png

@@ -3,13 +3,16 @@
 AI 通过这套工具"做完整个游戏"，全程不写一行 Rust：
   查能力 → 建场景 → 加实体/调光调雾 → 渲染截图自测 → 迭代 → 开窗口/打包 dmg
 
-闭环关键：render 工具调 Rust 离屏渲染，返回像素统计（亮度/非黑占比/色彩分箱），
-AI 能据此判定画面质量，而不是盲改。
+闭环关键：render 工具调 Rust 离屏渲染，同时返回
+  1) 画面本身（MCP image content，支持视觉的 AI 直接看）
+  2) 构图级诊断（3×3 区域亮度 / 色调分布 / 主色占比 + 可执行建议）
+让 AI 看到画面、判断问题、调参重渲染，而不是只靠三个数字盲猜。
 
 设计原则：AI 不写引擎代码，只调结构化工具。场景是数据，引擎是解释器。
 """
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import sys
@@ -34,13 +37,79 @@ RENDER_BIN = ROOT / "target" / "release" / "native-engine"
 # 当前活跃场景与渲染历史（server 生命周期内保持）
 _current: dict[str, Any] | None = None
 _history: list[dict[str, Any]] = []
+_last_diagnosis: dict[str, Any] | None = None
+
+# 给 AI 的引导：按场景类型直接抄相机参数，避免「建完发现只看得到头盔顶」这类返工
+CAMERA_RECIPES: dict[str, dict[str, float]] = {
+    "model_closeup": {"camera.distance": 4.5, "camera.height": 1.2, "camera.target_y": 1.0},
+    "wide_scene": {"camera.distance": 13.0, "camera.height": 6.0, "camera.target_y": 2.0},
+    "low_angle": {"camera.distance": 8.0, "camera.height": 0.8, "camera.target_y": 1.5},
+}
+WORKFLOW = [
+    "1) new_scene(name, preset) 定视觉基调",
+    "2) 先用 set_scene 调相机（可直接套 camera_recipes；相机不对，后面全白调）",
+    "3) add_model / add_entity 放主体（最多 8 个实体）",
+    "4) validate 校验 → render 看画面与诊断",
+    "5) 不满意就照 suggestions 调参再 render，不要盲改",
+    "6) launch_window / package 交付",
+]
+
+
+def diagnose(stats: dict[str, Any]) -> dict[str, Any]:
+    """把构图级像素统计翻译成 AI 能判断、能执行的建议。"""
+    problems: list[str] = []
+    suggestions: list[str] = []
+    luma = float(stats.get("avg_luma", 0.0))
+    grid = stats.get("grid_luma", [])
+    tone = stats.get("tone", [0.0, 0.0, 0.0])
+    dominant = stats.get("dominant", [])
+
+    if luma < 15:
+        problems.append(f"画面几乎全黑（平均亮度 {luma:.1f}）")
+        suggestions.append("set_scene post.exposure 提到 2~3，或 light.intensity 加大")
+    elif luma > 235:
+        problems.append(f"画面过曝（平均亮度 {luma:.1f}）")
+        suggestions.append("set_scene post.exposure 降到 0.5~0.8")
+    if stats.get("color_bins", 99) < 4:
+        problems.append("色彩过于单一，可能是纯色画面")
+    if len(tone) == 3:
+        if tone[2] > 0.35:
+            problems.append(f"高光占比 {tone[2]:.0%} 偏高，可能过曝")
+            suggestions.append("降低 post.bloom_intensity 或 post.exposure")
+        if tone[0] > 0.60:
+            problems.append(f"暗部占比 {tone[0]:.0%} 偏高")
+            suggestions.append("检查 light.intensity，或提高 post.exposure")
+    if len(grid) == 9:
+        center = float(grid[4])
+        contrast = (luma - center) / max(luma, 1.0)
+        if contrast < 0.12:
+            problems.append(f"主体不显著：中心区域亮度 {center:.0f} 与全图 {luma:.0f} 接近")
+            suggestions.append(
+                "主体可能太远/太小或偏离中心：套 camera_recipes.model_closeup"
+                "（distance 4.5 / height 1.2 / target_y 1.0），或拉近 camera.distance"
+            )
+        elif contrast > 0.45:
+            problems.append(f"中心主体突出（亮度对比 {contrast:.0%}），构图良好")
+    if dominant:
+        top = dominant[0]
+        ratio = float(top.get("ratio", 0.0))
+        if ratio > 0.90:
+            problems.append(f"单一颜色占画面 {ratio:.0%}，画面偏空")
+            suggestions.append("拉近相机或增加实体填充画面")
+
+    hard = [p for p in problems if "构图良好" not in p]
+    return {
+        "problems": problems or ["画面亮度与色彩分布正常"],
+        "suggestions": suggestions,
+        "good": not hard,
+    }
 
 
 # ---------- 工具 schema ----------
 TOOLS = [
     {
         "name": "list_capabilities",
-        "description": "列出引擎能力：支持的形状、场景参数、视觉预设、实体上限。建场景前先看。",
+        "description": "列出引擎能力：形状、场景参数、视觉预设、模型、实体上限，以及推荐工作流和相机配方。建场景前先看。",
         "parameters": {"type": "object", "properties": {}},
     },
     {
@@ -120,12 +189,16 @@ TOOLS = [
     },
     {
         "name": "render",
-        "description": "关键工具：渲染当前场景为 PNG 并返回像素统计（亮度/非黑占比/色彩数）。AI 据此判断画面质量并迭代。",
+        "description": (
+            "关键工具：渲染当前场景，返回画面本身（image content，可直接看图）+ 构图诊断与调参建议。"
+            "别只凭数字想象画面——先看图，再按 suggestions 改。"
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "项目名（英文，用于目录）"},
                 "time": {"type": "number", "description": "动画时间参数，默认 1.5"},
+                "include_image": {"type": "boolean", "description": "是否附渲染图，默认 true；无视觉能力的客户端可设 false 省流量"},
             },
             "required": ["name"],
         },
@@ -172,7 +245,7 @@ def _find_bin() -> Path:
 
 
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    global _current, _history
+    global _current, _history, _last_diagnosis
 
     if name == "list_capabilities":
         return {
@@ -183,11 +256,15 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "models": list(MODELS),
             "max_entities": MAX_ENTITIES,
             "render_pipeline": "ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap",
+            "workflow": WORKFLOW,
+            "camera_recipes": CAMERA_RECIPES,
+            "diagnosis_fields": ["avg_luma", "grid_luma(3x3)", "tone[shadow,mid,highlight]", "dominant(top4)"],
         }
 
     if name == "new_scene":
         _current = blank_scene(args.get("name", "untitled"), args.get("preset", "mist-mountain"))
         _history = []
+        _last_diagnosis = None
         return {"ok": True, "scene": _current, "next": "用 add_entity 加物体，然后 render 看画面"}
 
     scene = _ensure_scene()
@@ -275,26 +352,33 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                     stats = json.loads(line[len("STATS_JSON:"):])
                 except json.JSONDecodeError:
                     pass
-        # AI 可判定的画面诊断
-        diag = []
-        if stats.get("avg_luma", 0) < 15:
-            diag.append("画面过暗，可能光照不足或全黑")
-        if stats.get("avg_luma", 0) > 240:
-            diag.append("画面过曝")
-        if stats.get("color_bins", 0) < 4:
-            diag.append("色彩过于单一，可能是纯色画面")
+        # 构图级诊断 + 可执行建议
+        diag = diagnose(stats)
+        _last_diagnosis = {"name": args.get("name", "render"), "stats": stats, **diag}
         _history.append({"tool": "render", "name": args.get("name", "render"), "stats": stats})
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "png": str(png_path),
             "scene_json": str(scene_path),
             "stats": stats,
-            "diagnosis": diag or ["画面亮度与色彩分布正常"],
-            "next": "查看 png 截图，对照画面调整场景后再次 render",
+            "diagnosis": diag["problems"],
+            "suggestions": diag["suggestions"],
+            "next": "看渲染图（image content）；按 suggestions 调参后再次 render，不要盲改",
         }
+        # 标准 MCP image content：支持视觉的 AI 能直接看图，不只看数字。
+        # 用独立 content part 传递，绝不把 base64 塞进 text（会污染上下文）。
+        if args.get("include_image", True):
+            try:
+                result["_image"] = {
+                    "data": base64.b64encode(png_path.read_bytes()).decode("ascii"),
+                    "mimeType": "image/png",
+                }
+            except OSError:
+                pass
+        return result
 
     if name == "scene_state":
-        return {"ok": True, "scene": _current, "history": _history}
+        return {"ok": True, "scene": _current, "history": _history, "last_diagnosis": _last_diagnosis}
 
     if name == "launch_window":
         bin_path = _find_bin()
@@ -343,8 +427,15 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         params = request.get("params", {})
         result = handle_tool(params.get("name", ""), params.get("arguments") or {})
+        content: list[dict[str, Any]] = [{
+            "type": "text", "text": json.dumps(result, ensure_ascii=False),
+        }]
+        image = result.pop("_image", None)
+        if image:
+            # text 保持第一项：老客户端只读 content[0] 也不受影响
+            content.append({"type": "image", **image})
         return rpc_result(rid, {
-            "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+            "content": content,
             "isError": not result.get("ok", False),
         })
     return rpc_error(rid, -32601, f"未知方法: {method}")

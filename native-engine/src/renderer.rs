@@ -940,32 +940,62 @@ impl Renderer {
                 img.put_pixel(x, y, image::Rgba([src[p], src[p + 1], src[p + 2], src[p + 3]]));
             }
         }
-        // 像素统计：给 AI 一个可判定的画面诊断（不是全黑/全白/纯色）
+        // 像素统计：给 AI 可判定的「构图级」诊断。
+        // 三档信息：全局曝光 / 3×3 区域亮度（判断主体位置）/ 色调与主色（判断氛围是否跑偏）。
         let mut sum_luma = 0.0f64;
         let mut non_dark = 0u32;
         let mut color_bins = std::collections::HashSet::new();
+        let mut grid_sum = [0.0f64; 9];
+        let mut grid_count = [0u32; 9];
+        let mut tone = [0u32; 3]; // shadow / mid / highlight
+        let mut hue_bins = [0u32; 64]; // 每通道 4 档 → 4^3=64 桶，统计主色占比
         let total = (w * h) as u32;
         for y in 0..h {
             let start = (y * padded_row) as usize;
             let src = &mapped[start..start + bytes_per_row as usize];
+            let gy = ((y * 3 / h) as usize).min(2);
             for x in 0..w {
                 let p = (x * 4) as usize;
                 let (r, g, b) = (src[p] as f64, src[p + 1] as f64, src[p + 2] as f64);
                 let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                 sum_luma += luma;
                 if luma > 20.0 { non_dark += 1; }
-                // 粗粒度颜色分箱（每通道 8 档），衡量色彩丰富度
                 let bin = ((r / 32.0) as u16) * 64 + ((g / 32.0) as u16) * 8 + ((b / 32.0) as u16);
                 color_bins.insert(bin);
+                let gx = ((x * 3 / w) as usize).min(2);
+                let gi = gy * 3 + gx;
+                grid_sum[gi] += luma;
+                grid_count[gi] += 1;
+                if luma < 64.0 { tone[0] += 1; }
+                else if luma < 192.0 { tone[1] += 1; }
+                else { tone[2] += 1; }
+                let hb = ((r / 64.0) as usize).min(3) * 16
+                       + ((g / 64.0) as usize).min(3) * 4
+                       + ((b / 64.0) as usize).min(3);
+                hue_bins[hb] += 1;
             }
         }
         drop(mapped);
         readback.unmap();
         img.save(path).expect("保存 PNG 失败");
         let avg_luma = sum_luma / total as f64;
+        let grid: Vec<f64> = (0..9).map(|i| {
+            if grid_count[i] > 0 { grid_sum[i] / grid_count[i] as f64 } else { 0.0 }
+        }).collect();
+        let grid_js = grid.iter().map(|v| format!("{:.1}", v)).collect::<Vec<_>>().join(",");
+        let tone_js = tone.iter().map(|&c| format!("{:.4}", c as f64 / total as f64)).collect::<Vec<_>>().join(",");
+        // 主色 top-4：返回桶中心色与占比，AI 能判断「夜景天空还是白天色」这类风格问题
+        let mut top: Vec<(usize, u32)> = hue_bins.iter().copied().enumerate().collect();
+        top.sort_by(|a, b| b.1.cmp(&a.1));
+        let dominant_js = top.into_iter().take(4).filter(|(_, c)| *c > 0).map(|(idx, c)| {
+            let r = (idx / 16) * 64 + 32;
+            let g = ((idx % 16) / 4) * 64 + 32;
+            let b = (idx % 4) * 64 + 32;
+            format!("{{\"rgb\":[{},{},{}],\"ratio\":{:.4}}}", r, g, b, c as f64 / total as f64)
+        }).collect::<Vec<_>>().join(",");
         println!("渲染完成: {}", path);
-        println!("STATS_JSON:{{\"avg_luma\":{:.2},\"non_dark_ratio\":{:.4},\"color_bins\":{},\"width\":{},\"height\":{}}}",
-                 avg_luma, non_dark as f64 / total as f64, color_bins.len(), w, h);
+        println!("STATS_JSON:{{\"avg_luma\":{:.2},\"non_dark_ratio\":{:.4},\"color_bins\":{},\"width\":{},\"height\":{},\"grid_luma\":[{}],\"tone\":[{}],\"dominant\":[{}]}}",
+                 avg_luma, non_dark as f64 / total as f64, color_bins.len(), w, h, grid_js, tone_js, dominant_js);
     }
 
     /// 呈现 surface 帧（wgpu 30: queue.present 接管所有权）
