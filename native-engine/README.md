@@ -300,6 +300,14 @@ cargo test                                     # 4 项相机交互单测
 
 **结论**：AI 能力提升不在"会找模型"（这谁都能做），而在三点：**原语扩大**（引擎吃 GLB，资产进得来）、**自描述**（AI 看得见模型尺寸/格式，自己算 scale）、**自动取景**（AI 看得见主体，自己定相机）。找模型只是用了现成原语；这轮才真正扩大了 AI 能做的事。
 
+**v8：模型体检——AI 不建模，但要会验收**。用户点出关键分工：建模归 Tripo/Meshy 等工具，AI 的职责是**判断模型哪里出了问题、跟这个引擎/场景搭不搭**。查证 AI 生成模型的典型坑（轴/尺度/原点/UV/拓扑/扩展/面数），做两个工具：
+
+- **`inspect_model`**：`tools/model_doctor.py` 静态查 8 类问题（扩展兼容性、轴向躺倒、尺度、原点、UV/法线缺失、退化面、非流形边、贴图引用/面数预算），再由 MCP 工具**真正 load + render 一帧**验证引擎能否吃下。输出 `verdict: compatible/needs_fixes/incompatible` + 问题清单 + `ai_action`。规则对齐引擎真实能力（GBuffer 背面剔除 → 法线翻转直接看不见；解析器不处理任何 KHR_* 扩展）。
+- **`match_model`**：判断"这个游戏跟这个模型是不是一套的"——按场景现有实体估主体尺度，逐项检查尺度比例、面数预算、primitive/slot 余量、轴向、材质风格（HDRI 场景配纯色模型显塑料）、体检结论，给 `fit: good/partial/poor` 评分与建议。
+- **验证样例**：`assets/models/BadTripoSample/bad-tripo.glb` 模拟 Tripo 坏输出（5000 单位、Z-up 躺倒、无 UV、14% 退化面）。体检判 `incompatible`（抓出 missing_uv/too_large/degenerate），`match_model` 判 `partial`；`render_check` 真实渲染出纯色方块，与"无 UV → 贴图退化成单色"的诊断吻合。健康资产（铁塔/SciFiHelmet）判 `compatible`/`good`，无误报。
+- **踩坑**：拓扑统计一开始按顶点索引算边，UV seam 处同位置拆成多个索引 → 健康模型误报几万条开放边。改成按**量化空间位置**统计后从 7 万降到 420；再认识到开放边/非流形**不影响引擎渲染**（背面剔除+光栅化不管水密性），把这两项从 warning 降为 info，避免噪音淹没真问题。
+- 工具数 28 → 30；Python 71 → 73；`WORKFLOW` 与 `list_capabilities.model_qa` 已昭告新能力。
+
 ---
 
 ## 诚实状态

@@ -46,7 +46,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 28)
+        self.assertEqual(len(tools), 30)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -205,6 +205,45 @@ class TestTools(unittest.TestCase):
         self.assertEqual(results[1]["registered_name"], "eiffel-tower")
         self.assertTrue(results[2]["ok"], "add_model 应接受 .glb 路径")
         self.assertFalse(results[3]["ok"], "不存在的资产应被拒绝")
+
+    def test_inspect_model_detects_bad_ai_asset(self):
+        """模型体检：坏 Tripo 样例要判 incompatible，好资产 compatible。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "inspect_model", {"path": "assets/models/BadTripoSample/bad-tripo.glb",
+                                     "render_check": False}),
+            req(2, "inspect_model", {"path": "assets/models/EiffelTower/eiffel-light.glb",
+                                     "render_check": False}),
+            req(3, "inspect_model", {"path": "assets/models/NoSuch.glb"}),
+        ])]
+        bad = results[0]
+        self.assertEqual(bad["verdict"], "incompatible")
+        codes = {f["code"] for f in bad["findings"]}
+        self.assertIn("missing_uv", codes, "应检出 UV 缺失")
+        self.assertIn("too_large", codes, "应检出超大尺度")
+        self.assertIn("degenerate_triangles", codes, "应检出退化面")
+        self.assertIn("不要导入", bad["ai_action"])
+        self.assertTrue(bad["suggested_fixes"]["scale"][0] < 0.01)
+        good = results[1]
+        self.assertEqual(good["verdict"], "compatible")
+        self.assertFalse(results[2]["ok"])
+
+    def test_match_model_scores_scene_fit(self):
+        """适配判断：好资产 good，坏 Tripo partial 且指出阻断点。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "fit-flow"}),
+            req(2, "match_model", {"path": "assets/models/SciFiHelmet/SciFiHelmet.gltf",
+                                   "intended_height": 2.0}),
+            req(3, "match_model", {"path": "assets/models/BadTripoSample/bad-tripo.glb",
+                                   "intended_height": 2.0}),
+        ])]
+        self.assertEqual(results[1]["fit"], "good")
+        self.assertEqual(results[1]["score"], 1.0)
+        self.assertAlmostEqual(results[1]["suggested_scale"], 0.685542, places=5)
+        bad = results[2]
+        self.assertEqual(bad["fit"], "partial")
+        names = {c["name"] for c in bad["checks"] if not c["ok"]}
+        self.assertIn("scale", names)
+        self.assertIn("model_health", names)
 
     def test_frame_subject_from_bbox(self):
         """AI 按包围盒自动取景：33 单位高的塔应算出约 50 距离的相机。"""

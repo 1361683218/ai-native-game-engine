@@ -35,6 +35,7 @@ from camera_path import (  # noqa: E402
     camera_at_time, camera_path_preset_names, describe_path,
 )
 from asset_info import describe as describe_asset  # noqa: E402
+from model_doctor import examine as examine_model  # noqa: E402
 
 PROTOCOL = "2024-11-05"
 SERVER_NAME = "native-game-engine"
@@ -66,9 +67,12 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
 WORKFLOW = [
     "1) new_scene(name, preset) 定视觉基调",
     "2) 先用 set_scene 调相机（可直接套 camera_recipes；相机不对，后面全白调）",
-    "3) 用现成资产优先于程序化拼几何：asset_info(path, target_height) 查陌生 .gltf/.glb 的尺寸与建议缩放，"
+    "3) 外部模型（Tripo/Meshy 等生成的）先 inspect_model 体检：判兼容性、列问题（轴/尺度/UV/拓扑/扩展），"
+    "再用 match_model 判断与当前场景搭不搭（尺度/面数/风格）；incompatible 就别硬塞",
+    "3.1) 用现成资产优先于程序化拼几何：asset_info(path, target_height) 查陌生 .gltf/.glb 的尺寸与建议缩放，"
     "再 add_model(model=.glb路径, scale=[s,s,s])；引擎原生吃 GLB，不用拆包",
-    "3.1) add_model / add_entity 放主体（最多 96 个实体）",
+    "3.2) frame_subject(entity_id, apply=true) 按包围盒自动取景，解决'加载成功但太小/被裁'",
+    "3.3) add_model / add_entity 放主体（最多 96 个实体）",
     "4) validate 校验 → render 看画面与诊断",
     "5) 不满意就照 suggestions 调参再 render，不要盲改",
     "6) launch_window / package 交付",
@@ -348,6 +352,39 @@ TOOLS = [
         },
     },
     {
+        "name": "match_model",
+        "description": (
+            "判断模型与当前场景是否匹配（'这个游戏跟这个模型是不是一套的'）："
+            "尺度比例、面数预算、轴向、材质风格信号（PBR/纯色/透明）、场景剩余 slot。"
+            "返回 fit 评分与可执行建议。先 inspect_model 再 match_model。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "模型路径或内置名"},
+                "intended_height": {"type": "number", "description": "打算让它在场景里多高，默认按场景主体尺度估计"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "inspect_model",
+        "description": (
+            "模型体检：AI 不建模，但要知道模型哪里有问题、与引擎是否兼容。"
+            "静态查轴向/尺度/原点/UV/法线/退化面/非流形/扩展/贴图引用/面数预算，"
+            "再真正 load + render 验证引擎能否渲染，输出 verdict 与可执行修复建议。"
+            "导入 Tripo/Meshy 等 AI 生成模型前先跑这个。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "模型路径或内置模型名"},
+                "render_check": {"type": "boolean", "description": "true 则真正渲染一帧验证（默认 true）"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
         "name": "frame_subject",
         "description": (
             "按主体包围盒自动取景：给定实体 id（或模型路径 + scale），反推 camera.distance/height/"
@@ -547,6 +584,12 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             ],
             "model_formats": [".gltf", ".glb"],
             "glb_native": True,  # GLB 二进制 + 内嵌贴图由 Rust 解析器直读，无需拆包
+            "model_qa": {
+                "inspect_model": "外部生成模型先体检：兼容性 verdict + 问题清单 + 可执行修复",
+                "match_model": "判断模型与当前场景是否匹配（尺度/面数/轴向/材质风格）",
+                "known_ai_asset_pitfalls": ["Z-up 躺倒", "尺度失真", "原点不在底部", "UV 缺失",
+                                            "退化面/非流形", "Draco/KTX2 扩展不支持", "面数超预算"],
+            },
             "templates": template_names(),
             "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
@@ -644,6 +687,187 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             info["current_scale"] = MODEL_SCALES.get(key, 1.0)
         info["next"] = "用 add_model(id, model=<路径或名字>, scale=[s,s,s]) 摆入场景；引擎原生支持 glb/gltf"
         return {"ok": True, **info}
+
+    if name == "match_model":
+        key = args["path"]
+        path = ROOT / MODELS.get(key, key)
+        if not path.exists():
+            return {"ok": False, "error": f"模型不存在: {path}"}
+        try:
+            info = describe_asset(path)
+            report = examine_model(path)
+        except Exception as exc:
+            return {"ok": False, "error": f"分析失败: {exc}"}
+        scene = _current or {}
+        ents = scene.get("entities", [])
+        # 场景尺度：取已有模型/实体的世界尺寸中位数作为"主体尺度"
+        peer_heights: list[float] = []
+        for e in ents:
+            if e.get("model"):
+                p = ROOT / e["model"]
+                if p.exists():
+                    try:
+                        d = describe_asset(p)
+                        sc = e.get("scale", [1.0])[0]
+                        peer_heights.append(d["height"] * sc)
+                    except Exception:
+                        pass
+            elif e["id"] != "ground":
+                sc = e.get("scale", [1.0])
+                peer_heights.append(float(sc[1]) if isinstance(sc, list) else 2.0)
+        intended = args.get("intended_height")
+        if intended is None:
+            intended = sorted(peer_heights)[len(peer_heights) // 2] if peer_heights else 2.0
+        intended = float(intended)
+
+        checks: list[dict[str, Any]] = []
+
+        def check(name: str, ok: bool, note: str, fix: str | None = None) -> None:
+            checks.append({"name": name, "ok": ok, "note": note, "fix": fix})
+
+        # 1. 尺度适配：模型归一到 intended 后是否合理
+        scale = intended / info["height"] if info["height"] > 1e-6 else 1.0
+        check("scale", 0.01 <= scale <= 1000,
+              f"模型高 {info['height']:.4g} → 目标 {intended:.4g}，scale={scale:.5g}",
+              "超出 0.01~1000 说明模型单位与场景严重不匹配，换资产或重导出")
+
+        # 2. 面数预算：加上现有三角形是否超实用上限
+        existing_tris = 0
+        for e in ents:
+            if e.get("model"):
+                p = ROOT / e["model"]
+                if p.exists():
+                    try:
+                        existing_tris += describe_asset(p)["triangles"]
+                    except Exception:
+                        pass
+        total = existing_tris + info["triangles"]
+        budget = 500_000
+        check("triangle_budget", total <= budget,
+              f"场景已有 {existing_tris:,} + 本模型 {info['triangles']:,} = {total:,} / 预算 {budget:,}",
+              "超预算时减面或减同场景模型数量")
+
+        # 3. slot 预算：实体 + primitive 数
+        prim_total = sum(describe_asset(ROOT / e["model"])["primitives"]
+                         for e in ents if e.get("model") and (ROOT / e["model"]).exists())
+        prim_total += info["primitives"]
+        check("slot_budget", len(ents) + 1 <= MAX_ENTITIES and prim_total <= 240,
+              f"实体 {len(ents)}+1 / {MAX_ENTITIES}，primitive {prim_total} / 240",
+              "超限时合并 primitive 或删减实体")
+
+        # 4. 轴向：躺倒模型与直立场景（有塔/柱/角色）不搭
+        w, h, d = info["size_xyz"]
+        lying = max(w, d) > h * 3.0 if h > 1e-6 else False
+        check("axis", not lying,
+              "轴向上：Y-up 直立" if not lying else "水平跨度远大于高度——疑似 Z-up 躺倒，与直立场景不一致",
+              "实体 rotation=[-90,0,0] 转回 Y-up")
+
+        # 5. 材质风格：PBR 贴图 vs 场景是否纯色摆件
+        textured = info["textures"] > 0
+        has_hdr = bool(scene.get("env_map"))
+        check("material_style", textured or not has_hdr,
+              f"模型 {info['materials']} 材质 / {info['textures']} 贴图；"
+              f"场景 {'有 HDRI 环境光（建议模型带 PBR 贴图）' if has_hdr else '无 HDRI'}",
+              "HDRI 场景配纯色模型会显得像塑料，优先选带 PBR 贴图的资产")
+
+        # 6. 体检结论
+        fatal = [f for f in report["findings"] if f["level"] == "error"]
+        check("model_health", not fatal,
+              "体检通过" if not fatal else f"体检有 {len(fatal)} 个阻断点: " +
+              ", ".join(f["code"] for f in fatal[:3]),
+              "先 inspect_model 按 error 项修模型")
+
+        passed = sum(1 for c in checks if c["ok"])
+        score = round(passed / len(checks), 2)
+        fit = "good" if score >= 0.85 else "partial" if score >= 0.6 else "poor"
+        suggestions = [c["fix"] for c in checks if not c["ok"] and c["fix"]]
+        return {
+            "ok": True, "path": str(path), "fit": fit, "score": score,
+            "checks": checks, "intended_height": intended,
+            "suggested_scale": round(scale, 6),
+            "suggestions": suggestions,
+            "next": "fit=good 直接 add_model + frame_subject；partial 按 suggestions 调；poor 换资产",
+        }
+
+    if name == "inspect_model":
+        key = args["path"]
+        path = ROOT / MODELS.get(key, key)
+        if not path.exists():
+            return {"ok": False, "error": f"模型不存在: {path}"}
+        if path.suffix.lower() not in (".gltf", ".glb"):
+            return {"ok": False, "error": "只支持 .gltf / .glb"}
+        try:
+            report = examine_model(path)
+        except Exception as exc:
+            return {"ok": False, "error": f"体检失败: {exc}"}
+
+        # 引擎实测：把模型单独摆进临时场景真正渲染一帧，
+        # 看 Rust 解析器是否报错、贴图能否解码、画面是否非空
+        if args.get("render_check", True):
+            try:
+                scale = report["suggested_fixes"].get("scale", [1.0, 1.0, 1.0])
+                py = report["suggested_fixes"].get("position_y", 0.0)
+                probe = blank_scene("model-probe", "studio")
+                probe["entities"] = [
+                    new_entity("ground", "plane", size=40.0, position=[0, -0.5, 0],
+                               color=[0.2, 0.2, 0.22], roughness=0.9),
+                    new_entity("subject", "cube", model=str(path.relative_to(ROOT)),
+                               position=[0, py, 0], scale=scale),
+                ]
+                probe["camera"] = {"distance": 8.0, "height": 1.6, "target_y": 1.0, "fov": 50.0}
+                probe["post"]["auto_exposure"] = True
+                bin_path = _find_bin()
+                if bin_path.exists():
+                    proj = PROJECTS / "_inspect"
+                    proj.mkdir(parents=True, exist_ok=True)
+                    sp = proj / "scene.json"
+                    pp = proj / "probe.png"
+                    sp.write_text(json.dumps(probe, ensure_ascii=False), encoding="utf-8")
+                    proc = subprocess.run([str(bin_path), str(pp), str(sp), "1.0"],
+                                          cwd=ROOT, capture_output=True, text=True, timeout=90)
+                    stdout = proc.stdout
+                    if "加载 glTF 模型" in stdout:
+                        report["runtime_load"] = "ok"
+                    else:
+                        report["runtime_load"] = "failed"
+                        report["findings"].append({
+                            "level": "error", "code": "runtime_load_failed",
+                            "message": "引擎未能加载该模型",
+                            "fix": stdout[-300:]})
+                    texture_errors = [l for l in stdout.splitlines() if "纹理加载失败" in l]
+                    if texture_errors:
+                        report["findings"].append({
+                            "level": "error", "code": "texture_decode_failed",
+                            "message": f"{len(texture_errors)} 张贴图解码失败",
+                            "fix": texture_errors[0][:200]})
+                    stats = {}
+                    for line in stdout.splitlines():
+                        if line.startswith("STATS_JSON:"):
+                            try:
+                                stats = json.loads(line[len("STATS_JSON:"):])
+                            except json.JSONDecodeError:
+                                pass
+                    report["runtime_stats"] = {k: stats.get(k) for k in ("avg_luma", "color_bins", "non_dark_ratio")}
+                    report["runtime_verdict"] = "rendered" if proc.returncode == 0 and stats else "render_failed"
+                else:
+                    report["runtime_load"] = "skipped"
+                    report["runtime_note"] = "release 二进制未编译，先 cargo build --release"
+            except Exception as exc:
+                report["runtime_verdict"] = "error"
+                report["runtime_error"] = str(exc)
+
+        # 依据静态 + 实测重算最终结论
+        errors = [f for f in report["findings"] if f["level"] == "error"]
+        warns = [f for f in report["findings"] if f["level"] == "warning"]
+        report["counts"] = {"errors": len(errors), "warnings": len(warns)}
+        report["verdict"] = ("incompatible" if errors else
+                             "needs_fixes" if warns else "compatible")
+        report["ai_action"] = (
+            "不要导入：先按 error 项修模型或换格式" if errors else
+            "可导入但需调参：见 suggested_fixes" if warns else
+            "直接导入：add_model(model=<path>) + frame_subject 自动取景"
+        )
+        return report
 
     if name == "frame_subject":
         import math
