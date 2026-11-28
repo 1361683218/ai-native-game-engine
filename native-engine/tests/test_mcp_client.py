@@ -39,7 +39,9 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(init.protocol_version, "2024-11-05")
 
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 35)
+                    self.assertGreaterEqual(len(tools.tools), 36)
+                    tool_names = {t.name for t in tools.tools}
+                    self.assertIn("produce", tool_names, "任务级编排工具必须暴露给真实客户端")
                     for t in tools.tools:
                         self.assertTrue(hasattr(t, "input_schema"),
                                         f"{t.name} 缺少 inputSchema，官方客户端会拒绝连接")
@@ -65,7 +67,21 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(images[0].mime_type, "image/png")
                     self.assertTrue(images[0].data.startswith("iVBOR"))
 
-                    # 3) 错误工具调用：isError + next 建议
+                    # 3) 任务级 produce：一次调用完成 11 步，text 保持精简
+                    made = await session.call_tool("produce", {
+                        "name": "client-produce", "subject": "eiffel-tower",
+                        "preset": "night", "target_height": 33,
+                        "camera_path": "arc_reveal", "include_image": False,
+                    })
+                    body = json.loads(made.content[0].text)
+                    self.assertTrue(body["ok"])
+                    self.assertEqual(body["steps_done"], 11)
+                    self.assertLess(len(made.content[0].text), 10000,
+                                    "编排结果不能把完整场景塞回 AI 上下文")
+                    self.assertEqual(len([p for p in made.content if isinstance(p, ImageContent)]), 0,
+                                     "include_image=false 时不应返回图片")
+
+                    # 4) 错误工具调用：isError + next 建议
                     err = await session.call_tool("add_model", {"id": "x", "model": "no.glb"})
                     self.assertTrue(err.is_error)
                     body = json.loads(err.content[0].text)

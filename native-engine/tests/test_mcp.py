@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 35)
+        self.assertEqual(len(tools), 36)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -282,6 +282,47 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_produce_orchestrates_and_locates_failure(self):
+        """任务级编排：11 步全通 + 失败时精确定位到哪一步。"""
+        def req(i, n, a):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"name": n, "arguments": a}}
+
+        # 成功路径：建场景→查尺寸→加载→取景→运镜→验收→修复→复验→校验→渲染→存档
+        out = run_requests([
+            req(1, "produce", {"name": "test-produce", "subject": "eiffel-tower",
+                               "preset": "night", "target_height": 33,
+                               "camera_path": "arc_reveal", "include_image": False}),
+        ])
+        r = json.loads(out[0]["result"]["content"][0]["text"])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["steps_done"], 11, "应跑完 11 步而不是让 AI 逐个调")
+        self.assertEqual(r["verdict"], "pass")
+        self.assertAlmostEqual(r["scale"], 0.100143, places=4)
+        self.assertEqual(r["video_check"]["before"], 1.0, "初始运镜应检出裁切")
+        self.assertEqual(r["video_check"]["bad_ratio"], 0.0, "自动修复后应清零")
+        self.assertTrue(all(s["ok"] for s in r["trace"]))
+        self.assertEqual(r["saved"], "test-produce")
+
+        # 失败路径：坏模型名应停在第 2 步，且给出下一步动作
+        bad = run_requests([
+            req(1, "produce", {"name": "test-produce-bad", "subject": "no-such-model.glb"}),
+        ])
+        br = json.loads(bad[0]["result"]["content"][0]["text"])
+        self.assertFalse(br["ok"])
+        self.assertEqual(br["failed_at"], "查资产尺寸")
+        self.assertTrue(br["next"], "失败必须带可执行 next")
+
+    def test_workflow_declares_new_capabilities(self):
+        """能力声明必须跟上工具实现——否则 AI 看不见刚加的能力。"""
+        from mcp_server import WORKFLOW, TOOL_GROUPS
+        wf = " ".join(WORKFLOW)
+        for tool in ("produce", "verify_video", "save_scene", "load_scene", "engine_health"):
+            self.assertIn(tool, wf, f"WORKFLOW 漏了 {tool}，AI 不会主动用")
+        grouped = {n for v in TOOL_GROUPS.values() for n in v}
+        import mcp_server as m
+        self.assertEqual(grouped, {t["name"] for t in m.TOOLS}, "工具分组必须覆盖全部工具")
 
     def test_verify_video_detects_and_fixes_crop(self):
         """运镜验收：几何投影检出裁切，apply_fix 改关键帧后全清。"""

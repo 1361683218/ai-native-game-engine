@@ -333,6 +333,13 @@ cargo test                                     # 4 项相机交互单测
 - **协议健壮性**：真实客户端补验 prompts（build_scene/iterate_scene/cinematic_video）、initialize 版本、`notifications/initialized` 不回包且不破坏连接；固化进 `tests/test_mcp_client.py`。
 - 工具数 34 → 35；Python 77 → 78；Rust 20/20、零警告。
 
+**v12：从"零件"到"任务级能力"**。工具涨到 35 个后发现真正的瓶颈不是工具少，而是**AI 得自己记住调用顺序**——而且上一轮加的 `verify_video` 压根没进 `WORKFLOW`/能力声明，AI 根本不知道它存在。这轮补两件事：
+
+- **`produce`（一句话出片）**：给定 `name + subject`，自动编排 建场景→`asset_info` 查尺寸→`add_model`→`frame_subject` 取景→`apply_camera_path`→`verify_video` 验收并自动修→复验→`validate`→`render`→`save_scene`，**11 步一次调用完成**。复用 `handle_tool` 自身而不是复制逻辑——工具行为只在一处定义。返回逐步 `trace`，失败精确停在 `failed_at` 并带 `next`；结果精简（不回传完整场景），`include_image=false` 时图片不占文本上下文。实测：运镜裁切 `1.0 → 0.0` 自动修好，`pass`。
+- **工作流记忆修复**：`WORKFLOW` 补齐 `produce/verify_video/save_scene/load_scene/engine_health`；新增 `TOOL_GROUPS`（quickstart/scene/asset/look/camera/delivery）按需发现工具，缓解 36 个工具的选择瘫痪。测试断言"WORKFLOW 必须提到每个关键工具、分组必须覆盖全部工具"——**防止以后再加工具又漏声明**。
+- **踩到的坑**：`render` 的 `diagnosis` 是 list、`suggestions` 是平级字段，按嵌套 dict 解析会直接崩 server；镂空铁塔被像素统计误报"主体不显著"，照着推近相机反而造成裁切——`produce` 把这类软诊断保留在 trace 但不定 verdict。
+- 工具数 35 → 36；Python 78 → 80；Rust 20/20、零警告。真实 MCP 客户端已验 `produce` 全链路。
+
 ---
 
 ## 诚实状态

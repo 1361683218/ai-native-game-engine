@@ -68,18 +68,31 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
     "low_angle": {"camera.distance": 8.0, "camera.height": 0.8, "camera.target_y": 1.5},
 }
 WORKFLOW = [
-    "1) new_scene(name, preset) 定视觉基调",
-    "2) 先用 set_scene 调相机（可直接套 camera_recipes；相机不对，后面全白调）",
-    "3) 外部模型（Tripo/Meshy 等生成的）先 inspect_model 体检：判兼容性、列问题（轴/尺度/UV/拓扑/扩展），"
-    "再用 match_model 判断与当前场景搭不搭（尺度/面数/风格）；incompatible 就别硬塞",
-    "3.1) 用现成资产优先于程序化拼几何：asset_info(path, target_height) 查陌生 .gltf/.glb 的尺寸与建议缩放，"
-    "再 add_model(model=.glb路径, scale=[s,s,s])；引擎原生吃 GLB，不用拆包",
-    "3.2) frame_subject(entity_id, apply=true) 按包围盒自动取景，解决'加载成功但太小/被裁'",
-    "3.3) add_model / add_entity 放主体（最多 96 个实体）",
-    "4) validate 校验 → render 看画面与诊断",
-    "5) 不满意就照 suggestions 调参再 render，不要盲改",
-    "6) launch_window / package 交付",
+    "★ 一句话出片（首选）：produce(name, subject, camera_path?) 自动跑完 "
+    "建场景→查尺寸→加载→取景→装运镜→裁切验收并自动修→校验→渲染→存档；返回 trace 逐步可追溯，失败停在具体步骤",
+    "只有需要精细控制时才手动走下面流程：",
+    "1) new_scene / load_template 定基调；跨会话续工作用 load_scene(name)",
+    "2) 外部模型（Tripo/Meshy）：inspect_model 体检 → match_model 判场景适配；incompatible 别硬塞",
+    "3) 现成资产优先：asset_info(path, target_height) 查尺寸与建议 scale → add_model(.glb, scale=[s,s,s])",
+    "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
+    "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
+    "6) validate → render 看画面；诊断的 suggested_patch 可直接喂 patch_scene",
+    "7) save_scene 留档 → launch_window 预览 / package 交付",
+    "出错先 engine_health 自查（最常见：改了 Rust 没 cargo build --release）；undo 回退上一步",
 ]
+
+# 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
+TOOL_GROUPS = {
+    "quickstart": ["produce", "list_capabilities", "engine_health"],
+    "scene": ["new_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
+              "add_entity", "add_model", "add_light", "remove_entity", "undo"],
+    "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
+    "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
+             "particle_presets", "apply_particle_preset", "add_particles"],
+    "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
+    "delivery": ["validate", "render", "save_scene", "load_scene", "list_scenes",
+                 "scene_state", "launch_window", "package"],
+}
 
 
 def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -184,6 +197,28 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
 
 # ---------- 工具 schema ----------
 TOOLS = [
+    {
+        "name": "produce",
+        "description": ("一句话出片：给定主体模型，自动编排 建场景→查资产尺寸→加载→按包围盒取景→装运镜→"
+                        "裁切验收并自动修→校验→渲染→存档。不用自己记 9 个工具的调用顺序；"
+                        "返回逐步执行轨迹，失败定位到具体步骤。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "场景名 / 存档名"},
+                "subject": {"type": "string", "description": "主体模型：内置名（如 eiffel-tower）或 .glb/.gltf 路径"},
+                "preset": {"type": "string", "description": "视觉基调预设，默认 mist-mountain"},
+                "target_height": {"type": "number", "description": "主体目标高度；不传则用注册表默认缩放或 2 单位摆件高"},
+                "camera_path": {"type": "string", "description": "运镜预设名（arc_reveal/dolly_in/crane_up/orbit_hero/hold_push）；不传则静态相机"},
+                "verify": {"type": "boolean", "description": "是否验收运镜裁切并自动修，默认 true"},
+                "save": {"type": "boolean", "description": "是否存档，默认 true"},
+                "overwrite": {"type": "boolean", "description": "同名存档是否覆盖，默认 true（便于重跑）"},
+                "include_image": {"type": "boolean", "description": "render 是否返回图片，默认 false 以省上下文"},
+                "time": {"type": "number", "description": "渲染采样时刻，默认 1.0"},
+            },
+            "required": ["name", "subject"],
+        },
+    },
     {
         "name": "verify_video",
         "description": (
@@ -615,6 +650,120 @@ def _find_bin() -> Path:
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
+    if name == "produce":
+        # 任务级编排：把散落的原语串成一条可追溯的流水线。
+        # 复用 handle_tool 本身而不是复制逻辑——工具行为只在一处定义。
+        steps: list[dict[str, Any]] = []
+        subject = args.get("subject", "")
+        sname = args.get("name", "untitled")
+        target_h = args.get("target_height")
+        cam_preset = args.get("camera_path")
+        want_verify = args.get("verify", True)
+        want_save = args.get("save", True)
+        trace: dict[str, Any] = {}
+
+        def run(label: str, tool: str, params: dict[str, Any]) -> dict[str, Any] | None:
+            r = handle_tool(tool, params)
+            ok = bool(r.get("ok"))
+            entry = {"step": label, "tool": tool, "ok": ok}
+            if not ok:
+                entry["error"] = r.get("error", "未知错误")
+                entry["next"] = r.get("next", "")
+            steps.append(entry)
+            if not ok:
+                trace["failed_at"] = label
+            return r if ok else None
+
+        # 1) 建场景
+        if not run("建场景", "new_scene", {"name": sname, "preset": args.get("preset", "mist-mountain")}):
+            return {"ok": False, **trace, "trace": steps, "next": "检查 preset 名是否合法：list_capabilities(brief=true).presets"}
+
+        # 2) 查资产尺寸（AI 不再手猜 scale）
+        info = run("查资产尺寸", "asset_info", {"path": subject, **({"target_height": target_h} if target_h else {})})
+        if info is None:
+            return {"ok": False, **trace, "trace": steps, "next": "subject 用内置名或存在的 .glb/.gltf 路径；asset_info(path) 可单独排查"}
+
+        if target_h:
+            scale = float(info.get("suggested_scale") or 1.0)
+        elif subject in MODELS:
+            scale = float(MODEL_SCALES.get(subject, 1.0))
+        else:
+            h = float(info.get("height") or 0.0)
+            scale = round(2.0 / h, 6) if h > 1e-6 else 1.0  # 无注册表时按 2 单位摆件高
+        trace["scale"] = scale
+        trace["model_height"] = info.get("height")
+
+        # 3) 加载主体
+        if not run("加载主体", "add_model", {"id": "subject", "model": subject, "scale": [scale] * 3}):
+            return {"ok": False, **trace, "trace": steps}
+
+        # 4) 按包围盒取景（解决"加载了但看不见"）
+        framed = run("自动取景", "frame_subject", {"entity_id": "subject", "apply": True,
+                                                **({"fill": 0.78} if cam_preset else {})})
+        if framed is None:
+            return {"ok": False, **trace, "trace": steps}
+        trace["camera_patch"] = framed.get("patch")
+
+        # 5) 装运镜（可选）
+        if cam_preset:
+            if not run("装运镜", "apply_camera_path", {"name": cam_preset}):
+                return {"ok": False, **trace, "trace": steps,
+                        "next": "camera_path_presets() 列出可用预设名"}
+
+            # 6) 裁切验收 + 自动修（可选，这里正是上一轮新增但 AI 看不见的能力）
+            if want_verify:
+                first = run("运镜验收", "verify_video", {"samples": 9})
+                if first is None:
+                    return {"ok": False, **trace, "trace": steps}
+                trace["video_check"] = {
+                    "verdict": first.get("verdict"), "bad_ratio": first.get("bad_ratio"),
+                    "bad_frames": len(first.get("bad_frames", [])),
+                }
+                if first.get("verdict") == "cropped":
+                    run("自动修裁切", "verify_video", {"samples": 9, "apply_fix": True})
+                    final = run("复验", "verify_video", {"samples": 9})
+                    if final:
+                        trace["video_check"] = {
+                            "verdict": final.get("verdict"), "bad_ratio": final.get("bad_ratio"),
+                            "before": trace["video_check"]["bad_ratio"], "fixed": True,
+                        }
+
+        # 7) 校验 + 渲染
+        checked = run("场景校验", "validate", {})
+        if checked is None or not checked.get("passed"):
+            return {"ok": False, **trace, "trace": steps, "problems": (checked or {}).get("problems", [])}
+        rendered = run("渲染", "render", {"name": sname, "time": args.get("time", 1.0),
+                                      "include_image": bool(args.get("include_image", False))})
+        if rendered is None:
+            return {"ok": False, **trace, "trace": steps}
+        trace["stats"] = {k: rendered.get("stats", {}).get(k) for k in ("avg_luma", "color_bins")}
+        # render 把 problems 放在 diagnosis（list），suggestions 是平级字段——别当成嵌套 dict
+        trace["diagnosis"] = {"problems": rendered.get("diagnosis", []),
+                              "suggestions": rendered.get("suggestions", [])}
+
+        # 8) 存档（可选）
+        if want_save:
+            saved = run("存档", "save_scene", {"name": sname, "overwrite": args.get("overwrite", True)})
+            if saved is None:
+                return {"ok": False, **trace, "trace": steps}
+            trace["saved"] = saved.get("name")
+
+        # 像素统计的"主体不显著"对镂空/细长主体是误报——几何取景已经保证占比，
+        # 照着它去推相机会反而造成裁切。这类软诊断保留在 trace 里，但不定 verdict。
+        problems = trace.get("diagnosis", {}).get("problems", [])
+        soft = [p for p in problems if "主体不显著" in p]
+        hard = [p for p in problems if p not in soft]
+        if soft:
+            trace["diagnosis_note"] = "主体不显著属像素统计软诊断，已由几何取景覆盖，勿据此推近相机"
+        verdict = ("needs_attention" if hard
+                   or (trace.get("video_check") or {}).get("bad_ratio", 0) > 0 else "pass")
+        return {
+            "ok": True, "verdict": verdict, "name": sname, "subject": subject,
+            "steps_done": len(steps), **trace, "trace": steps,
+            "next": ("按 diagnosis.suggestions 微调后重跑 produce，或 patch_scene 手动改"
+                     if verdict != "pass" else "launch_window 预览 / package 交付；undo 可回退整条流水线"),
+        }
+
     if name == "verify_video":
         if not _current:
             return {"ok": False, "error": "当前没有场景", "next": "先 new_scene 或 load_scene"}
@@ -786,8 +935,8 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "sky_presets": list(SKY_PRESETS), "particle_presets": list(PARTICLE_PRESETS),
                 "scene_templates": template_names(),
                 "max_entities": MAX_ENTITIES, "max_point_lights": MAX_POINT_LIGHTS,
-                "workflow": WORKFLOW,
-                "next": "需要完整 scene_fields / camera_recipes / model_qa 时再调 list_capabilities()（不带 brief）",
+                "workflow": WORKFLOW, "tool_groups": TOOL_GROUPS,
+                "next": "先照 workflow 用 produce 出片；需要完整 scene_fields / camera_recipes / model_qa 时调 list_capabilities()",
             }
         return {
             "ok": True,
@@ -817,6 +966,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "max_particles_total": 4096,
             "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → MotionBlur → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
+            "tool_groups": TOOL_GROUPS,
             "camera_recipes": CAMERA_RECIPES,
             "camera_path_presets": [
                 {"name": n, "description": v["description"], "duration": v["duration"]}
