@@ -46,7 +46,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 31)
+        self.assertEqual(len(tools), 34)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -281,6 +281,31 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_scene_persistence(self):
+        """场景存档：save → list → load，相机/实体完整恢复，旧场景可 undo。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "persist-test", "preset": "night"}),
+            req(2, "add_model", {"id": "tower", "model": "eiffel-tower"}),
+            req(3, "set_scene", {"key": "camera.distance", "value": 61.5}),
+            req(4, "save_scene", {"name": "test-persist", "overwrite": True}),
+            req(5, "save_scene", {"name": "test-persist"}),
+            req(6, "new_scene", {"name": "other"}),
+            req(7, "list_scenes"),
+            req(8, "load_scene", {"name": "test-persist"}),
+            req(9, "scene_state"),
+            req(10, "undo"),
+            req(11, "load_scene", {"name": "no-such-save"}),
+        ])]
+        self.assertTrue(results[3]["ok"])
+        self.assertFalse(results[4]["ok"], "同名未 overwrite 应拒绝")
+        self.assertIn("overwrite", results[4]["next"])
+        self.assertTrue(any(s["name"] == "test-persist" for s in results[6]["scenes"]))
+        self.assertEqual(results[7]["name"], "test-persist")
+        self.assertEqual(results[7]["entities"], 2)
+        self.assertAlmostEqual(results[8]["scene"]["camera"]["distance"], 61.5, places=1)
+        self.assertEqual(results[9]["scene"]["name"], "other", "undo 应回到加载前的场景")
+        self.assertFalse(results[10]["ok"])
 
     def test_brief_capabilities_saves_context(self):
         """brief 能力集应显著小于全量，省 AI 上下文。"""

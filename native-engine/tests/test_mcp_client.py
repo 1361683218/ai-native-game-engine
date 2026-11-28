@@ -1,0 +1,67 @@
+"""用官方 MCP SDK 客户端验证协议兼容性。
+
+这个测试存在的意义：工具层的自测都是"自己喂 JSON-RPC 给自己读"，
+绕过了 MCP 规范校验。真实客户端会严格验证 tools/list 的 inputSchema、
+content part 类型等——历史上就漏掉了 parameters/inputSchema 字段名错误。
+需要 pip install mcp；未安装时跳过（不阻塞 CI）。
+"""
+import asyncio
+import json
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+try:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from mcp.types import ImageContent, TextContent
+    HAS_MCP = True
+except ImportError:  # pragma: no cover
+    HAS_MCP = False
+
+
+@unittest.skipUnless(HAS_MCP, "需要 pip install mcp 才能跑真实客户端验证")
+class TestRealMCPClient(unittest.TestCase):
+    def test_full_protocol_roundtrip(self):
+        async def run():
+            params = StdioServerParameters(
+                command="python3",
+                args=[str(ROOT / "tools" / "mcp_server.py")],
+                cwd=str(ROOT),
+            )
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as session:
+                    await session.initialize()
+
+                    # 1) tools/list：每个工具必须带 inputSchema（不是 parameters）
+                    tools = await session.list_tools()
+                    self.assertGreaterEqual(len(tools.tools), 34)
+                    for t in tools.tools:
+                        self.assertTrue(hasattr(t, "input_schema"),
+                                        f"{t.name} 缺少 inputSchema，官方客户端会拒绝连接")
+
+                    # 2) render：图片必须是独立 ImageContent，文本不能塞 base64
+                    await session.call_tool("new_scene", {"name": "client-test", "preset": "studio"})
+                    await session.call_tool("add_model", {"id": "tw", "model": "eiffel-tower"})
+                    await session.call_tool("frame_subject", {"entity_id": "tw", "apply": True})
+                    res = await session.call_tool("render", {"name": "client-test", "time": 1.0})
+                    texts = [p for p in res.content if isinstance(p, TextContent)]
+                    images = [p for p in res.content if isinstance(p, ImageContent)]
+                    self.assertEqual(len(texts), 1)
+                    self.assertEqual(len(images), 1)
+                    self.assertLess(len(texts[0].text), 5000, "base64 不应污染 text content")
+                    self.assertEqual(images[0].mime_type, "image/png")
+                    self.assertTrue(images[0].data.startswith("iVBOR"))
+
+                    # 3) 错误工具调用：isError + next 建议
+                    err = await session.call_tool("add_model", {"id": "x", "model": "no.glb"})
+                    self.assertTrue(err.is_error)
+                    body = json.loads(err.content[0].text)
+                    self.assertIn("next", body)
+
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()

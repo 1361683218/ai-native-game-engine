@@ -317,6 +317,14 @@ cargo test                                     # 4 项相机交互单测
 - **`engine_health` 自检**：AI 遇到渲染失败先自查（release 二进制是否编译、资产是否齐全、工具数），附最可能的修复动作——最常见坑是只 `cargo build` 没重建 release。
 - 工具数 30 → 31；Python 73 → 75；Rust 20/20、零警告。**AI-first 的设计原则**：省上下文、错误可自救、失败早暴露、状态可自查。
 
+**v10：跨会话续工作 + 真实 MCP 客户端验收**。这轮补两个 AI-first 硬缺口：
+
+- **场景持久化**：新增 `save_scene` / `load_scene` / `list_scenes`——AI 每次会话都是全新的，之前搭的场景全丢。存档落 `projects/saved/<name>.json`，同名默认拒绝覆盖（防误操作），存档校验不通过拒存，load 时旧场景进 undo 栈可回退。验证：会话 A 建场景存档 → 会话 B 全新进程加载，相机参数/实体完整保留、渲染正常。
+- **真实 MCP 客户端验证**：装官方 `mcp` Python SDK 做端到端测试，抓到**协议级大 bug**——34 个工具全用 `parameters` 字段，MCP 规范要求 `inputSchema`，官方 SDK 直接拒绝连接（`ListToolsResult` 校验失败）。之前所有自测都是"自己喂 JSON-RPC 给自己读"，绕过了协议校验。修法：内部 TOOLS 沿用 `parameters`，tools/list 出口映射成 `inputSchema`。测试固化在 `tests/test_mcp_client.py`（SDK 未装时自动跳过）。
+- **验收结果**：官方 SDK 识别 34 工具、`render` 返回 `TextContent + ImageContent`（文本 899 字符、图片 184KB 独立 part）、错误调用 `isError=True` 且带 next、存档/读档全通。**这证明 image content part 修复和协议合规是真的，不是自测假象。**
+- 顺手清理 `projects/` 下 25MB 历史调试产物（旧备份在 `/tmp/native-engine-projects-backup-*`），只留 `saved/` 存档 12KB。
+- 工具数 31 → 34；Python 75 → 77；Rust 20/20、零警告。
+
 ---
 
 ## 诚实状态

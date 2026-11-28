@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import re
 import subprocess
 import sys
 import time
@@ -537,6 +538,26 @@ TOOLS = [
     {
         "name": "scene_state",
         "description": "返回当前场景完整 JSON 与渲染历史。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "save_scene",
+        "description": "把当前场景存到 projects/saved/<name>.json，AI 跨会话续工作用。不传 name 用场景自带名字。",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "存档名（英文，安全字符）"},
+            "overwrite": {"type": "boolean", "description": "同名时是否覆盖，默认 false 防误覆盖"},
+        }},
+    },
+    {
+        "name": "load_scene",
+        "description": "从存档恢复场景到当前会话（旧场景进 undo 栈可回退）。也可传任意 .json 场景路径。",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "save_scene 存的存档名，或 .json 路径"},
+        }, "required": ["name"]},
+    },
+    {
+        "name": "list_scenes",
+        "description": "列出所有已保存的场景存档（名字、大小、实体数、保存时间），不加载。",
         "parameters": {"type": "object", "properties": {}},
     },
     {
@@ -1266,6 +1287,70 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "scene_state":
         return {"ok": True, "scene": _current, "history": _history, "last_diagnosis": _last_diagnosis}
 
+    if name in ("save_scene", "load_scene", "list_scenes"):
+        saved_dir = PROJECTS / "saved"
+        saved_dir.mkdir(parents=True, exist_ok=True)
+
+        if name == "list_scenes":
+            items = []
+            for p in sorted(saved_dir.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+                try:
+                    s = json.loads(p.read_text(encoding="utf-8"))
+                    problems = validate(s)
+                    items.append({"name": p.stem, "size_kb": round(p.stat().st_size / 1024, 2),
+                                  "entities": len(s.get("entities", [])),
+                                  "saved_at": p.stat().st_mtime,
+                                  "valid": not problems,
+                                  "camera": s.get("camera", {}).get("path_duration")})
+                except Exception as exc:
+                    items.append({"name": p.stem, "error": str(exc)})
+            return {"ok": True, "scenes": items, "count": len(items),
+                    "next": ("load_scene(name) 恢复；" if items else "先 new_scene 建场景再 save_scene(name)；") +
+                            "存档在 projects/saved/，可跨会话续工作"}
+
+        if name == "save_scene":
+            if not _current:
+                return {"ok": False, "error": "当前没有场景可保存",
+                        "next": "先 new_scene 或 load_template 建场景"}
+            sname = re.sub(r"[^A-Za-z0-9_-]", "_", args.get("name") or _current.get("name", "untitled"))
+            path = saved_dir / f"{sname}.json"
+            if path.exists() and not args.get("overwrite"):
+                return {"ok": False, "error": f"存档 {sname} 已存在",
+                        "next": "换名字，或 save_scene(name, overwrite=true) 覆盖"}
+            problems = validate(_current)
+            if problems:
+                return {"ok": False, "error": "场景未通过校验，拒绝存档", "problems": problems,
+                        "next": "按 problems 修好后重试；validate() 可看详情"}
+            path.write_text(json.dumps(_current, ensure_ascii=False, indent=2), encoding="utf-8")
+            return {"ok": True, "name": sname, "path": str(path),
+                    "entities": len(_current["entities"]),
+                    "size_kb": round(path.stat().st_size / 1024, 2),
+                    "next": "load_scene(name) 可在新会话恢复；list_scenes() 看全部存档"}
+
+        # load_scene
+        lname = args["name"]
+        path = ROOT / lname if lname.endswith(".json") else saved_dir / f"{lname}.json"
+        if not path.exists():
+            return {"ok": False, "error": f"存档不存在: {path}",
+                    "next": "先 list_scenes() 看有哪些存档；或传完整 .json 路径"}
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": f"读取存档失败: {exc}",
+                    "next": "检查文件是否为合法 JSON 场景"}
+        problems = validate(loaded)
+        if problems:
+            return {"ok": False, "error": "存档场景校验失败", "problems": problems,
+                    "next": "存档可能损坏或来自旧版本；换一个存档或手工修 JSON"}
+        _snapshot()  # 旧场景进 undo 栈，可回退
+        _current = loaded
+        _history = []
+        _last_diagnosis = None
+        return {"ok": True, "name": path.stem, "scene": _current,
+                "entities": len(_current["entities"]),
+                "note": "旧场景已进 undo 栈，可 undo 回退",
+                "next": "render 看画面；patch_scene 继续迭代；save_scene 存新版本"}
+
     if name == "launch_window":
         bin_path = _find_bin()
         if not bin_path.exists():
@@ -1330,7 +1415,14 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if method == "ping":
         return rpc_result(rid, {})
     if method == "tools/list":
-        return rpc_result(rid, {"tools": TOOLS})
+        # MCP 规范要求字段名 inputSchema（不是 parameters）。内部 TOOLS 沿用
+        # parameters 便于 Python 侧读取，出口做一次映射，避免真实客户端拒绝连接。
+        wire_tools = [
+            {k: v for k, v in t.items() if k != "parameters"} |
+            {"inputSchema": t.get("parameters", {"type": "object", "properties": {}})}
+            for t in TOOLS
+        ]
+        return rpc_result(rid, {"tools": wire_tools})
     if method == "prompts/list":
         return rpc_result(rid, {"prompts": [
             {"name": "build_scene", "description": "从零搭一个可渲染场景的标准工作流（含工具调用顺序）"},
