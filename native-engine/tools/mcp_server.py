@@ -37,6 +37,8 @@ from camera_path import (  # noqa: E402
 )
 from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
+from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
+from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
 PROTOCOL = "2024-11-05"
 SERVER_NAME = "native-game-engine"
@@ -182,6 +184,20 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
 
 # ---------- 工具 schema ----------
 TOOLS = [
+    {
+        "name": "verify_video",
+        "description": (
+            "交付前验收运镜：沿 camera.path 采样 N 帧，用 bbox 几何投影检测主体裁切/出画，"
+            "可选真实渲染抽帧查黑帧。输出 verdict、出问题的时间点、以及一键修复 patch。"
+            "解决'视频中段主体被裁才发现'。有 camera.path 的场景做视频前先跑这个。"
+        ),
+        "parameters": {"type": "object", "properties": {
+            "samples": {"type": "number", "description": "采样帧数，默认 9"},
+            "entity_id": {"type": "string", "description": "要验的主体实体 id，默认取第一个模型实体"},
+            "render_check": {"type": "boolean", "description": "true 则首/中/尾真实渲染查黑帧，默认 false"},
+            "apply_fix": {"type": "boolean", "description": "true 则把修复 patch 写进当前场景（可 undo）"},
+        }},
+    },
     {
         "name": "engine_health",
         "description": "AI 自检引擎状态：release 二进制是否编译、知识库资产是否齐全、工具是否可调用。渲染失败/模型加载异常时先跑这个，别瞎猜。",
@@ -598,6 +614,144 @@ def _find_bin() -> Path:
 
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
+
+    if name == "verify_video":
+        if not _current:
+            return {"ok": False, "error": "当前没有场景", "next": "先 new_scene 或 load_scene"}
+        cam = _current.get("camera", {})
+        if not cam.get("path"):
+            return {"ok": False, "error": "场景没有 camera.path，无法验收运镜",
+                    "next": "先 apply_camera_path(name) 装轨道，或手写一个 camera.path"}
+        # 收集主体 bbox（世界空间：模型 bbox × 实体 scale + position）
+        targets = []
+        for e in _current["entities"]:
+            if args.get("entity_id") and e["id"] != args["entity_id"]:
+                continue
+            if not e.get("model"):
+                continue
+            p = ROOT / e["model"]
+            if not p.exists():
+                continue
+            try:
+                info = describe_asset(p)
+            except Exception:
+                continue
+            sc = e.get("scale", [1.0, 1.0, 1.0])
+            sc = [float(sc[i]) for i in range(3)] if isinstance(sc, list) else [float(sc)] * 3
+            pos = [float(e.get("position", [0, 0, 0])[i]) for i in range(3)]
+            bmin = [info["bbox_min"][i] * sc[i] + pos[i] for i in range(3)]
+            bmax = [info["bbox_max"][i] * sc[i] + pos[i] for i in range(3)]
+            targets.append({"id": e["id"], "bmin": bmin, "bmax": bmax})
+
+        if not targets:
+            return {"ok": False, "error": "场景里没有可投影的模型实体",
+                    "next": "先 add_model 放主体；程序化几何实体不参与 bbox 投影验收"}
+
+        samples = max(3, min(61, int(args.get("samples", 9))))
+        duration = max(float(cam.get("path_duration", 3.0)), 1e-3)
+        frames = []
+        for i in range(samples):
+            t = duration * i / (samples - 1)
+            at = camera_at_time(_current, t) or cam
+            cam_at = {"yaw": at["yaw"], "distance": at["distance"], "height": at["height"],
+                      "target_y": at["target_y"], "fov": at["fov"]}
+            per_target = []
+            for tg in targets:
+                p = project_bbox_ndc(tg["bmin"], tg["bmax"], cam_at)
+                per_target.append({"id": tg["id"], "visible": p["visible"],
+                                   "overflow": p["overflow"], "fill_y": p["fill_y"],
+                                   "ndc": p["ndc"]})
+            bad = [x for x in per_target if not x["visible"]]
+            frames.append({"t": round(t, 3), "u": round(i / (samples - 1), 3),
+                           "ok": not bad, "issues": bad,
+                           "camera": {k: round(v, 2) for k, v in cam_at.items()}})
+
+        bad_frames = [f for f in frames if not f["ok"]]
+        # 取第一个坏帧的主体做修复建议（用该帧相机）
+        fix_patch = None
+        if bad_frames:
+            bad_t = bad_frames[0]["t"]
+            at = camera_at_time(_current, bad_t) or cam
+            # 对每一帧都算一次修复距离取最大值：不同 yaw 下 bbox 投影大小不同，
+            # 只按单个坏帧算会漏掉其他角度（实测 bad_ratio 1.0→0.44 没清干净）。
+            worst = None
+            for f in frames:
+                at_f = camera_at_time(_current, f["t"]) or cam
+                cam_f = {"yaw": at_f["yaw"], "distance": at_f["distance"],
+                         "height": at_f["height"], "target_y": at_f["target_y"], "fov": at_f["fov"]}
+                # margin 1.15：俯视/斜角时最近角点深度比 d-radius 更近，1.08 会留 ~2% 底边裁切
+                cand = framing_fix(targets[0]["bmin"], targets[0]["bmax"], cam_f, margin=1.15)
+                if worst is None or cand["camera.distance"] > worst["camera.distance"]:
+                    worst = cand
+            fix = worst
+            # 场景有 camera.path 时引擎只用关键帧，顶层 camera.* 会被忽略——
+            # 所以修复必须落到 path 的关键帧上，否则 apply_fix 看起来成功但画面不变。
+            fix_patch = {"camera.path": [], "camera.distance": fix["camera.distance"],
+                         "camera.height": fix["camera.height"],
+                         "camera.target_y": fix["camera.target_y"]}
+            for kf in cam["path"]:
+                new_kf = dict(kf)
+                new_kf["distance"] = fix["camera.distance"]
+                new_kf["height"] = fix["camera.height"]
+                new_kf["target_y"] = fix["camera.target_y"]
+                fix_patch["camera.path"].append(new_kf)
+            if args.get("apply_fix"):
+                _snapshot()
+                _current["camera"]["path"] = fix_patch["camera.path"]
+                for k in ("camera.distance", "camera.height", "camera.target_y"):
+                    set_field(_current, k, fix_patch[k])
+
+        result = {
+            "ok": True, "verdict": "pass" if not bad_frames else "cropped",
+            "samples": samples, "duration": duration,
+            "subjects": [t["id"] for t in targets],
+            "bad_frames": [{"t": f["t"], "u": f["u"], "issues": f["issues"]} for f in bad_frames],
+            "bad_ratio": round(len(bad_frames) / samples, 3),
+            "suggested_patch": fix_patch,
+            "frames": frames,
+        }
+        if bad_frames:
+            result["next"] = ("已应用修复 patch，重新 verify_video 确认" if args.get("apply_fix")
+                              else f"patch_scene(set={fix_patch}) 推远相机，或 verify_video(apply_fix=true) 一键修")
+        else:
+            result["next"] = "运镜全程主体完整入画，可以 render_video 出片"
+
+        # 可选：首/中/尾真实渲染查黑帧
+        if args.get("render_check"):
+            render_states = []
+            for label, idx in (("first", 0), ("middle", samples // 2), ("last", samples - 1)):
+                f = frames[idx]
+                at = camera_at_time(_current, f["t"]) or cam
+                # 用临时场景固定该帧相机（去掉 path 避免引擎再插值）
+                probe = copy.deepcopy(_current)
+                probe["camera"].pop("path", None)
+                probe["camera"].update({k: at[k] for k in ("yaw", "distance", "height", "target_y", "fov")})
+                proj = PROJECTS / "_verify"
+                proj.mkdir(parents=True, exist_ok=True)
+                sp, pp = proj / f"{label}.json", proj / f"{label}.png"
+                sp.write_text(json.dumps(probe, ensure_ascii=False), encoding="utf-8")
+                bin_path = _find_bin()
+                if not bin_path.exists():
+                    render_states.append({"frame": label, "error": "release 二进制未编译"})
+                    break
+                try:
+                    proc = subprocess.run([str(bin_path), str(pp), str(sp), str(f["t"])],
+                                          cwd=ROOT, capture_output=True, text=True, timeout=90)
+                    stats = {}
+                    for line in proc.stdout.splitlines():
+                        if line.startswith("STATS_JSON:"):
+                            stats = json.loads(line[len("STATS_JSON:"):])
+                    luma = float(stats.get("avg_luma", 0))
+                    render_states.append({"frame": label, "t": f["t"], "avg_luma": round(luma, 1),
+                                          "black_frame": luma < 5,
+                                          "color_bins": stats.get("color_bins")})
+                except Exception as exc:
+                    render_states.append({"frame": label, "error": str(exc)})
+            result["render_check"] = render_states
+            if any(r.get("black_frame") for r in render_states):
+                result["verdict"] = "black_frame"
+                result["next"] = "有黑帧：检查 light/sky/相机是否看向场景外"
+        return result
 
     if name == "engine_health":
         debug_bin = ROOT / "target" / "debug" / "native-engine"

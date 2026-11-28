@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "tools" / "mcp_server.py"
 sys.path.insert(0, str(ROOT / "tools"))
 from mcp_server import diagnose  # noqa: E402
+from scene_model import blank_scene, new_entity  # noqa: E402
 
 
 def run_requests(requests: list[dict]) -> list[dict]:
@@ -46,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 34)
+        self.assertEqual(len(tools), 35)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -281,6 +282,43 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_verify_video_detects_and_fixes_crop(self):
+        """运镜验收：几何投影检出裁切，apply_fix 改关键帧后全清。"""
+        from camera_framing import project_bbox, suggest_fix
+        bmin, bmax = [-8.0, 0.0, -8.0], [8.0, 33.0, 8.0]
+        near = {"yaw": 0, "distance": 25, "height": 4, "target_y": 16.5, "fov": 44}
+        far = {"yaw": 0, "distance": 50, "height": 8, "target_y": 16.5, "fov": 44}
+        self.assertFalse(project_bbox(bmin, bmax, near)["visible"])
+        self.assertTrue(project_bbox(bmin, bmax, far)["visible"])
+        fix = suggest_fix(bmin, bmax, near, margin=1.15)
+        fixed = {**near, **{k.split(".")[-1]: v for k, v in fix.items()}}
+        self.assertTrue(project_bbox(bmin, bmax, fixed)["visible"],
+                        "修复 patch 应让主体完整入画")
+
+        # 工具层：坏运镜存档 → verify_video → apply_fix → pass
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            scene = blank_scene("crop-check")
+            scene["entities"].append(new_entity("tower", "cube", model="assets/models/EiffelTower/eiffel-light.glb"))
+            scene["camera"]["path"] = [
+                {"t": 0.0, "yaw": -30, "distance": 24, "height": 4, "target_y": 16.5, "fov": 44, "easing": "linear"},
+                {"t": 1.0, "yaw": 30, "distance": 20, "height": 3, "target_y": 16.5, "fov": 44, "easing": "linear"},
+            ]
+            scene["camera"]["path_duration"] = 6.0
+            p = Path(td) / "crop.json"
+            p.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")
+            results = [tool_result(r) for r in run_requests([
+                req(1, "load_scene", {"name": str(p)}),
+                req(2, "verify_video", {"samples": 7}),
+                req(3, "verify_video", {"samples": 7, "apply_fix": True}),
+                req(4, "verify_video", {"samples": 7}),
+            ])]
+            self.assertEqual(results[1]["verdict"], "cropped")
+            self.assertGreater(results[1]["bad_ratio"], 0)
+            self.assertIn("camera.path", results[1]["suggested_patch"])
+            self.assertEqual(results[3]["verdict"], "pass")
+            self.assertEqual(results[3]["bad_ratio"], 0)
 
     def test_scene_persistence(self):
         """场景存档：save → list → load，相机/实体完整恢复，旧场景可 undo。"""

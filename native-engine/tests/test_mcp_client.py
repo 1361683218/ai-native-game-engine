@@ -35,11 +35,22 @@ class TestRealMCPClient(unittest.TestCase):
                     await session.initialize()
 
                     # 1) tools/list：每个工具必须带 inputSchema（不是 parameters）
+                    init = await session.initialize()
+                    self.assertEqual(init.protocol_version, "2024-11-05")
+
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 34)
+                    self.assertGreaterEqual(len(tools.tools), 35)
                     for t in tools.tools:
                         self.assertTrue(hasattr(t, "input_schema"),
                                         f"{t.name} 缺少 inputSchema，官方客户端会拒绝连接")
+
+                    # prompts 路径也要验：tools/list 的字段名 bug 曾经全员中招
+                    prompts = await session.list_prompts()
+                    names = [p.name for p in prompts.prompts]
+                    self.assertEqual(names, ["build_scene", "iterate_scene", "cinematic_video"])
+                    for pname in names:
+                        got = await session.get_prompt(pname)
+                        self.assertTrue(got.messages[0].content.text)
 
                     # 2) render：图片必须是独立 ImageContent，文本不能塞 base64
                     await session.call_tool("new_scene", {"name": "client-test", "preset": "studio"})

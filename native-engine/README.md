@@ -325,6 +325,14 @@ cargo test                                     # 4 项相机交互单测
 - 顺手清理 `projects/` 下 25MB 历史调试产物（旧备份在 `/tmp/native-engine-projects-backup-*`），只留 `saved/` 存档 12KB。
 - 工具数 31 → 34；Python 75 → 77；Rust 20/20、零警告。
 
+**v11：交付前一键验收运镜 + 协议健壮性**。用户反复遇到"视频中段主体被裁才发现"，这轮把验收做成 AI 可调用的工具：
+
+- **`verify_video`**：沿 `camera.path` 采样 N 帧（默认 9），用 bbox 几何投影检测裁切——不用像素统计（塔顶被切时中心亮度可能依然很好）。相机约定与 `src/renderer.rs::Camera` 完全对齐（eye/pitch/basis/透视除法），投影 bbox 8 角点到 NDC，报出哪一帧哪个方向越界 + 一键修复 patch。可选 `render_check` 真实渲染首/中/尾查黑帧。
+- **两个必须踩了才懂的坑**：① WebGPU 透视除法的 depth 是 `dot(v,forward)`（正数在前），不是 `-dot`，写反会全判 behind_camera；② 场景有 `camera.path` 时引擎**只用关键帧**，顶层 `camera.distance` 会被忽略——修复必须落到 path 每个 keyframe 上，否则 `apply_fix` 看起来成功画面却不变；③ 只按单个坏帧算修复距离会漏其他 yaw 角（实测 bad_ratio 1.0→0.44），要对全帧取最大并留 15% margin 才能清干净。
+- **实测闭环**：故意推太近的运镜（distance 24→20）→ `verify_video` 判 `cropped / bad_ratio=1.0` → `apply_fix=true` → 再验 `pass / 0.0`。
+- **协议健壮性**：真实客户端补验 prompts（build_scene/iterate_scene/cinematic_video）、initialize 版本、`notifications/initialized` 不回包且不破坏连接；固化进 `tests/test_mcp_client.py`。
+- 工具数 34 → 35；Python 77 → 78；Rust 20/20、零警告。
+
 ---
 
 ## 诚实状态
