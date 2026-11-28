@@ -25,9 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from scene_model import (  # noqa: E402
-    MAX_ENTITIES, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS, MODEL_SCALES, PRESETS, SCENE_FIELDS, SHAPES,
-    apply_patch, blank_scene, build_template, fog_preset_fields, fog_preset_names,
-    new_entity, new_light, set_field, template_names, validate,
+    MAX_ENTITIES, MAX_PARTICLES_PER_EMITTER, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS,
+    MODEL_SCALES, PARTICLE_PRESETS, PRESETS, SCENE_FIELDS, SHAPES, SKY_PRESETS,
+    apply_patch, blank_scene, build_emitter, build_template, fog_preset_fields,
+    fog_preset_names, new_emitter, new_entity, new_light, set_field, template_names, validate,
 )
 from camera_path import (  # noqa: E402
     CAMERA_PATH_PRESETS, CHANNELS, EASINGS, build_camera_path,
@@ -144,6 +145,21 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
             elif bins > 40 and density < 0.01:
                 suggestions.append("雾效很淡；想要氛围感可套 apply_fog_preset('morning_mist')")
 
+        # 新特性诊断：只给建议不自动改 patch——夜景是刻意创作选择，不该被 AI 强行改成白天
+        sky = scene.get("sky", {})
+        if isinstance(sky, dict) and sky.get("procedural"):
+            tod = float(sky.get("time_of_day", 12.0))
+            if len(tone) == 3 and tone[0] > 0.7 and (tod < 6 or tod > 19):
+                suggestions.append(
+                    f"当前是夜景（{tod:.1f}时，暗部 {tone[0]:.0%}）；"
+                    "若主体不够清晰可 set sky.time_of_day=10 或加点光源"
+                )
+            if sky.get("cycle_speed", 0) and scene.get("post", {}).get("auto_exposure"):
+                suggestions.append("日夜循环演示建议关掉 post.auto_exposure，否则昼夜对比会被自动曝光抹平")
+        particles = scene.get("particles", [])
+        if particles and luma > 200:
+            suggestions.append("画面偏亮且含粒子；可降 post.particle_intensity 或减小发射器 count")
+
     hard = [p for p in problems if "构图良好" not in p]
     # 合并 sets 到 patch（历史 bug：之前 sets[...] 的建议没进 suggested_patch，AI 拿到的是空 patch）
     if sets:
@@ -244,6 +260,76 @@ TOOLS = [
         },
     },
     {
+        "name": "sky_presets",
+        "description": (
+            "列出程序化天空预设：clear-noon/golden-hour/blue-hour/starry-night/full-day-cycle。"
+            "含大气渐变、云层、星空、太阳月亮；日夜循环会自动同步方向光与雾色。"
+        ),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "apply_sky_preset",
+        "description": (
+            "一键套用程序化天空（含日夜循环）。full-day-cycle 让天色在 5 秒内从黎明走到夜晚，"
+            "做演示视频前用 render(time=0/2.5/5) 抽查三个时段。自动快照可 undo。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": list(SKY_PRESETS), "description": "sky_presets 列出的预设名"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "particle_presets",
+        "description": "列出粒子预设：fireflies/embers/snowfall/dust-motes/energy-rain。粒子按时间确定性求值，视频逐帧连续。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "apply_particle_preset",
+        "description": "一键往场景加一个粒子发射器，可按 id/count/position/color 等整轨覆盖。自动快照可 undo。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": list(PARTICLE_PRESETS), "description": "particle_presets 列出的预设名"},
+                "id": {"type": "string", "description": "发射器 id，默认用预设名"},
+                "overrides": {"type": "object", "description": "如 {'position': [0,1,0], 'count': 400, 'color': [2,1,0]}"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "add_particles",
+        "description": (
+            "直接添加粒子发射器（比预设更可控）：position/direction/spread 定发射位置与锥角，"
+            "gravity/wind/turbulence 定运动，size/size_end+color/color_end 定生命周期外观，"
+            "kind 0=软光点 1=火星 2=烟雾 3=星芒。单发射器最多 1024 粒，全场 4096 粒。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "position": {"type": "array", "items": {"type": "number"}},
+                "direction": {"type": "array", "items": {"type": "number"}},
+                "count": {"type": "integer"},
+                "lifetime": {"type": "number"},
+                "speed": {"type": "number"},
+                "spread": {"type": "number"},
+                "gravity": {"type": "number"},
+                "wind": {"type": "array", "items": {"type": "number"}},
+                "size": {"type": "number"},
+                "size_end": {"type": "number"},
+                "color": {"type": "array", "items": {"type": "number"}},
+                "color_end": {"type": "array", "items": {"type": "number"}},
+                "intensity": {"type": "number"},
+                "kind": {"type": "integer", "enum": [0, 1, 2, 3]},
+                "turbulence": {"type": "number"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
         "name": "fog_presets",
         "description": "列出体积雾语义预设（AI 不用推 density/falloff/g 裸参数，一句预设名得成品雾效）。",
         "parameters": {"type": "object", "properties": {}},
@@ -324,6 +410,11 @@ TOOLS = [
                 "camera_path_preset": {"type": "string", "description": "套用运镜预设（在 set 之前）"},
                 "camera_path": {"type": "array", "items": {"type": "object"}, "description": "直接给关键帧数组，优先于预设"},
                 "camera_path_overrides": {"type": "object", "description": "预设整轨覆盖项"},
+                "sky_preset": {"type": "string", "enum": list(SKY_PRESETS), "description": "一键套用程序化天空（set 可继续覆盖单项）"},
+                "particle_preset": {"type": "string", "enum": list(PARTICLE_PRESETS), "description": "按预设加一个粒子发射器"},
+                "particle_id": {"type": "string", "description": "粒子预设生成的发射器 id"},
+                "particle_overrides": {"type": "object", "description": "粒子预设的字段覆盖"},
+                "add_particles": {"type": "array", "items": {"type": "object"}, "description": "直接添加粒子发射器列表"},
             },
         },
     },
@@ -422,7 +513,11 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
             "max_point_lights": MAX_POINT_LIGHTS,
-            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → SSR → VolumetricFog → DOF → TAA → Exposure → Bloom → Tonemap",
+            "sky_presets": list(SKY_PRESETS),
+            "particle_presets": list(PARTICLE_PRESETS),
+            "particle_kinds": ["soft", "ember", "smoke", "star"],
+            "max_particles_total": 4096,
+            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
             "camera_path_presets": [
@@ -443,6 +538,57 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     scene = _ensure_scene()
     assert scene is not None
+
+    if name == "sky_presets":
+        return {"ok": True, "presets": [
+            {"name": n, "config": dict(v)} for n, v in SKY_PRESETS.items()
+        ], "next": "apply_sky_preset(name) 套用；patch_scene(set={'sky.time_of_day': ...}) 微调"}
+
+    if name == "apply_sky_preset":
+        preset = args.get("name")
+        if preset not in SKY_PRESETS:
+            return {"ok": False, "error": f"未知天空预设 {preset}，可选 {list(SKY_PRESETS)}"}
+        _snapshot()
+        scene["sky"] = copy.deepcopy(SKY_PRESETS[preset])
+        return {"ok": True, "preset": preset, "sky": scene["sky"],
+                "next": "render 看天空；full-day-cycle 用 render(time=0/2.5/5) 抽查日夜"}
+
+    if name == "particle_presets":
+        return {"ok": True, "presets": [
+            {"name": n, "config": dict(v), "kind": v.get("kind", 0)}
+            for n, v in PARTICLE_PRESETS.items()
+        ], "kinds": ["soft", "ember", "smoke", "star"],
+            "next": "apply_particle_preset(name, overrides) 或 add_particles 自定义"}
+
+    if name == "apply_particle_preset":
+        preset = args.get("name")
+        try:
+            built = build_emitter(preset, args.get("id"), args.get("overrides"))
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+        if any(p.get("id") == built["id"] for p in scene.get("particles", [])):
+            return {"ok": False, "error": f"发射器 id 重复: {built['id']}"}
+        _snapshot()
+        scene.setdefault("particles", []).append(built)
+        return {"ok": True, "emitter": built,
+                "next": "render(time=...) 看粒子；与 sky preset + camera path 组合做演示视频"}
+
+    if name == "add_particles":
+        spec = dict(args)
+        emitter_id = spec.pop("id", None)
+        if not emitter_id:
+            return {"ok": False, "error": "add_particles 需要 id"}
+        try:
+            built = new_emitter(emitter_id, **spec)
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+        if any(p.get("id") == emitter_id for p in scene.get("particles", [])):
+            return {"ok": False, "error": f"发射器 id 重复: {emitter_id}"}
+        if built["count"] > MAX_PARTICLES_PER_EMITTER:
+            return {"ok": False, "error": f"单发射器 count 超过 {MAX_PARTICLES_PER_EMITTER}"}
+        _snapshot()
+        scene.setdefault("particles", []).append(built)
+        return {"ok": True, "emitter": built, "next": "render 看粒子效果"}
 
     if name == "fog_presets":
         return {"ok": True, "presets": [
@@ -769,6 +915,8 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 "用 native-engine 工具从零搭场景：\n" + "\n".join(WORKFLOW) +
                 "\n更快的方式：scene_templates 选一个模板 → load_template → render 看画面 → patch_scene 微调。"
                 "\n相机不确定时直接套 camera_recipes（model_closeup / wide_scene / low_angle）。"
+                "\n氛围：apply_sky_preset 一键程序化天空（日夜/云/星空），apply_particle_preset 一键撒粒子"
+                "（萤火/火星/雪/尘埃/能量雨）；两者都可用 set 微调，不必推裸参数。"
             )
         elif name == "cinematic_video":
             text = (
@@ -776,6 +924,8 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 "1) camera_path_presets 看有哪些轨道（arc_reveal / dolly_in / crane_up / orbit_hero / hold_push）\n"
                 "2) apply_camera_path(name, overrides) 装轨道；overrides 可整轨平移 distance/yaw 或改 duration\n"
                 "3) describe_camera_path(samples=8, time=...) 看轨迹与关键帧表，确认不会穿模\n"
+                "3.5) 想让演示更抓眼：apply_sky_preset('full-day-cycle') + apply_particle_preset(...)，"
+                "并 set post.auto_exposure=false 保留昼夜光比；用 render(time=...) 抽查不同天色\n"
                 "4) render(time=0)、render(time=duration/2)、render(time=duration) 抽查首中尾三帧；"
                 "不满意就 undo 换预设\n"
                 "5) 用 tools/render_video.py 直接渲染场景自带的 camera.path → MP4；"

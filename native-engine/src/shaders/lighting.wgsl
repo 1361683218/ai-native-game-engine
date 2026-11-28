@@ -22,6 +22,9 @@ struct LightUniforms {
     ambient_sky: vec4<f32>,      // rgb=上方环境光
     ambient_ground: vec4<f32>,   // rgb=下方环境光
     env_params: vec4<f32>,       // x=HDRI 强度, y=是否启用(0/1)
+    sky_params: vec4<f32>,       // x=程序化启用, y=time_of_day, z=云量, w=云速
+    sky_params2: vec4<f32>,      // x=星光, y=太阳高度sin, z=time, w=day_factor（CPU 求解）
+    sky_sun: vec4<f32>,          // xyz=指向太阳, w=sunset（与方向光分离：夜晚光来自月亮）
 };
 
 @group(0) @binding(0) var<uniform> u: LightUniforms;
@@ -106,10 +109,100 @@ fn shadow_visibility(world_pos: vec3<f32>, NoL: f32) -> f32 {
     return vis / 9.0;
 }
 
+// ============ 程序化天空：大气渐变 + 晨昏 + 太阳/月亮 + 星空 + FBM 云层 ============
+// 数值全部从 CPU 侧的日夜求解传入，避免 GPU/CPU 两套时间公式漂移。
+
+fn hash31(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.3183099 + vec3<f32>(0.11, 0.27, 0.43));
+    q = q + vec3<f32>(dot(q, q.yzx + vec3<f32>(19.19)));
+    return fract((q.x + q.y) * q.z);
+}
+
+fn value_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (vec3<f32>(3.0) - vec3<f32>(2.0) * f);
+    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let a = mix(mix(n000, n100, w.x), mix(n010, n110, w.x), w.y);
+    let b = mix(mix(n001, n101, w.x), mix(n011, n111, w.x), w.y);
+    return mix(a, b, w.z);
+}
+
+fn fbm(p: vec3<f32>) -> f32 {
+    var sum = 0.0;
+    var amp = 0.5;
+    var q = p;
+    for (var i = 0; i < 4; i = i + 1) {
+        sum = sum + value_noise(q) * amp;
+        q = q * 2.03 + vec3<f32>(11.3, 7.7, 3.1);
+        amp = amp * 0.5;
+    }
+    return sum;
+}
+
+fn procedural_sky(dir: vec3<f32>) -> vec3<f32> {
+    let d = normalize(dir);
+    // day / sunset 由 CPU 侧 SkyConfig::evaluate 求解后传入，两侧不各算一套公式
+    let day = u.sky_params2.w;
+    let sunset = u.sky_sun.w;
+    let up = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+
+    // 大气渐变：白天蓝、夜晚深靛，地平线更亮
+    let day_col = mix(vec3<f32>(0.62, 0.76, 0.88), vec3<f32>(0.10, 0.30, 0.62), pow(up, 0.65));
+    let night_col = mix(vec3<f32>(0.03, 0.05, 0.10), vec3<f32>(0.008, 0.015, 0.04), pow(up, 0.5));
+    var col = mix(night_col, day_col, day);
+    // 晨昏地平线暖化（与 Rust 侧 fog_color 同一套权重）
+    let warm = sunset * exp(-max(d.y, 0.0) * 4.0) * 0.7;
+    col = mix(col, vec3<f32>(1.0, 0.42, 0.18), warm);
+
+    // 太阳盘 / 月亮盘：用 sky_sun 而非方向光（夜晚方向光指向月亮）
+    let sun_dir = normalize(u.sky_sun.xyz);
+    let sd = max(dot(d, sun_dir), 0.0);
+    col = col + vec3<f32>(1.0, 0.90, 0.72)
+        * (pow(sd, 4096.0) * u.sun_params.w * 3.0 + pow(sd, 48.0) * 0.35 * day);
+    let md = max(dot(d, -sun_dir), 0.0);
+    col = col + vec3<f32>(0.72, 0.82, 1.0) * pow(md, 8192.0) * (1.0 - day) * 2.5;
+
+    // 星空：球面方向网格 hash 稀疏取点，夜间闪烁
+    let night = 1.0 - day;
+    if (night > 0.05 && d.y > 0.0) {
+        let r = hash31(floor(d * 260.0));
+        let star = smoothstep(0.988, 0.999, r) * night * u.sky_params2.x;
+        let twinkle = 0.7 + 0.3 * sin(u.sky_params2.z * 2.0 + r * 90.0);
+        col = col + vec3<f32>(0.85, 0.90, 1.0) * star * twinkle;
+    }
+
+    // 云层：天空穹顶投影（比射线-平面交点数值更稳），FBM 阈值成团 + 漂移
+    if (d.y > 0.03) {
+        let sky_uv = d.xz / max(d.y, 0.05) * 0.8;
+        let drift = u.sky_params2.z * u.sky_params.w;
+        let n = fbm(vec3<f32>(sky_uv + vec2<f32>(drift * 0.06, drift * 0.02), 0.37));
+        let cover = smoothstep(1.0 - u.sky_params.z, 1.0 - u.sky_params.z + 0.22, n);
+        let lit = mix(vec3<f32>(0.10, 0.13, 0.22), vec3<f32>(1.0, 0.96, 0.90), day);
+        let cloud = mix(lit, vec3<f32>(1.0, 0.55, 0.30), sunset * 0.55);
+        col = mix(col, cloud, cover * 0.82);
+    }
+    // 地平线以下：暗地面色，避免天空穹顶下方发亮
+    if (d.y < 0.0) {
+        col = mix(col, vec3<f32>(0.02, 0.025, 0.04), clamp(-d.y * 3.0, 0.0, 0.8));
+    }
+    return col;
+}
+
 fn sky_color(dir: vec3<f32>) -> vec3<f32> {
     // HDRI 启用时优先用环境贴图的天空，真实云层/渐变取代纯色
     if (u.env_params.y > 0.5) {
         return env_color(dir);
+    }
+    if (u.sky_params.x > 0.5) {
+        return procedural_sky(dir);
     }
     let h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
     let horizon = u.sky_horizon.rgb;

@@ -98,10 +98,13 @@ pub struct Model {
     pub name: String,
     pub submeshes: Vec<SubMesh>,
     // ---- 兼容视图：第一个 submesh，老代码/测试直接用 ----
+    #[allow(dead_code)] // 兼容视图：新渲染路径走 submeshes，保留供旧调用方
     pub vertices: Vec<Vertex>,
+    #[allow(dead_code)]
     pub indices: Vec<u32>,
     #[allow(dead_code)] // 兼容视图：submesh 自带 transform
     pub transform: Mat4,
+    #[allow(dead_code)]
     pub material: ModelMaterial,
     // 动画数据（静态模型为空）
     pub animations: Vec<Animation>,

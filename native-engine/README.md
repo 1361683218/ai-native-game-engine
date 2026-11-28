@@ -28,7 +28,8 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样；正交范围按场景尺寸自适应（大场景不再截断） |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
-| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR |
+| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR；天空含**程序化大气渐变 / 晨昏 / 太阳月亮盘 / 星空 / FBM 云层**，日夜循环同步驱动方向光与雾色 |
+| **Particle Pass** | `src/shaders/particles.wgsl` + `src/particles.rs` | **GPU billboard 粒子**：CPU 按 time 确定性求值（无跨帧状态，视频逐帧连续）→ storage buffer → 面向相机四边形 → 软光点/火星/烟雾/星芒四种衰减，加法混合进 HDR，读深度被几何体遮挡；`particles` 场景数组，5 个语义预设 |
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |
 | **SSR Pass** | `src/shaders/ssr.wgsl` | **屏幕空间反射**：24 步几何射线 + 世界空间深度比较 + 3×3 降噪，Fresnel/粗糙度/metallic 混合；默认关闭，`ssr_showcase.json` 有演示 |
 | **SSGI Pass** | `src/shaders/ssgi.wgsl` | **屏幕空间全局光照**：4 条余弦半球射线 × 16 步屏幕步进采场景色反弹 → À-Trous 双边降噪（深度/法线/luma 三权重）→ 乘接收面 albedo 合成；`post.ssgi_intensity` 控制，0=直通 |
@@ -37,17 +38,17 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
 | **Exposure Pass** | `src/shaders/exposure.wgsl` | **自动曝光**：16×16 稀疏采样求平均亮度 → 中灰目标 → 对数域指数自适应（明暗速度不对称）；1x1 纹理纯 GPU 无 readback |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 13 pass 编排、动态 uniform（512 slot）、**一 primitive 一 draw**、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 15 pass 编排、动态 uniform（512 slot）、**一 primitive 一 draw**、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
-| **AI 工具层** | `tools/mcp_server.py` | 21 个 MCP 工具，AI 不写 Rust 就能建场景/运镜/渲染/打包 |
+| **AI 工具层** | `tools/mcp_server.py` | 26 个 MCP 工具，AI 不写 Rust 就能建场景/运镜/调天空/撒粒子/渲染/打包 |
 | 场景模型 | `tools/scene_model.py` | Python 侧场景 schema、预设、校验（对齐 Rust scene.rs） |
 | **数据化运镜** | `tools/camera_path.py` | 三次 Hermite 自动切线（UE Sequencer 简化版）+ 5 个运镜预设 + 俯视轨迹 SVG |
 | **可视化编辑器** | `tools/camera_editor.html` | 浏览器里拖动关键帧/看通道曲线/导出 `camera.path`，AI 生成初稿后人工微调 |
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
-ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) → VolumetricFog(体积雾) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
+ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟+程序化天空) → Particle(billboard) → SSR(反射) → SSGI(间接光) → Glass(折射) → VolumetricFog(体积雾) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
 ```
 
 **为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
@@ -69,7 +70,7 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) �
 - [x] Base Pass（PBR 直接光照 + 半球环境光）
 - [x] 深度测试
 - [x] 阴影贴图（UE `RenderShadowDepthMaps`，PCF 3x3）
-- [x] 天空大气（UE `RenderSkyAtmosphere` 简化版）
+- [x] 天空大气（UE `RenderSkyAtmosphere` 简化版 + **程序化日夜循环：大气渐变/云层/星空/日月盘**）
 - [x] 高度雾（UE `ExponentialHeightFog` 简化版）
 - [x] 后处理链：Bloom + ACES tone mapping（按 UE `EPass` 枚举顺序）
 - [x] 数据驱动场景（JSON → 实体，AI 写 JSON 搭场景）
@@ -82,7 +83,10 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) �
 - [ ] Nanite 式虚拟几何体（可见性→光栅化→着色三阶段）
 - [ ] Lumen 式 GI（Screen Probe 思想，不抄代码）
 - [x] 原生窗口（winit 0.30）+ 交互 + dmg 打包双击启动
-- [x] MCP 工具层（21 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] MCP 工具层（26 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
+- [x] 程序化天空 + 日夜循环（5 预设，`full-day-cycle` 5 秒走完一天，光照/雾色同步）
+- [x] 粒子系统（确定性 CPU 模拟 + GPU billboard，5 预设：萤火/火星/雪/尘埃/能量雨）
+- [x] 骨骼动画（Fox CC0，CPU 蒙皮 + glTF animation 采样）
 - [x] glTF 2.0 模型接入（自研解析器 + PBR 纹理采样 + AI add_model 工具）
 - [x] 数据化电影运镜（`camera.path` + UE Sequencer 式三次 Hermite 自动切线 + 5 个语义预设）
 - [x] 可视化关键帧编辑器（浏览器拖帧、曲线预览、导出场景 JSON）
@@ -91,12 +95,13 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟) → SSR(反射) �
 
 ## AI 工具层（MCP）—— 为 AI 而生
 
-**AI 不写一行 Rust，通过 21 个结构化工具 + 3 个 prompt 调完整引擎**：
+**AI 不写一行 Rust，通过 26 个结构化工具 + 3 个 prompt 调完整引擎**：
 
 ```
 scene_templates → load_template（一键成品场景）→ render（看图+诊断+结构化 patch）
     → patch_scene（批量原子改参）→ preview（试参不污染场景）→ undo（改坏回退）
     → apply_camera_path（装运镜轨道）→ describe_camera_path（查轨迹）→ render(time=...) 抽查
+    → apply_sky_preset（程序化天空/日夜循环）→ apply_particle_preset / add_particles（撒粒子）
     → 满意后 launch_window / package(dmg)
 ```
 
@@ -112,7 +117,10 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 | `add_entity` / `remove_entity` | 增删实体（emissive 触发 bloom） |
 | **`add_model`** | **7 个内置模型按名字加载（含 22 组件城堡模块），自动转正并套默认缩放；实体可指定 `primitive` + `ignore_node_transform` 做模块化拼装** |
 | **`add_light`** | **加点光源（最多 4 个），延迟渲染下不增加几何 pass 成本** |
-| `validate` | 校验实体数/形状/字段 |
+| **`sky_presets` / `apply_sky_preset`** | **5 个程序化天空预设（clear-noon / golden-hour / blue-hour / starry-night / full-day-cycle）；日夜循环自动同步方向光、太阳盘与雾色，可 undo** |
+| **`particle_presets` / `apply_particle_preset`** | **5 个粒子预设（fireflies / embers / snowfall / dust-motes / energy-rain），按语义撒粒子不推裸参数，可整轨覆盖** |
+| **`add_particles`** | **直接配发射器：position/direction/spread + gravity/wind/turbulence + 颜色渐变 + kind；全场 4096 粒上限** |
+| `validate` | 校验实体数/形状/粒子/天空字段 |
 | **`render`** | **画面（image content）+ 构图诊断 + `suggested_patch`（可直接喂给 patch_scene）；`preview={...}` 临时试参不改当前场景** |
 | **`camera_path_presets` / `apply_camera_path`** | **5 个运镜预设（绕拍推进/推轨/升降/环绕/硬切），可整轨平移参数；一键装轨道，可 undo** |
 | **`describe_camera_path`** | **关键帧表 + 采样点 + 俯视轨迹 SVG；`time=` 可查任意时刻相机值** |
@@ -264,14 +272,15 @@ cargo test                                     # 4 项相机交互单测
 
 ## 诚实状态
 
-原型 0.2 是**渲染管线骨架到位、内容仍是灰模**：
-- ✅ 管线层：13 pass（阴影→GBuffer→SSAO→延迟光照→SSR→体积雾→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
+原型 0.3：**管线骨架完整，资产与高级特性仍是主要差距**：
+- ✅ 管线层：15 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
-- ⚠️ 内容层：已接入真实 glTF 模型 + PBR 纹理（DamagedHelmet 验证）；但无草地/水面、无角色动画，模型库只有 1 个资产
-- ❌ 高级特性：Nanite/Lumen 还没实现（SSAO、TAA、SSR、体积雾、景深、自动曝光已实现简化版）
+- ✅ 内容层：7 个 CC0 PBR 模型 + 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，模型仍偏摆件级
+- ⚠️ 高级特性：Nanite / 完整 Lumen 未实现；SSGI 无时域累积 / HiZ / PMREM，噪点高于 Lumen；屏幕空间玻璃中心有单层折射暗核；粒子无软粒子深度差混合
 
-**离 Fable 5.2 或 UE 的质感还差得远**——差距不在管线骨架，在资产精细度和高级渲染特性。
-这是接下来逐层要补的，不假装达标。
+**演示场景**：`celestial-demo`（5 秒日夜流逝 + 柱廊 + 萤火火星）、`particle-showcase`（玻璃球折射 + 星芒能量雨）、`sanctum`（HDRI 暗调特写）、`fox-run`（骨骼动画）、`fortress`（可漫游城堡）。
+
+**离 UE 的质感还差得远**——差距主要在资产精细度与 GI 质量，不假装达标。
 
 ## 设计原则
 

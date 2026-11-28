@@ -5,6 +5,7 @@
 use crate::geometry::{cone, cube, cylinder, plane, sphere, torus, Vertex};
 use crate::gltf;
 use crate::math::{Mat4, Vec3};
+use crate::particles::{simulate, ParticleGpu, MAX_PARTICLES};
 use crate::scene::Scene;
 use std::path::Path;
 use wgpu::util::DeviceExt;
@@ -20,6 +21,7 @@ const SSGI_SHADER: &str = include_str!("shaders/ssgi.wgsl");
 const FOG_SHADER: &str = include_str!("shaders/volumetric_fog.wgsl");
 const DOF_SHADER: &str = include_str!("shaders/dof.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
+const PARTICLE_SHADER: &str = include_str!("shaders/particles.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
 /// 延迟光照 pass 的 uniform（每帧一次，与物体数无关）
@@ -41,6 +43,19 @@ struct LightUniforms {
     ambient_sky: [f32; 4],
     ambient_ground: [f32; 4],
     env_params: [f32; 4], // x=HDRI 强度, y=启用标志
+    sky_params: [f32; 4],  // x=程序化天空启用, y=time_of_day, z=云量, w=云速
+    sky_params2: [f32; 4], // x=星光强度, y=浑浊度, z=time, w=太阳高度 sin
+    sky_sun: [f32; 4],     // xyz=指向太阳（夜晚方向光切到月亮，二者不同）
+}
+
+/// Particle pass uniform —— billboard 展开基 + 全局强度
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct ParticleUniforms {
+    view_proj: [[f32; 4]; 4],
+    camera_right: [f32; 4],
+    camera_up: [f32; 4],
+    params: [f32; 4], // x=time, y=全局强度
 }
 
 /// SSAO pass uniform
@@ -368,6 +383,11 @@ pub struct Renderer {
     fog_buffer: wgpu::Buffer,
     dof_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
+    particle_buffer: wgpu::Buffer,       // storage：CPU 每帧写入的粒子实例
+    particle_uniform_buffer: wgpu::Buffer,
+    particle_bg: wgpu::BindGroup,
+    particle_pipeline: wgpu::RenderPipeline,
+    particle_count: u32,
     shadow_view: wgpu::TextureView,
     shadow_sampler: wgpu::Sampler,
     // HDRI 环境贴图（equirectangular LDR）：天空 + 金属反射的真实内容来源
@@ -470,6 +490,9 @@ impl Renderer {
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Post Shader"), source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()),
         });
+        let particle_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Particle Shader"), source: wgpu::ShaderSource::Wgsl(PARTICLE_SHADER.into()),
+        });
 
         let camera = Camera::from_scene(&scene);
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -529,6 +552,18 @@ impl Renderer {
         let dof_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("DOF Uniform Buffer"),
             size: std::mem::size_of::<DOFUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let particle_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Particle Instance Buffer"),
+            size: (MAX_PARTICLES * std::mem::size_of::<ParticleGpu>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let particle_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Particle Uniform Buffer"),
+            size: std::mem::size_of::<ParticleUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -659,6 +694,31 @@ impl Renderer {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        // Particle BGL：uniform + 只读 storage（粒子实例数组）
+        let particle_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Particle BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false, min_binding_size: None,
                     },
                     count: None,
                 },
@@ -1121,6 +1181,52 @@ impl Renderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth24Plus,
                 depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(), bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        // Particle pass：billboard 加法混合写进 HDR 场景色。
+        // 读深度但不写深度——粒子被几何体遮挡，同时不干扰后续 pass 的深度重建。
+        let particle_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Particle Layout"), bind_group_layouts: &[Some(&particle_bgl)], immediate_size: 0,
+        });
+        let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Particle Pipeline"),
+            layout: Some(&particle_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &particle_module, entry_point: Some("vs_main"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &particle_module, entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None, ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: Default::default(), bias: Default::default(),
             }),
@@ -1621,6 +1727,16 @@ impl Renderer {
         };
         let env_view = env_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
+        let particle_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Particle BG"),
+            layout: &particle_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: particle_uniform_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: particle_buffer.as_entire_binding() },
+            ],
+        });
+        let particle_count = 0u32;
+
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
@@ -1630,6 +1746,7 @@ impl Renderer {
         let mut r = Self {
             device, queue, scene, camera,
             uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, ssgi_buffer, glass_buffer, fog_buffer, dof_buffer, post_buffer,
+            particle_buffer, particle_uniform_buffer, particle_bg, particle_pipeline, particle_count,
             shadow_view, shadow_sampler, linear_sampler,
             _env_texture: env_tex, env_view: env_view.clone(),
             env_strength: env_intensity, use_env,
@@ -1975,7 +2092,16 @@ impl Renderer {
         self.prev_view_proj = Some(stable_view_proj); // 留给下一帧
         let view_proj = proj.jittered(jitter.0, jitter.1).multiply(&view_mat);
 
-        let light_dir = Vec3::new(self.scene.light_dir[0], self.scene.light_dir[1], self.scene.light_dir[2]).normalize();
+        // 程序化天空：日夜状态统一驱动方向光/太阳盘/雾色，避免太阳位置与阴影方向打架
+        let sky_state = if self.scene.sky.procedural {
+            Some(self.scene.sky.evaluate(time))
+        } else { None };
+        let (light_dir_src, light_color_v, light_intensity_v, sun_disc_v, fog_color_v) = match &sky_state {
+            Some(s) => (s.light_dir, s.light_color, s.light_intensity, s.sun_disc, s.fog_color),
+            None => (self.scene.light_dir, self.scene.light_color,
+                     self.scene.light_intensity, self.scene.sun_disc, self.scene.fog_color),
+        };
+        let light_dir = Vec3::new(light_dir_src[0], light_dir_src[1], light_dir_src[2]).normalize();
         // 阴影正交范围按场景尺寸自适应：固定 ±12 会截断大场景（城堡半径 18m+），
         // 表现为地面上出现锯齿状阴影边界。地面自身不投影，排除出范围计算。
         let mut extent = self.scene.camera_distance.max(10.0) * 0.8;
@@ -2020,13 +2146,13 @@ impl Renderer {
                 normal_matrix: model.cols,
                 camera_pos: [eye.x, eye.y, eye.z, 1.0],
                 light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
-                light_color: [self.scene.light_color[0], self.scene.light_color[1], self.scene.light_color[2], self.scene.light_intensity],
+                light_color: [light_color_v[0], light_color_v[1], light_color_v[2], light_intensity_v],
                 albedo: [e.color[0] * bcf[0], e.color[1] * bcf[1], e.color[2] * bcf[2], e.metallic * mesh.metallic_factor],
                 // params.y 在 gbuffer.wgsl 中透传为 GBufferC.a（glass mask），供 Glass pass 读取
                 params: [e.roughness * mesh.roughness_factor, e.glass, e.emissive, if mesh.use_textures { 1.0 } else { 0.0 }],
                 light_view_proj: light_view_proj.cols,
-                fog_params: [self.scene.fog_color[0], self.scene.fog_color[1], self.scene.fog_color[2], self.scene.fog_density],
-                sun_params: [light_dir.x, light_dir.y, light_dir.z, self.scene.sun_disc],
+                fog_params: [fog_color_v[0], fog_color_v[1], fog_color_v[2], self.scene.fog_density],
+                sun_params: [light_dir.x, light_dir.y, light_dir.z, sun_disc_v],
             };
             self.queue.write_buffer(&self.uniform_buffer, ((i * 2) * UNIFORM_STRIDE) as u64, bytemuck::bytes_of(&u));
             let mut shadow_u = u;
@@ -2046,9 +2172,9 @@ impl Renderer {
             light_view_proj: light_view_proj.cols,
             camera_pos: [eye.x, eye.y, eye.z, 1.0],
             light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
-            light_color: [self.scene.light_color[0], self.scene.light_color[1], self.scene.light_color[2], self.scene.light_intensity],
-            fog_params: [self.scene.fog_color[0], self.scene.fog_color[1], self.scene.fog_color[2], self.scene.fog_density],
-            sun_params: [light_dir.x, light_dir.y, light_dir.z, self.scene.sun_disc],
+            light_color: [light_color_v[0], light_color_v[1], light_color_v[2], light_intensity_v],
+            fog_params: [fog_color_v[0], fog_color_v[1], fog_color_v[2], self.scene.fog_density],
+            sun_params: [light_dir.x, light_dir.y, light_dir.z, sun_disc_v],
             post_params: [self.scene.exposure, 0.6, 0.8, self.scene.point_lights.len().min(4) as f32],
             point_lights, point_colors,
             sky_horizon: [self.scene.sky_horizon[0], self.scene.sky_horizon[1], self.scene.sky_horizon[2], 0.0],
@@ -2056,6 +2182,24 @@ impl Renderer {
             ambient_sky: [self.scene.ambient_sky[0], self.scene.ambient_sky[1], self.scene.ambient_sky[2], 0.0],
             ambient_ground: [self.scene.ambient_ground[0], self.scene.ambient_ground[1], self.scene.ambient_ground[2], 0.0],
             env_params: [self.env_strength, if self.use_env { 1.0 } else { 0.0 }, 0.0, 0.0],
+            sky_params: [
+                if sky_state.is_some() { 1.0 } else { 0.0 },
+                sky_state.as_ref().map(|s| s.time_of_day).unwrap_or(0.0),
+                self.scene.sky.cloud_cover,
+                self.scene.sky.cloud_speed,
+            ],
+            sky_params2: [
+                self.scene.sky.star_intensity,
+                sky_state.as_ref().map(|s| s.elevation).unwrap_or(0.0),
+                time,
+                sky_state.as_ref().map(|s| s.day_factor).unwrap_or(0.0),
+            ],
+            sky_sun: [
+                sky_state.as_ref().map(|s| s.sun_dir[0]).unwrap_or(light_dir_src[0]),
+                sky_state.as_ref().map(|s| s.sun_dir[1]).unwrap_or(light_dir_src[1]),
+                sky_state.as_ref().map(|s| s.sun_dir[2]).unwrap_or(light_dir_src[2]),
+                sky_state.as_ref().map(|s| s.sunset).unwrap_or(0.0),
+            ],
         };
         self.queue.write_buffer(&self.light_buffer, 0, bytemuck::bytes_of(&light_u));
 
@@ -2115,7 +2259,7 @@ impl Renderer {
             texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32,
                     self.scene.ssgi_denoise as f32, 0.0],
             ambient: [self.scene.ambient_sky[0], self.scene.ambient_sky[1], self.scene.ambient_sky[2], 1.0],
-            sun: [light_dir.x, light_dir.y, light_dir.z, self.scene.light_intensity],
+            sun: [light_dir.x, light_dir.y, light_dir.z, light_intensity_v],
         };
         self.queue.write_buffer(&self.ssgi_buffer, 0, bytemuck::bytes_of(&ssgi_u));
 
@@ -2136,11 +2280,11 @@ impl Renderer {
             inv_view_proj: stable_view_proj.inverse().cols,
             light_view_proj: light_view_proj.cols,
             camera_pos: [eye.x, eye.y, eye.z, self.scene.fog_start],
-            fog_color: [self.scene.fog_color[0], self.scene.fog_color[1],
-                        self.scene.fog_color[2], self.scene.fog_density],
+            fog_color: [fog_color_v[0], fog_color_v[1],
+                        fog_color_v[2], self.scene.fog_density],
             params: [self.scene.fog_height_falloff, self.scene.fog_scatter_g,
                      self.scene.fog_inscatter, self.scene.fog_max_distance],
-            sun: [light_dir.x, light_dir.y, light_dir.z, self.scene.light_intensity],
+            sun: [light_dir.x, light_dir.y, light_dir.z, light_intensity_v],
             texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32,
                     self.scene.fog_steps as f32, 0.002],
         };
@@ -2155,6 +2299,22 @@ impl Renderer {
                     0.1, 100.0], // near/far 与 perspective() 一致
         };
         self.queue.write_buffer(&self.dof_buffer, 0, bytemuck::bytes_of(&dof_u));
+
+        // Particle：CPU 按 time 确定性求值 → storage buffer；billboard 展开基来自相机。
+        // 没有发射器时 count=0，render 里跳过 pass，存量场景零开销。
+        let (gpu, count) = simulate(&self.scene.particles, time);
+        if !gpu.is_empty() {
+            self.queue.write_buffer(&self.particle_buffer, 0, bytemuck::cast_slice(&gpu));
+        }
+        self.particle_count = count;
+        let (_, _, right, up) = self.camera.basis();
+        let particle_u = ParticleUniforms {
+            view_proj: view_proj.cols,
+            camera_right: [right.x, right.y, right.z, 0.0],
+            camera_up: [up.x, up.y, up.z, 0.0],
+            params: [time, self.scene.particle_intensity, 0.0, 0.0],
+        };
+        self.queue.write_buffer(&self.particle_uniform_buffer, 0, bytemuck::bytes_of(&particle_u));
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -2238,6 +2398,27 @@ impl Renderer {
         self.fullscreen_pass(&mut encoder, "SSAO Pass", &self.ssao_pipeline, &self.targets.ssao_bg, &self.targets.ao_view);
         // Pass 4: Lighting — 全屏读 GBuffer + AO + 深度重建世界坐标，逐像素算 PBR
         self.fullscreen_pass(&mut encoder, "Lighting Pass", &self.lighting_pipeline, &self.targets.lighting_bg, &self.targets.hdr_view);
+
+        // Pass: Particle — billboard 加法混合进 HDR 场景色；读深度使粒子被几何体遮挡
+        // 没有发射器时跳过，保证存量场景渲染链完全一致
+        if self.particle_count > 0 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Particle Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.hdr_view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.targets.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            });
+            pass.set_pipeline(&self.particle_pipeline);
+            pass.set_bind_group(0, &self.particle_bg, &[]);
+            pass.draw(0..6, 0..self.particle_count);
+        }
 
         // Pass 4: SSR — 屏幕空间反射，输出 scene+reflection 到 ssr_view
         // intensity=0 时 shader 直接 passthrough，所以永远运行以保证管线一致
@@ -2506,6 +2687,11 @@ mod tests {
             ssr_thickness: 0.3, ssr_max_distance: 30.0,
             ssgi_intensity: 0.0, ssgi_distance: 14.0, ssgi_step: 0.35, ssgi_thickness: 0.55, ssgi_denoise: 2,
             glass_ior: 1.45, glass_dispersion: 0.06, glass_blur: 3.0, glass_thickness: 0.55,
+            sky: crate::scene::SkyConfig {
+                procedural: false, time_of_day: 12.0, cycle_speed: 0.0,
+                cloud_cover: 0.35, cloud_speed: 0.4, star_intensity: 1.0, turbidity: 1.0,
+            },
+            particles: vec![], particle_intensity: 1.0,
             fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
             fog_start: 1.0, fog_max_distance: 60.0, fog_steps: 16,
             env_map: None, env_intensity: 1.0,

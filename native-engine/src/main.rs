@@ -7,6 +7,7 @@
 mod geometry;
 mod gltf;
 mod math;
+mod particles;
 mod renderer;
 mod scene;
 mod window;

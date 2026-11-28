@@ -72,6 +72,14 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.sky_zenith": [0.16, 0.34, 0.60],
     "post.ambient_sky": [0.45, 0.58, 0.72],
     "post.ambient_ground": [0.18, 0.15, 0.12],
+    "post.particle_intensity": 1.0,
+    "sky.procedural": False,
+    "sky.time_of_day": 12.0,
+    "sky.cycle_speed": 0.0,
+    "sky.cloud_cover": 0.35,
+    "sky.cloud_speed": 0.4,
+    "sky.star_intensity": 1.0,
+    "sky.turbidity": 1.0,
 }
 
 # 预设：AI 用名字选视觉基调，不用记参数
@@ -100,6 +108,111 @@ PRESETS: dict[str, dict[str, Any]] = {
 
 MAX_ENTITIES = 96  # 场景实体上限（uniform buffer 512 slot = 256 实体；96 留足大场景余量）
 MAX_POINT_LIGHTS = 4  # 延迟光照 shader 的点光源数组长度
+MAX_PARTICLES_PER_EMITTER = 1024  # 单发射器上限（引擎全局上限 4096）
+
+# 程序化天空预设：cycle_speed 单位=小时/秒；0=静止，"full-day-cycle" 用于演示日夜流逝。
+# Rust 侧会按 time_of_day 同步方向光/太阳盘/雾色，天空与光照不会打架。
+SKY_PRESETS: dict[str, dict[str, Any]] = {
+    "clear-noon": {
+        "procedural": True, "time_of_day": 12.0, "cycle_speed": 0.0,
+        "cloud_cover": 0.18, "cloud_speed": 0.25, "star_intensity": 0.0, "turbidity": 0.8,
+    },
+    "golden-hour": {
+        "procedural": True, "time_of_day": 18.2, "cycle_speed": 0.0,
+        "cloud_cover": 0.38, "cloud_speed": 0.3, "star_intensity": 0.3, "turbidity": 1.5,
+    },
+    "blue-hour": {
+        "procedural": True, "time_of_day": 19.3, "cycle_speed": 0.0,
+        "cloud_cover": 0.28, "cloud_speed": 0.25, "star_intensity": 1.0, "turbidity": 1.1,
+    },
+    "starry-night": {
+        "procedural": True, "time_of_day": 1.0, "cycle_speed": 0.0,
+        "cloud_cover": 0.12, "cloud_speed": 0.2, "star_intensity": 2.2, "turbidity": 0.9,
+    },
+    "full-day-cycle": {
+        "procedural": True, "time_of_day": 5.5, "cycle_speed": 4.8,
+        "cloud_cover": 0.42, "cloud_speed": 0.45, "star_intensity": 1.6, "turbidity": 1.2,
+    },
+}
+
+# 粒子预设：kind 0=soft 1=ember 2=smoke 3=star。
+# 粒子按 time 确定性求值，视频逐帧独立渲染也能得到连续动画。
+PARTICLE_PRESETS: dict[str, dict[str, Any]] = {
+    "fireflies": {
+        "count": 220, "lifetime": 4.0, "speed": 0.35, "speed_var": 0.7,
+        "direction": [0.0, 1.0, 0.0], "spread": 70.0, "gravity": 0.0,
+        "wind": [0.12, 0.0, 0.08], "size": 0.13, "size_end": 0.09,
+        "color": [1.8, 1.5, 0.45], "color_end": [0.5, 0.9, 0.2],
+        "intensity": 1.4, "kind": 0, "turbulence": 0.55,
+    },
+    "embers": {
+        "count": 380, "lifetime": 2.8, "speed": 1.5, "speed_var": 0.6,
+        "direction": [0.0, 1.0, 0.0], "spread": 28.0, "gravity": -0.5,
+        "wind": [0.25, 0.0, 0.0], "size": 0.18, "size_end": 0.035,
+        "color": [2.6, 1.1, 0.25], "color_end": [0.35, 0.04, 0.01],
+        "intensity": 2.2, "kind": 1, "turbulence": 0.3,
+    },
+    "snowfall": {
+        "count": 600, "lifetime": 7.0, "speed": 0.75, "speed_var": 0.5,
+        "direction": [0.0, -1.0, 0.0], "spread": 12.0, "gravity": -0.15,
+        "wind": [0.35, 0.0, 0.12], "size": 0.10, "size_end": 0.07,
+        "color": [0.85, 0.92, 1.0], "color_end": [0.5, 0.65, 0.85],
+        "intensity": 0.8, "kind": 0, "turbulence": 0.4,
+    },
+    "dust-motes": {
+        "count": 420, "lifetime": 6.0, "speed": 0.22, "speed_var": 0.8,
+        "direction": [0.0, 0.4, 0.0], "spread": 80.0, "gravity": 0.0,
+        "wind": [0.08, 0.0, 0.05], "size": 0.075, "size_end": 0.05,
+        "color": [0.7, 0.78, 0.95], "color_end": [0.3, 0.4, 0.6],
+        "intensity": 0.55, "kind": 0, "turbulence": 0.5,
+    },
+    "energy-rain": {
+        "count": 320, "lifetime": 2.2, "speed": 3.2, "speed_var": 0.25,
+        "direction": [0.0, -1.0, 0.0], "spread": 5.0, "gravity": -1.0,
+        "wind": [0.0, 0.0, 0.0], "size": 0.12, "size_end": 0.03,
+        "color": [0.3, 2.2, 2.6], "color_end": [0.05, 0.4, 1.0],
+        "intensity": 1.6, "kind": 3, "turbulence": 0.0,
+    },
+}
+
+
+def new_emitter(emitter_id: str, **kwargs: Any) -> dict[str, Any]:
+    """构造粒子发射器，缺省值对齐 Rust scene::ParticleEmitter。"""
+    e: dict[str, Any] = {
+        "id": emitter_id,
+        "position": [0.0, 0.0, 0.0],
+        "count": 128,
+        "lifetime": 2.0,
+        "speed": 1.0,
+        "speed_var": 0.3,
+        "direction": [0.0, 1.0, 0.0],
+        "spread": 25.0,
+        "gravity": 0.0,
+        "wind": [0.0, 0.0, 0.0],
+        "size": 0.12,
+        "size_end": 0.04,
+        "color": [1.0, 0.8, 0.4],
+        "color_end": [0.4, 0.1, 0.02],
+        "intensity": 1.0,
+        "kind": 0,
+        "turbulence": 0.0,
+    }
+    e.update(kwargs)
+    return e
+
+
+def build_emitter(name: str, emitter_id: str | None = None,
+                  overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """按预设名构造发射器，可整轨覆盖 position/count/color 等字段。"""
+    if name not in PARTICLE_PRESETS:
+        raise ValueError(f"未知粒子预设 {name}，可选 {list(PARTICLE_PRESETS)}")
+    e = new_emitter(emitter_id or name, **copy.deepcopy(PARTICLE_PRESETS[name]))
+    if overrides:
+        unknown = set(overrides) - set(e)
+        if unknown:
+            raise ValueError(f"粒子预设未知覆盖字段: {sorted(unknown)}")
+        e.update(overrides)
+    return e
 
 # 内置 glTF 模型资产（AI 用名字选，不用记路径）
 MODELS: dict[str, str] = {
@@ -254,6 +367,25 @@ def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         else:
             from camera_path import normalize_path
             out.setdefault("camera", {})["path"] = normalize_path(patch["camera_path"])
+    # 天空预设：一键得到成品天空（含程序化开关）；随后的 set 可覆盖单项
+    sky_preset = patch.get("sky_preset")
+    if sky_preset:
+        if sky_preset not in SKY_PRESETS:
+            errors.append(f"未知天空预设 {sky_preset}，可选 {list(SKY_PRESETS)}")
+        else:
+            out["sky"] = copy.deepcopy(SKY_PRESETS[sky_preset])
+
+    # 粒子预设：按名字构造一个发射器追加，可整轨覆盖 position/count 等
+    particle_preset = patch.get("particle_preset")
+    if particle_preset:
+        try:
+            built = build_emitter(particle_preset, patch.get("particle_id"),
+                                  patch.get("particle_overrides"))
+        except ValueError as exc:
+            errors.append(str(exc))
+        else:
+            out.setdefault("particles", []).append(built)
+
     for key, value in (patch.get("set") or {}).items():
         try:
             set_field(out, key, value)
@@ -293,6 +425,18 @@ def apply_patch(scene: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("lights", []).append(light)
         if len(out["lights"]) > MAX_POINT_LIGHTS:
             errors.append(f"点光源数超过上限 {MAX_POINT_LIGHTS}")
+
+    for spec in patch.get("add_particles") or []:
+        if not isinstance(spec, dict) or not spec.get("id"):
+            errors.append("add_particles 每项必须有 id"); continue
+        try:
+            emitter = new_emitter(
+                spec["id"],
+                **{k: v for k, v in spec.items() if k != "id"},
+            )
+        except (ValueError, TypeError) as exc:
+            errors.append(str(exc)); continue
+        out.setdefault("particles", []).append(emitter)
 
     for eid in patch.get("remove_ids") or []:
         out["entities"] = [e for e in out["entities"] if e["id"] != eid]
@@ -352,6 +496,50 @@ def validate(scene: dict[str, Any]) -> list[str]:
         problems.append("camera.distance 必须 > 0")
     if cam.get("path"):
         problems.extend(validate_path(cam["path"]))
+    particles = scene.get("particles", [])
+    if not isinstance(particles, list):
+        problems.append("particles 必须是数组")
+    else:
+        pids: set[str] = set()
+        total = 0
+        for i, p in enumerate(particles):
+            if not isinstance(p, dict):
+                problems.append(f"particles[{i}] 不是对象"); continue
+            pid = p.get("id", f"#{i}")
+            if pid in pids:
+                problems.append(f"重复粒子发射器 id: {pid}")
+            pids.add(pid)
+            count = p.get("count", 128)
+            if not isinstance(count, int) or count <= 0:
+                problems.append(f"粒子发射器 {pid} 的 count 必须为正整数")
+            elif count > MAX_PARTICLES_PER_EMITTER:
+                problems.append(f"粒子发射器 {pid} 的 count 超过 {MAX_PARTICLES_PER_EMITTER}")
+            else:
+                total += count
+            for vec_key in ("position", "direction", "wind", "color", "color_end"):
+                if vec_key in p and (not isinstance(p[vec_key], list) or len(p[vec_key]) != 3):
+                    problems.append(f"粒子发射器 {pid} 的 {vec_key} 必须是三元数组")
+            for num_key in ("lifetime", "speed", "speed_var", "spread", "gravity",
+                            "size", "size_end", "intensity", "turbulence"):
+                if num_key in p and not isinstance(p[num_key], (int, float)):
+                    problems.append(f"粒子发射器 {pid} 的 {num_key} 必须是数字")
+            if p.get("lifetime", 2.0) <= 0:
+                problems.append(f"粒子发射器 {pid} 的 lifetime 必须 > 0")
+            if p.get("kind", 0) not in (0, 1, 2, 3):
+                problems.append(f"粒子发射器 {pid} 的 kind 必须是 0~3")
+        if total > 4096:
+            problems.append(f"粒子总数 {total} 超过引擎上限 4096")
+
+    sky = scene.get("sky", {})
+    if not isinstance(sky, dict):
+        problems.append("sky 必须是对象")
+    else:
+        tod = sky.get("time_of_day", 12.0)
+        if not isinstance(tod, (int, float)) or tod < 0 or tod > 24:
+            problems.append("sky.time_of_day 应在 [0,24]")
+        for key in ("cloud_cover", "cloud_speed", "star_intensity", "turbidity", "cycle_speed"):
+            if key in sky and not isinstance(sky[key], (int, float)):
+                problems.append(f"sky.{key} 必须是数字")
     if scene.get("post", {}).get("exposure", 1.0) <= 0:
         problems.append("post.exposure 必须 > 0")
     return problems

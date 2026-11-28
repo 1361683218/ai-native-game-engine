@@ -46,9 +46,11 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 21)
+        self.assertEqual(len(tools), 26)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
+                         "sky_presets", "apply_sky_preset", "particle_presets",
+                         "apply_particle_preset", "add_particles",
                          "render", "validate", "package"):
             self.assertIn(expected, names)
 

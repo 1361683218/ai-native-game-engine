@@ -1,0 +1,892 @@
+{
+  "name": "celestial-demo",
+  "description": "程序化天空日夜循环 + 柱廊 + 萤火与火星：5 秒走完黎明到星空",
+  "camera": {
+    "distance": 22.0,
+    "height": 5.5,
+    "target_y": 2.6,
+    "fov": 52.0,
+    "yaw": -33.0,
+    "path_duration": 5.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -33.0,
+        "distance": 22.0,
+        "height": 5.5,
+        "target_y": 2.6,
+        "fov": 52.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -26.0,
+        "distance": 19.0,
+        "height": 4.6,
+        "target_y": 2.5,
+        "fov": 48.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": -19.0,
+        "distance": 16.0,
+        "height": 4.0,
+        "target_y": 2.4,
+        "fov": 43.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": -12.0,
+        "distance": 14.0,
+        "height": 3.6,
+        "target_y": 2.3,
+        "fov": 38.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.7,
+      0.4,
+      0.3
+    ],
+    "color": [
+      1.0,
+      0.9,
+      0.8
+    ],
+    "intensity": 4.0,
+    "sun_disc": 2.0
+  },
+  "fog": {
+    "color": [
+      0.3,
+      0.4,
+      0.5
+    ],
+    "density": 0.014,
+    "height_falloff": 0.04,
+    "scatter_g": 0.72,
+    "inscatter": 1.6,
+    "start": 3.0,
+    "max_distance": 90.0,
+    "steps": 20
+  },
+  "sky": {
+    "procedural": true,
+    "time_of_day": 5.5,
+    "cycle_speed": 4.8,
+    "cloud_cover": 0.42,
+    "cloud_speed": 0.45,
+    "star_intensity": 1.6,
+    "turbidity": 1.2
+  },
+  "post": {
+    "auto_exposure": false,
+    "exposure": 1.0,
+    "bloom_threshold": 1.35,
+    "bloom_intensity": 0.85,
+    "ssr_intensity": 0.45,
+    "ssr_max_roughness": 0.35,
+    "ssgi_intensity": 0.8,
+    "ssgi_distance": 12.0,
+    "particle_intensity": 1.25,
+    "ambient_sky": [
+      0.28,
+      0.34,
+      0.48
+    ],
+    "ambient_ground": [
+      0.1,
+      0.09,
+      0.08
+    ]
+  },
+  "lights": [
+    {
+      "position": [
+        0.0,
+        3.2,
+        0.0
+      ],
+      "color": [
+        0.4,
+        0.85,
+        1.0
+      ],
+      "radius": 12.0,
+      "intensity": 5.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "position": [
+        0.0,
+        -0.6,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.42,
+        0.4,
+        0.38
+      ],
+      "metallic": 0.0,
+      "roughness": 0.88,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": 45.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "pillar-0",
+      "shape": "cylinder",
+      "position": [
+        8.5,
+        3.4,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-0",
+      "shape": "cone",
+      "position": [
+        8.5,
+        7.6,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-1",
+      "shape": "cylinder",
+      "position": [
+        6.0104076400856545,
+        3.4,
+        6.010407640085654
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-1",
+      "shape": "cone",
+      "position": [
+        6.0104076400856545,
+        7.6,
+        6.010407640085654
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-2",
+      "shape": "cylinder",
+      "position": [
+        5.204748896376251e-16,
+        3.4,
+        8.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-2",
+      "shape": "cone",
+      "position": [
+        5.204748896376251e-16,
+        7.6,
+        8.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-3",
+      "shape": "cylinder",
+      "position": [
+        -6.010407640085654,
+        3.4,
+        6.0104076400856545
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-3",
+      "shape": "cone",
+      "position": [
+        -6.010407640085654,
+        7.6,
+        6.0104076400856545
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-4",
+      "shape": "cylinder",
+      "position": [
+        -8.5,
+        3.4,
+        1.0409497792752501e-15
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-4",
+      "shape": "cone",
+      "position": [
+        -8.5,
+        7.6,
+        1.0409497792752501e-15
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-5",
+      "shape": "cylinder",
+      "position": [
+        -6.010407640085655,
+        3.4,
+        -6.010407640085654
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-5",
+      "shape": "cone",
+      "position": [
+        -6.010407640085655,
+        7.6,
+        -6.010407640085654
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-6",
+      "shape": "cylinder",
+      "position": [
+        -1.5614246689128753e-15,
+        3.4,
+        -8.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-6",
+      "shape": "cone",
+      "position": [
+        -1.5614246689128753e-15,
+        7.6,
+        -8.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "pillar-7",
+      "shape": "cylinder",
+      "position": [
+        6.010407640085653,
+        3.4,
+        -6.010407640085655
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.48,
+        0.46,
+        0.44
+      ],
+      "metallic": 0.0,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62,
+      "height": 7.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "crystal-7",
+      "shape": "cone",
+      "position": [
+        6.010407640085653,
+        7.6,
+        -6.010407640085655
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.18,
+        0.62,
+        0.85
+      ],
+      "metallic": 0.0,
+      "roughness": 0.25,
+      "emissive": 1.6,
+      "spin": 0.22,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.38,
+      "height": 1.1
+    },
+    {
+      "id": "halo",
+      "shape": "torus",
+      "position": [
+        0.0,
+        2.8,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.35,
+        0.85,
+        1.0
+      ],
+      "metallic": 0.6,
+      "roughness": 0.2,
+      "emissive": 1.4,
+      "spin": 0.15,
+      "glass": 0.0,
+      "rotation": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.9
+    },
+    {
+      "id": "core",
+      "shape": "sphere",
+      "position": [
+        0.0,
+        2.8,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.75,
+        0.92,
+        1.0
+      ],
+      "metallic": 0.3,
+      "roughness": 0.15,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.62
+    },
+    {
+      "id": "step-0",
+      "shape": "cube",
+      "position": [
+        0.0,
+        -0.2,
+        3.4
+      ],
+      "scale": [
+        4.0,
+        0.28,
+        1.0
+      ],
+      "color": [
+        0.38,
+        0.37,
+        0.36
+      ],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "step-1",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.08000000000000002,
+        2.55
+      ],
+      "scale": [
+        3.3,
+        0.28,
+        1.0
+      ],
+      "color": [
+        0.38,
+        0.37,
+        0.36
+      ],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "step-2",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.36000000000000004,
+        1.7
+      ],
+      "scale": [
+        2.6,
+        0.28,
+        1.0
+      ],
+      "color": [
+        0.38,
+        0.37,
+        0.36
+      ],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    }
+  ],
+  "particles": [
+    {
+      "id": "fireflies",
+      "position": [
+        0.0,
+        2.2,
+        0.0
+      ],
+      "count": 240,
+      "lifetime": 4.0,
+      "speed": 0.35,
+      "speed_var": 0.7,
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "spread": 70.0,
+      "gravity": 0.0,
+      "wind": [
+        0.12,
+        0.0,
+        0.08
+      ],
+      "size": 0.13,
+      "size_end": 0.09,
+      "color": [
+        1.8,
+        1.5,
+        0.45
+      ],
+      "color_end": [
+        0.5,
+        0.9,
+        0.2
+      ],
+      "intensity": 1.4,
+      "kind": 0,
+      "turbulence": 0.55
+    },
+    {
+      "id": "heart-fire",
+      "position": [
+        0.0,
+        0.1,
+        0.0
+      ],
+      "count": 320,
+      "lifetime": 2.8,
+      "speed": 1.5,
+      "speed_var": 0.6,
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "spread": 28.0,
+      "gravity": -0.5,
+      "wind": [
+        0.25,
+        0.0,
+        0.0
+      ],
+      "size": 0.18,
+      "size_end": 0.035,
+      "color": [
+        2.4,
+        1.0,
+        0.3
+      ],
+      "color_end": [
+        0.35,
+        0.04,
+        0.01
+      ],
+      "intensity": 2.2,
+      "kind": 1,
+      "turbulence": 0.3
+    }
+  ]
+}
