@@ -189,7 +189,7 @@ TOOLS = [
     },
     {
         "name": "add_entity",
-        "description": "添加实体。shape: plane/cube/sphere/cylinder/cone/torus；radius/height 控柱锥尺寸；emissive>0 触发 bloom。",
+        "description": "添加实体。shape: plane/cube/sphere/cylinder/cone/torus；radius/height 控柱锥尺寸；emissive>0 触发 bloom；glass>0 启用屏幕空间折射玻璃（参数在 post.glass_*）。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -202,6 +202,7 @@ TOOLS = [
                 "roughness": {"type": "number"},
                 "emissive": {"type": "number"},
                 "spin": {"type": "number"},
+                "glass": {"type": "number", "description": "玻璃折射厚度权重，0=普通材质"},
                 "size": {"type": "number", "description": "plane 半边长"},
                 "radius": {"type": "number", "description": "sphere/cylinder/cone 半径"},
                 "height": {"type": "number", "description": "cylinder/cone 高度（默认 2）"},

@@ -31,6 +31,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR |
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |
 | **SSR Pass** | `src/shaders/ssr.wgsl` | **屏幕空间反射**：24 步几何射线 + 世界空间深度比较 + 3×3 降噪，Fresnel/粗糙度/metallic 混合；默认关闭，`ssr_showcase.json` 有演示 |
+| **Glass Pass** | `src/shaders/glass.wgsl` | **屏幕空间折射玻璃**：GBuffer 法线折射 + 投影终点采样背景 + R/G/B 三通道色散 + 9-tap 磨砂模糊 + Fresnel 反射；实体 `glass>0` 启用，`post.glass_*` 调 ior/色散/模糊/厚度，无玻璃时直通 |
 | **Volumetric Fog Pass** | `src/shaders/volumetric_fog.wgsl` | **体积雾/体积光**：16-24 步 ray marching + 指数高度衰减 + shadow + HG 相位散射；语义预设一键切换 |
 | **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
 | **Exposure Pass** | `src/shaders/exposure.wgsl` | **自动曝光**：16×16 稀疏采样求平均亮度 → 中灰目标 → 对数域指数自适应（明暗速度不对称）；1x1 纹理纯 GPU 无 readback |
@@ -183,7 +184,9 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 **骨骼动画**：`assets/models/Fox/` 是 Khronos 官方的带蒙皮模型（24 骨骼 / 1728 顶点 / 三段动画 Survey·Walk·Run，CC0 + CC-BY 混合授权见 `LICENSE.txt`）。场景实体加 `animation`（动画名）与 `animation_speed` 字段即可播放：`scenes/fox-run.json` 用低机位侧移运镜拍狐狸在月夜石台上奔跑，`python3 tools/make_fox_demo.py` 生成，`render_video.py` 出片。实现走 **CPU 蒙皮**——1728 顶点每帧变换成本可忽略，因此不用改 Vertex 结构、shader stride 或 uniform：解析器读出 JOINTS_0/WEIGHTS_0、inverseBindMatrices 与关键帧，四元数 slerp 采样后逐顶点混合，写回 vertex buffer。固定机位三帧对比证实动画独立生效（狐狸区域像素差 5~9），不是相机运动的假象。
 
-**验证**：Python 48/48（含大场景拼装、地面贴图、HDRI 资产与场景开关、骨骼动画字段）、Rust 8/8（含 Fox 蒙皮解析与顶点变换回归、全量模型解析与索引越界）。神殿演示 120 帧/24fps/960×540/1.3MB，狐狸动画演示同为 120 帧/24fps/0.9MB；旧资产陈列馆回归正常。33 张模型纹理全部校验通过。
+**玻璃折射**：借鉴 rust-glass 的 Liquid Glass 思路但做成**场景材质**而非 UI 框架（框架自带 winit 事件循环，与我们接管窗口的引擎冲突）。新增 Glass pass 插在 SSR 与 Fog 之间：per-entity 的 `glass` 值经 `params.y`→GBufferC.a 透传给 shader，用 GBuffer 法线把视线折射进玻璃、把射线终点投影回屏幕采样背景，R/G/B 用不同 ior 产生色散彩虹边，9-tap 圆域做磨砂，近黑的折射样本按亮度回退到反射（全内反射近似）。`scenes/glass-orbit.json` 是演示——彩色发光柱廊前的大玻璃球把背后的红橙黄绿蓝紫柱扭曲放大，`python3 tools/make_glass_demo.py` 生成，`render_video.py` 出片。球心残留一个小的暗核是**单层屏幕空间折射的固有局限**（射线采到玻璃自身背面），已如实记录。
+
+**验证**：Python 51/51（含大场景拼装、地面贴图、HDRI 资产与场景开关、骨骼动画字段、Glass pass 渲染与存量场景直通）、Rust 8/8（含 Fox 蒙皮解析与顶点变换回归、全量模型解析与索引越界）。神殿演示 120 帧/24fps/960×540/1.3MB，狐狸动画演示同为 120 帧/24fps/0.9MB，玻璃折射演示 120 帧/24fps/0.8MB；旧资产陈列馆回归正常。33 张模型纹理全部校验通过。
 
 **授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 

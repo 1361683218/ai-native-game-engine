@@ -55,6 +55,10 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ssr_step": 0.35,
     "post.ssr_thickness": 0.3,
     "post.ssr_max_distance": 30.0,
+    "post.glass_ior": 1.45,
+    "post.glass_dispersion": 0.06,
+    "post.glass_blur": 3.0,
+    "post.glass_thickness": 0.55,
     "post.dof_enabled": False,
     "post.dof_focus_distance": 12.0,
     "post.dof_aperture": 8.0,
@@ -163,6 +167,7 @@ def new_entity(entity_id: str, shape: str = "cube", **kwargs: Any) -> dict[str, 
         "roughness": 0.5,
         "emissive": 0.0,
         "spin": 0.0,
+        "glass": 0.0,
         "rotation": [0.0, 0.0, 0.0],
     }
     if shape == "plane":
@@ -328,7 +333,7 @@ def validate(scene: dict[str, Any]) -> list[str]:
         for vec_key in ("position", "scale", "color", "rotation"):
             if vec_key in e and (not isinstance(e[vec_key], list) or len(e[vec_key]) != 3):
                 problems.append(f"实体 {eid} 的 {vec_key} 必须是三元数组")
-        for num_key in ("metallic", "roughness", "emissive", "spin", "size", "radius", "height"):
+        for num_key in ("metallic", "roughness", "emissive", "spin", "glass", "size", "radius", "height"):
             if num_key in e and not isinstance(e[num_key], (int, float)):
                 problems.append(f"实体 {eid} 的 {num_key} 必须是数字")
         if 0.0 <= e.get("metallic", 0.0) <= 1.0:

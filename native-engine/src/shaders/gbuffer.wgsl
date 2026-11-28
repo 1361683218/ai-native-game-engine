@@ -88,6 +88,8 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     var out: GBufferOut;
     out.gbuffer_a = vec4<f32>(N * 0.5 + 0.5, 1.0);  // EncodeNormal, a=valid
     out.gbuffer_b = vec4<f32>(metallic, 0.5, roughness, u.params.z); // specular=0.5
-    out.gbuffer_c = vec4<f32>(albedo, 1.0); // ao=1（将来接 SSAO）
+    // a 通道复用：GBufferC.a 不参与光照（AO 走独立 SSAO 纹理），
+    // 这里透传 per-entity 的 glass mask 给后续 Glass pass 做屏幕空间折射
+    out.gbuffer_c = vec4<f32>(albedo, u.params.y);
     return out;
 }

@@ -170,3 +170,39 @@ class TestSkeletalAnimation(unittest.TestCase):
         self.assertEqual(fox["animation"], "Run")
         self.assertGreater(fox["animation_speed"], 0)
         self.assertIn("Fox", fox["model"])
+
+
+class TestGlassPass(unittest.TestCase):
+    def test_glass_scene_has_material_params(self):
+        p = ROOT / "scenes" / "glass-orbit.json"
+        if not p.exists():
+            self.skipTest("未生成玻璃演示场景")
+        scene = json.loads(p.read_text(encoding="utf-8"))
+        self.assertFalse(validate(scene), validate(scene))
+        glass = [e for e in scene["entities"] if e.get("glass", 0) > 0]
+        self.assertGreaterEqual(len(glass), 1)
+        self.assertGreater(scene["post"].get("glass_ior", 0), 1.0)
+        self.assertGreater(scene["post"].get("glass_thickness", 0), 0)
+
+    def test_glass_scene_renders(self):
+        p = ROOT / "scenes" / "glass-orbit.json"
+        binary = ROOT / "target" / "release" / "native-engine"
+        if not p.exists() or not binary.exists():
+            self.skipTest("未生成玻璃场景或未编译")
+        out = ROOT / "projects" / "_glass_test.png"
+        r = subprocess.run(
+            [str(binary), str(out), str(p), "3.2"],
+            cwd=ROOT, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
+        self.assertIn("STATS_JSON", r.stdout)  # 编译了 Glass shader 并渲染成功
+        self.assertTrue(out.stat().st_size > 10_000)
+
+    def test_existing_scenes_have_no_glass(self):
+        """存量场景没有 glass 字段 → Glass pass 直通，外观不变。"""
+        for name in ("sanctum", "asset_gallery", "fortress", "cinematic_shrine_v2"):
+            p = ROOT / "scenes" / f"{name}.json"
+            if p.exists():
+                scene = json.loads(p.read_text(encoding="utf-8"))
+                self.assertFalse(any(e.get("glass", 0) > 0 for e in scene["entities"]),
+                                 f"{name} 不应含玻璃实体")

@@ -29,6 +29,8 @@ pub struct Entity {
     // glTF 骨骼动画：指定动画名（如 Fox 的 "Run"）；未指定用第一个
     pub animation: Option<String>,
     pub animation_speed: f32,
+    // 玻璃材质：>0 启用屏幕空间折射（值=厚度权重），GBufferC.a 透传给 Glass pass
+    pub glass: f32,
 }
 
 /// 点光源：position xyz + radius w；color rgb + intensity a（延迟渲染，最多 4 个）
@@ -112,6 +114,11 @@ pub struct Scene {
     pub ssr_step: f32,
     pub ssr_thickness: f32,
     pub ssr_max_distance: f32,
+    // Glass：屏幕空间折射（ior=折射率, dispersion=色散强度, blur=磨砂半径, thickness=偏移距离）
+    pub glass_ior: f32,
+    pub glass_dispersion: f32,
+    pub glass_blur: f32,
+    pub glass_thickness: f32,
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -167,6 +174,7 @@ impl Scene {
                     texture: e.get("texture").and_then(Value::as_str).map(str::to_string),
                     animation: e.get("animation").and_then(Value::as_str).map(str::to_string),
                     animation_speed: e.get("animation_speed").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                    glass: f32_val(e, "glass", 0.0),
                 });
             }
         }
@@ -247,6 +255,10 @@ impl Scene {
             ssr_step: f32_val(&post, "ssr_step", 0.35),
             ssr_thickness: f32_val(&post, "ssr_thickness", 0.3),
             ssr_max_distance: f32_val(&post, "ssr_max_distance", 30.0),
+            glass_ior: f32_val(&post, "glass_ior", 1.45),
+            glass_dispersion: f32_val(&post, "glass_dispersion", 0.06),
+            glass_blur: f32_val(&post, "glass_blur", 3.0),
+            glass_thickness: f32_val(&post, "glass_thickness", 0.55),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);

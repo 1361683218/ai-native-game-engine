@@ -1,0 +1,648 @@
+{
+  "name": "glass-orbit",
+  "description": "玻璃折射陈列室：大玻璃球扭曲背后彩色柱廊 + 色散彩虹边 + 屏幕空间折射",
+  "camera": {
+    "distance": 12.0,
+    "height": 2.4,
+    "target_y": 1.8,
+    "fov": 48.0,
+    "yaw": -8.0,
+    "orbit_speed": 0.0,
+    "path_duration": 8.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -16.0,
+        "distance": 12.5,
+        "height": 2.6,
+        "target_y": 1.9,
+        "fov": 50.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.4,
+        "yaw": -4.0,
+        "distance": 8.0,
+        "height": 2.2,
+        "target_y": 1.7,
+        "fov": 46.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.75,
+        "yaw": 8.0,
+        "distance": 5.6,
+        "height": 1.9,
+        "target_y": 1.6,
+        "fov": 42.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 16.0,
+        "distance": 4.8,
+        "height": 1.8,
+        "target_y": 1.6,
+        "fov": 40.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.55,
+      0.42,
+      -0.72
+    ],
+    "color": [
+      1.0,
+      0.74,
+      0.45
+    ],
+    "intensity": 5.5,
+    "sun_disc": 1.5
+  },
+  "fog": {
+    "color": [
+      0.045,
+      0.055,
+      0.09
+    ],
+    "density": 0.008,
+    "height_falloff": 0.1,
+    "scatter_g": 0.82,
+    "inscatter": 1.2,
+    "start": 5.0,
+    "max_distance": 90.0,
+    "steps": 20
+  },
+  "post": {
+    "bloom_threshold": 1.6,
+    "bloom_intensity": 0.6,
+    "exposure": 1.15,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.05,
+      0.06,
+      0.1
+    ],
+    "sky_zenith": [
+      0.008,
+      0.012,
+      0.032
+    ],
+    "ambient_sky": [
+      0.07,
+      0.1,
+      0.17
+    ],
+    "ambient_ground": [
+      0.02,
+      0.02,
+      0.03
+    ],
+    "fog_color": [
+      0.045,
+      0.055,
+      0.09
+    ],
+    "fog_density": 0.008,
+    "ao_intensity": 0.7,
+    "ao_radius": 1.5,
+    "taa_enabled": true,
+    "glass_ior": 1.45,
+    "glass_dispersion": 0.12,
+    "glass_blur": 1.2,
+    "glass_thickness": 2.5,
+    "dof_enabled": false
+  },
+  "lights": [
+    {
+      "position": [
+        2.0,
+        3.2,
+        3.0
+      ],
+      "radius": 7.0,
+      "color": [
+        1.0,
+        0.72,
+        0.42
+      ],
+      "intensity": 26.0
+    },
+    {
+      "position": [
+        -3.0,
+        2.0,
+        -1.0
+      ],
+      "radius": 7.0,
+      "color": [
+        0.2,
+        0.6,
+        1.0
+      ],
+      "intensity": 26.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "size": 45.0,
+      "position": [
+        0.0,
+        -0.6,
+        0.0
+      ],
+      "color": [
+        0.08,
+        0.09,
+        0.12
+      ],
+      "metallic": 0.0,
+      "roughness": 0.7,
+      "emissive": 0.0,
+      "spin": 0.0
+    },
+    {
+      "id": "plinth",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        -0.15,
+        0.0
+      ],
+      "scale": [
+        2.0,
+        0.18,
+        2.0
+      ],
+      "color": [
+        0.09,
+        0.1,
+        0.13
+      ],
+      "metallic": 0.4,
+      "roughness": 0.4,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.0,
+      "height": 2.0
+    },
+    {
+      "id": "lightbar_0",
+      "shape": "cube",
+      "position": [
+        -3.375,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        1.0,
+        0.18,
+        0.12
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_0",
+      "shape": "sphere",
+      "position": [
+        -3.375,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        1.0,
+        0.18,
+        0.12
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "lightbar_1",
+      "shape": "cube",
+      "position": [
+        -2.0250000000000004,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        1.0,
+        0.45,
+        0.1
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_1",
+      "shape": "sphere",
+      "position": [
+        -2.0250000000000004,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        1.0,
+        0.45,
+        0.1
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "lightbar_2",
+      "shape": "cube",
+      "position": [
+        -0.675,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        0.95,
+        0.85,
+        0.15
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_2",
+      "shape": "sphere",
+      "position": [
+        -0.675,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        0.95,
+        0.85,
+        0.15
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "lightbar_3",
+      "shape": "cube",
+      "position": [
+        0.675,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        0.15,
+        0.85,
+        0.35
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_3",
+      "shape": "sphere",
+      "position": [
+        0.675,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        0.15,
+        0.85,
+        0.35
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "lightbar_4",
+      "shape": "cube",
+      "position": [
+        2.0250000000000004,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        0.12,
+        0.55,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_4",
+      "shape": "sphere",
+      "position": [
+        2.0250000000000004,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        0.12,
+        0.55,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "lightbar_5",
+      "shape": "cube",
+      "position": [
+        3.375,
+        2.0,
+        -5.5
+      ],
+      "scale": [
+        0.34,
+        2.6,
+        0.3
+      ],
+      "color": [
+        0.55,
+        0.2,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 2.2,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "lightcap_5",
+      "shape": "sphere",
+      "position": [
+        3.375,
+        3.45,
+        -5.5
+      ],
+      "scale": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "color": [
+        0.55,
+        0.2,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.4,
+      "emissive": 2.6,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "glass_orb",
+      "shape": "sphere",
+      "position": [
+        0.0,
+        1.55,
+        0.0
+      ],
+      "scale": [
+        1.55,
+        1.55,
+        1.55
+      ],
+      "color": [
+        0.75,
+        0.88,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.05,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 1.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "glass_small_-1",
+      "shape": "sphere",
+      "position": [
+        -3.3,
+        1.0,
+        0.6
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "color": [
+        0.85,
+        0.92,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.05,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 1.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    },
+    {
+      "id": "glass_small_1",
+      "shape": "sphere",
+      "position": [
+        3.3,
+        1.0,
+        0.6
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "color": [
+        0.85,
+        0.92,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.05,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 1.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.8
+    }
+  ],
+  "env_map": "assets/hdri/aarfontein_dusk_1k.png",
+  "env_intensity": 1.0
+}
