@@ -39,6 +39,7 @@ from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
 from engine_catalog import search as search_engine  # noqa: E402
+from scene_spec import compile_spec, load_vocab  # noqa: E402
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
@@ -72,6 +73,9 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
 WORKFLOW = [
     "0) 遇到不确定先 search(query)：查引擎内资产/场景/已知坑（如 search('夜景 地标')、search('裁切')）；"
     "搜不到会明确说没有，别编模型名或参数",
+    "★ 表达层（首选）：compile_scene(spec) 用声明式意图建场景——"
+    "spec={name,subject,intent:{mood:'夜景',shot:'特写',height:33},constraints:{quality:'draft'}}；"
+    "编译器展开 67 个裸参数并做体检。先不 execute 看计划，确认后 execute=true 渲染/出片",
     "★ 一句话出片（首选）：produce(name, subject, camera_path?) 自动跑完 "
     "建场景→查尺寸→加载→取景→装运镜→裁切验收并自动修→校验→渲染→存档；返回 trace 逐步可追溯，失败停在具体步骤",
     "只有需要精细控制时才手动走下面流程：",
@@ -89,7 +93,7 @@ WORKFLOW = [
 
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
-    "quickstart": ["search", "produce", "list_capabilities", "engine_health"],
+    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health"],
     "discover": ["search", "list_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets"],
     "scene": ["new_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
@@ -268,6 +272,27 @@ TOOLS = [
         "name": "engine_health",
         "description": "AI 自检引擎状态：release 二进制是否编译、知识库资产是否齐全、工具是否可调用。渲染失败/模型加载异常时先跑这个，别瞎猜。",
         "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "compile_scene",
+        "description": ("声明式场景编译：AI 只写意图（subject/mood/shot/height/quality），"
+                        "编译器展开成完整引擎场景 + 执行计划 + 成本预估，并在编译期做体检——"
+                        "错误在渲染前拦下，不让 AI 摆弄 67 个裸参数。"
+                        "mood/shot 支持中英文（'夜景'/'closeup'）；不确定 subject 就先 search。"
+                        "execute=true 会真正渲染/出片；默认只返回计划供确认。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "spec": {
+                    "type": "object",
+                    "description": "声明式意图：{name, subject, intent:{mood,shot,height,fill}, constraints:{quality,frames}}",
+                },
+                "execute": {"type": "boolean", "description": "true 则把编译结果装进当前场景并渲染/出片；默认 false 只给计划"},
+                "deliver": {"type": "string", "description": "execute 时交付形式：image（默认）或 video"},
+                "include_image": {"type": "boolean", "description": "execute 时是否返回图片，默认 false 省上下文"},
+            },
+            "required": ["spec"],
+        },
     },
     {
         "name": "search",
@@ -705,6 +730,45 @@ def _find_bin() -> Path:
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
+    if name == "compile_scene":
+        try:
+            out = compile_spec(args.get("spec") or {})
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc),
+                    "next": "mood/shot 用 list_capabilities(brief=true).vocab 查；subject 用 search(query) 查"}
+        if not args.get("execute"):
+            out["next"] = "确认计划后 compile_scene(spec, execute=true) 真正渲染"
+            return out
+        # execute：把编译好的场景装进会话，走既有 render / render_video
+        _snapshot()
+        _current = out["scene"]
+        _history = []
+        _last_diagnosis = None
+        deliver = args.get("deliver", "image")
+        if deliver == "video":
+            cam = _current.get("camera", {})
+            if not cam.get("path"):
+                return {"ok": False, **out, "error": "编译结果没有 camera.path",
+                        "next": "spec.intent.shot 用带轨道的预设（hero/closeup/orbit 等）"}
+            video = handle_tool("render_video", {
+                "name": out["spec"].get("name", "compiled"),
+                "frames": out["estimate"]["frames"], "fps": out["estimate"]["fps"],
+                "width": out["estimate"]["width"], "height": out["estimate"]["height"],
+                "verify": False,  # 编译期已用 scene_doctor 体检过
+            })
+            if not video.get("ok"):
+                return {"ok": False, **out, "error": video.get("error"), "next": video.get("next", "")}
+            out["video"] = {k: video.get(k) for k in ("mp4", "size_mb", "duration_s", "verdict", "frame_check")}
+            out["next"] = f"MP4 已生成：{video.get('mp4')}"
+        else:
+            r = handle_tool("render", {"name": out["spec"].get("name", "compiled"),
+                                       "include_image": bool(args.get("include_image", False))})
+            if not r.get("ok"):
+                return {"ok": False, **out, "error": r.get("error")}
+            out["render"] = {"stats": r.get("stats"), "diagnosis": r.get("diagnosis")}
+            out["next"] = "看图确认；或 compile_scene(spec, execute=true, deliver='video') 出片"
+        return out
+
     if name == "render_video":
         import shutil
         import tempfile
@@ -1131,6 +1195,9 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "scene_templates": template_names(),
                 "max_entities": MAX_ENTITIES, "max_point_lights": MAX_POINT_LIGHTS,
                 "workflow": WORKFLOW, "tool_groups": TOOL_GROUPS,
+                "vocab": (lambda v: {"moods": list(v["moods"]), "shots": list(v["shots"]),
+                                     "quality": list(v["quality"]),
+                                     "aliases": v.get("aliases", {})})(load_vocab()),
                 "next": "先照 workflow 用 produce 出片；需要完整 scene_fields / camera_recipes / model_qa 时调 list_capabilities()",
             }
         return {
@@ -1162,6 +1229,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → MotionBlur → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "tool_groups": TOOL_GROUPS,
+            "vocab": load_vocab(),
             "camera_recipes": CAMERA_RECIPES,
             "camera_path_presets": [
                 {"name": n, "description": v["description"], "duration": v["duration"]}

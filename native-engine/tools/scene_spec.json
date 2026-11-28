@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "moods": {
+    "night": {
+      "preset": "night", "sky": "starry-night", "fog": "night_fog",
+      "hint": "夜景：星空+月亮光+夜雾"
+    },
+    "day": {
+      "preset": "mist-mountain", "sky": "clear-noon", "fog": "morning_mist",
+      "hint": "白天：薄雾山景+日光"
+    },
+    "sunset": {
+      "preset": "sunset", "sky": "golden-hour", "fog": "god_rays",
+      "hint": "黄昏：金色时刻+体积光"
+    },
+    "studio": {
+      "preset": "studio", "sky": null, "fog": "none",
+      "hint": "影棚：中性布光，突出材质"
+    }
+  },
+  "shots": {
+    "hero": {"path": "arc_reveal", "fill": 0.85, "hint": "主角登场：环绕揭示，占比 85%"},
+    "closeup": {"path": "dolly_in", "fill": 0.92, "hint": "特写：缓缓推进"},
+    "establish": {"path": "crane_up", "fill": 0.65, "hint": "建立镜头：抬升展示全貌"},
+    "orbit": {"path": "orbit_hero", "fill": 0.8, "hint": "环绕：360 度看主体"},
+    "steady": {"path": "hold_push", "fill": 0.78, "hint": "稳定微推：不炫技"}
+  },
+  "aliases": {
+    "夜景": "night", "夜晚": "night", "黑夜": "night",
+    "白天": "day", "日间": "day", "晴天": "day",
+    "黄昏": "sunset", "日落": "sunset", "夕阳": "sunset",
+    "影棚": "studio", "棚拍": "studio",
+    "特写": "closeup", "主角": "hero", "登场": "hero",
+    "全貌": "establish", "远景": "establish",
+    "环绕": "orbit", "稳定": "steady"
+  },
+  "quality": {
+    "draft": {"frames": 48, "fps": 24, "width": 960, "height": 540, "hint": "快速预览"},
+    "final": {"frames": 144, "fps": 24, "width": 1280, "height": 720, "hint": "交付画质"}
+  }
+}

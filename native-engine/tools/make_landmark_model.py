@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scene_model import new_entity, validate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = "assets/models/EiffelTower/EiffelTower.gltf"
+MODEL = "assets/models/EiffelTower/eiffel-light.glb"
 # 模型真实高度 329.5m；引擎场景按 1:10 建模（33m），与程序化版同尺度以便对比
 SCALE = 0.1
 

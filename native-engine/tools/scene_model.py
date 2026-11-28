@@ -227,7 +227,7 @@ MODELS: dict[str, str] = {
     "boombox": "assets/models/BoomBox/BoomBox.gltf",
     "avocado": "assets/models/Avocado/Avocado.gltf",
     "fort-module": "assets/models/FortModule/FortModule.gltf",  # 22 个建筑模块（45 primitive）
-    "eiffel-tower": "assets/models/EiffelTower/EiffelTower.gltf",  # CC0 GLB 拆包，19k 三角形
+    "eiffel-tower": "assets/models/EiffelTower/eiffel-light.glb",  # CC0 原始 GLB，19k 三角形（引擎原生支持）
 }
 
 # 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）

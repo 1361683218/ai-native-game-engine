@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 39)
+        self.assertEqual(len(tools), 40)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -181,9 +181,9 @@ class TestTools(unittest.TestCase):
         ])]
         self.assertTrue(results[1]["ok"])
         ent = results[1]["entity"]
-        self.assertTrue(ent["model"].endswith("EiffelTower.gltf"))
+        self.assertTrue(ent["model"].endswith("eiffel-light.glb"))
         self.assertEqual(ent["scale"], [0.1, 0.1, 0.1])
-        self.assertTrue((ROOT / ent["model"]).with_suffix(".bin").exists(), "拆包后的 bin 必须存在")
+        self.assertTrue((ROOT / ent["model"]).exists(), "原始 GLB 必须存在（引擎原生支持）")
 
     def test_asset_info_drives_scale(self):
         """AI 查陌生资产尺寸 → 自己算缩放 → add_model，不靠人肉常量。"""
@@ -282,6 +282,33 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_compile_scene_intent_to_scene(self):
+        """声明式表达：中文意图编译成场景，错误在编译期拦下。"""
+        sys.path.insert(0, str(ROOT / "tools"))
+        from scene_spec import compile_spec, load_vocab
+
+        vocab = load_vocab()
+        spec = {"name": "spec-test", "subject": "eiffel-tower",
+                "intent": {"mood": "夜景", "shot": "特写", "height": 33},
+                "constraints": {"quality": "draft"}}
+        r = compile_spec(spec, vocab)
+        self.assertEqual(r["resolved"]["mood"], "night", "中文别名应解析")
+        self.assertEqual(r["resolved"]["shot"], "closeup")
+        self.assertAlmostEqual(r["resolved"]["scale"], 0.100143, places=4)
+        self.assertEqual(r["qa"]["verdict"], "pass", "编译期体检应通过")
+        self.assertTrue(r["plan"] and r["estimate"]["frames"] > 0)
+        self.assertTrue(r["scene"]["camera"]["path"], "shot 应展开成运镜轨道")
+        self.assertIn("subject", [e["id"] for e in r["scene"]["entities"]])
+        self.assertTrue(r["scene_json_chars"] < 4000, "编译结果要精简，别塞满上下文")
+
+        for bad, frag in [
+            ({**spec, "intent": {"mood": "不存在的心情"}}, "未知 mood"),
+            ({**spec, "subject": "完全不存在的xyz"}, "找不到主体"),
+        ]:
+            with self.assertRaises(ValueError) as ctx:
+                compile_spec(bad, vocab)
+            self.assertIn(frag, str(ctx.exception))
 
     def test_search_finds_assets_scenes_and_pitfalls(self):
         """引擎内检索：三类信息都能查到，搜不到明确说没有并给降级路径。"""

@@ -19,7 +19,7 @@ class TestAssetLibrary(unittest.TestCase):
         for name, rel in MODELS.items():
             path = ROOT / rel
             self.assertTrue(path.exists(), f"缺少模型 {name}: {path}")
-            self.assertEqual(path.suffix, ".gltf")
+            self.assertIn(path.suffix, (".gltf", ".glb"), "引擎原生支持 glTF/GLB 两种格式")
             license_path = path.parent / "LICENSE.txt"
             self.assertTrue(license_path.exists(), f"缺少 {name} 的许可证声明")
             text = license_path.read_text(encoding="utf-8")
@@ -29,6 +29,8 @@ class TestAssetLibrary(unittest.TestCase):
     def test_gltf_references_resolve(self):
         for name, rel in MODELS.items():
             path = ROOT / rel
+            if path.suffix == ".glb":
+                continue  # GLB 是二进制容器，buffer/贴图内嵌，无外部 uri 可查
             gltf = json.loads(path.read_text(encoding="utf-8"))
             uris = [b["uri"] for b in gltf.get("buffers", []) if b.get("uri")]
             uris += [i["uri"] for i in gltf.get("images", []) if i.get("uri")]

@@ -383,6 +383,33 @@ v15 解决一个根本问题：AI 做不好，往往不是"信息不够"，而�
 
 工具数 38 → 39；Python 83 → 84；Rust 20/20、零警告。
 
+## 声明式场景表达：AI 与引擎之间的桥梁
+
+v16 做了用户提的"新格式 + 新表达方式"：**不是再贴合 AI，也不是让引擎迁就 AI，而是建一层两边都能对话的桥梁**。
+
+**问题**：AI 说"夜景铁塔特写"，手里却要摆弄 67 个裸字段 + 39 个工具参数。这是让人学机器语言。
+
+**做法**：`tools/scene_spec.py` 编译器 + `tools/scene_spec.json` 语义词汇表。AI 只写声明式意图：
+
+```json
+{"name":"demo","subject":"eiffel-tower",
+ "intent":{"mood":"夜景","shot":"特写","height":33},
+ "constraints":{"quality":"draft"}}
+```
+
+编译器展开成完整 scene JSON（约 1.5K 字符）+ 执行计划 + 成本预估，AI 确认后 `execute=true` 直接渲染/出片。中英文别名都支持（"夜景"/"closeup"）。
+
+**三个约束怎么同时满足**：
+- **AI 友好**：表达短、语义化、允许缺省（编译器补全 scale / fog / 相机）。词汇表是数据，加新词不改代码。
+- **引擎友好**：输出就是现有 scene JSON，**不改一行 Rust**；复用 `scene_model` 纯函数、`camera_path`、`asset_info`、`camera_framing`。
+- **性能友好**：编译期一次性体检（`scene_doctor`）和成本预估（帧数 × 面数），错误不流到渲染；AI 从 12 次工具往返压到 1 次调用。
+
+**关键设计**：编译失败就拒绝执行（未知 mood、找不到主体、体检有 error），不让坏 spec 变成一次白跑的渲染。`subject` 解析复用 L2 检索——AI 写代码不存在的模型名会当场被拒，并提示先 `search`。
+
+顺带清理：`eiffel-tower` 注册路径从历史遗留的拆包版 `.gltf` 改成原始 `.glb`（GLB 原生支持早已做完），`make_landmark_model.py` 同步。资产测试更新为接受 `.gltf`/`.glb` 两种注册格式。
+
+工具数 39 → 40；Python 84 → 85；Rust 20/20、零警告。
+
 ## 设计原则
 
 1. **从零实现**：不依赖引擎框架，代码全自主

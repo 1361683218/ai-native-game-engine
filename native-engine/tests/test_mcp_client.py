@@ -39,12 +39,13 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(init.protocol_version, "2024-11-05")
 
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 39)
+                    self.assertGreaterEqual(len(tools.tools), 40)
                     tool_names = {t.name for t in tools.tools}
                     self.assertIn("produce", tool_names, "任务级编排工具必须暴露给真实客户端")
                     self.assertIn("render_video", tool_names, "出片工具必须暴露给真实客户端")
                     self.assertIn("scene_doctor", tool_names, "场景体检工具必须暴露给真实客户端")
                     self.assertIn("search", tool_names, "检索工具必须暴露给真实客户端")
+                    self.assertIn("compile_scene", tool_names, "编译器必须暴露给真实客户端")
 
                     # 检索走真实客户端验一次：命中带 next，空结果明确 found=false
                     found = await session.call_tool("search", {"query": "夜景 地标"})
