@@ -452,6 +452,34 @@ pub struct Renderer {
     ldr_format: wgpu::TextureFormat,
 }
 
+/// 实体世界矩阵 = T * nodeTransform * R * S。
+/// 关键：缩放必须在旋转**之前**作用于顶点（矩阵里 S 右乘）。旧版写成 T*S*R，
+/// 非均匀缩放的斜梁会先被旋转再按世界轴拉伸，结果被拉成竖直尖刺。
+pub(crate) fn entity_model_matrix(e: &crate::scene::Entity, node: &Mat4, time: f32) -> Mat4 {
+    let mut m = Mat4::identity();
+    m.cols[3] = [e.position[0], e.position[1], e.position[2], 1.0];
+    m = m.multiply(node);
+
+    let mut rot = Mat4::identity();
+    let spin = e.spin * time;
+    if spin != 0.0 {
+        rot = rot.multiply(&Mat4::rotate_y(spin));
+    }
+    if e.rotation[0] != 0.0 || e.rotation[1] != 0.0 || e.rotation[2] != 0.0 {
+        let rx = Mat4::rotate_x(e.rotation[0].to_radians());
+        let ry = Mat4::rotate_y(e.rotation[1].to_radians());
+        rot = rot.multiply(&ry.multiply(&rx));
+    }
+    m = m.multiply(&rot);
+
+    let radius_scale = if e.shape == "sphere" && e.model.is_none() { e.radius } else { 1.0 };
+    let mut scale = Mat4::identity();
+    scale.cols[0] = [e.scale[0] * radius_scale, 0.0, 0.0, 0.0];
+    scale.cols[1] = [0.0, e.scale[1] * radius_scale, 0.0, 0.0];
+    scale.cols[2] = [0.0, 0.0, e.scale[2] * radius_scale, 0.0];
+    m.multiply(&scale)
+}
+
 /// Halton 低差异序列（UE HaltonUtilities.h 的简化版，base 2/3）
 fn halton(index: u32, base: u32) -> f32 {
     let mut f = 1.0f32;
@@ -2231,23 +2259,8 @@ impl Renderer {
         // 每个 GPU mesh（primitive）一个 uniform slot：变换来自所属实体，材质因子来自 primitive
         for (i, mesh) in self.meshes.iter().enumerate() {
             let e = &self.scene.entities[mesh.entity_index];
-            let spin = e.spin * time;
-            let (c, s) = (spin.cos(), spin.sin());
-            let sx = e.scale[0]; let sy = e.scale[1]; let sz = e.scale[2];
-            let radius_scale = if e.shape == "sphere" && e.model.is_none() { e.radius } else { 1.0 };
-            let mut model = Mat4::identity();
-            model.cols[0] = [c * sx * radius_scale, 0.0, -s * sx * radius_scale, 0.0];
-            model.cols[1] = [0.0, sy * radius_scale, 0.0, 0.0];
-            model.cols[2] = [s * sz * radius_scale, 0.0, c * sz * radius_scale, 0.0];
-            model.cols[3] = [e.position[0], e.position[1], e.position[2], 1.0];
-            // 叠 glTF 节点层级变换（含父节点 TRS）
-            model = model.multiply(&mesh.model_transform);
-            // 场景侧欧拉角补偿（如把 Z-up 模型转正）
-            if e.rotation[0] != 0.0 || e.rotation[1] != 0.0 || e.rotation[2] != 0.0 {
-                let rx = Mat4::rotate_x(e.rotation[0].to_radians());
-                let ry = Mat4::rotate_y(e.rotation[1].to_radians());
-                model = model.multiply(&ry.multiply(&rx));
-            }
+            // T * node * R * S：先缩放后旋转，斜梁方向才正确（见 entity_model_matrix 注释）
+            let model = entity_model_matrix(e, &mesh.model_transform, time);
             // glTF baseColorFactor 乘场景实体色（场景色默认 1.0 即纯材质）
             let bcf = mesh.base_color_factor;
             let u = Uniforms {
@@ -2755,6 +2768,24 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entity_matrix_scales_before_rotating() {
+        // 一根沿 Y 拉长 10 倍、绕 X 转 90° 的斜梁：正确结果应该指向 +Z 且长度仍是 10。
+        // 旧版 T*S*R 会把旋转后的梁再按世界轴缩放，长度错成 0.2（拉成竖直尖刺）。
+        let mut e = crate::scene::Scene::load(std::path::Path::new("scenes/demo.json"))
+            .unwrap().entities[0].clone();
+        e.shape = "cube".into();
+        e.position = [0.0, 0.0, 0.0];
+        e.scale = [0.2, 10.0, 0.2];
+        e.rotation = [90.0, 0.0, 0.0];
+        e.spin = 0.0;
+        let m = entity_model_matrix(&e, &Mat4::identity(), 0.0);
+        let axis_y = [m.cols[1][0], m.cols[1][1], m.cols[1][2]];
+        assert!(axis_y[0].abs() < 1e-4, "X 分量应为 0，实际 {:?}", axis_y);
+        assert!(axis_y[1].abs() < 1e-4, "Y 分量应为 0，实际 {:?}", axis_y);
+        assert!((axis_y[2] - 10.0).abs() < 1e-4, "应指向 +Z 且长度 10，实际 {:?}", axis_y);
+    }
 
     fn test_camera() -> Camera {
         Camera {

@@ -1,0 +1,636 @@
+{
+  "name": "eiffel-v1-silhouette",
+  "description": "AI 用自研引擎复刻埃菲尔铁塔：程序化几何 + 数据化运镜，1:10 缩放",
+  "camera": {
+    "distance": 48.0,
+    "height": 13.0,
+    "target_y": 14.0,
+    "fov": 42.0,
+    "yaw": -28.0,
+    "path_duration": 6.0,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -42.0,
+        "distance": 56.0,
+        "height": 9.0,
+        "target_y": 13.0,
+        "fov": 44.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -14.0,
+        "distance": 42.0,
+        "height": 12.0,
+        "target_y": 15.0,
+        "fov": 42.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": 12.0,
+        "distance": 34.0,
+        "height": 15.0,
+        "target_y": 17.0,
+        "fov": 40.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 28.0,
+        "distance": 27.0,
+        "height": 18.0,
+        "target_y": 19.0,
+        "fov": 38.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.55,
+      0.55,
+      0.35
+    ],
+    "color": [
+      1.0,
+      0.78,
+      0.55
+    ],
+    "intensity": 4.5,
+    "sun_disc": 2.5
+  },
+  "fog": {
+    "color": [
+      0.42,
+      0.46,
+      0.52
+    ],
+    "density": 0.006,
+    "height_falloff": 0.02,
+    "scatter_g": 0.55,
+    "inscatter": 0.8,
+    "start": 8.0,
+    "max_distance": 140.0,
+    "steps": 16
+  },
+  "sky": {
+    "procedural": true,
+    "time_of_day": 17.8,
+    "cycle_speed": 0.0,
+    "cloud_cover": 0.32,
+    "cloud_speed": 0.2,
+    "star_intensity": 0.4,
+    "turbidity": 1.2
+  },
+  "post": {
+    "auto_exposure": false,
+    "exposure": 1.15,
+    "bloom_threshold": 1.4,
+    "bloom_intensity": 0.7,
+    "ssao_intensity": 1.2,
+    "ssao_radius": 3.0,
+    "ambient_sky": [
+      0.3,
+      0.36,
+      0.48
+    ],
+    "ambient_ground": [
+      0.1,
+      0.09,
+      0.08
+    ]
+  },
+  "lights": [],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "position": [
+        0.0,
+        -0.15,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.22,
+        0.22,
+        0.23
+      ],
+      "metallic": 0.0,
+      "roughness": 0.95,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": 90.0
+    },
+    {
+      "id": "leg0-0",
+      "shape": "cube",
+      "position": [
+        4.225,
+        2.85,
+        4.225
+      ],
+      "scale": [
+        0.85,
+        8.080532160693378,
+        0.85
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        45.138205379850156,
+        -135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg0-1",
+      "shape": "cube",
+      "position": [
+        -4.225,
+        2.85,
+        4.225
+      ],
+      "scale": [
+        0.85,
+        8.080532160693378,
+        0.85
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        45.138205379850156,
+        135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg0-2",
+      "shape": "cube",
+      "position": [
+        -4.225,
+        2.85,
+        -4.225
+      ],
+      "scale": [
+        0.85,
+        8.080532160693378,
+        0.85
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        45.138205379850156,
+        45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg0-3",
+      "shape": "cube",
+      "position": [
+        4.225,
+        2.85,
+        -4.225
+      ],
+      "scale": [
+        0.85,
+        8.080532160693378,
+        0.85
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        45.138205379850156,
+        -45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "deck1",
+      "shape": "cube",
+      "position": [
+        0.0,
+        5.7,
+        0.0
+      ],
+      "scale": [
+        4.4,
+        0.45,
+        4.4
+      ],
+      "color": [
+        0.46,
+        0.38,
+        0.32
+      ],
+      "metallic": 0.6,
+      "roughness": 0.6,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg1-0",
+      "shape": "cube",
+      "position": [
+        1.7000000000000002,
+        8.6,
+        1.7000000000000002
+      ],
+      "scale": [
+        0.48,
+        5.96992462263972,
+        0.48
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        13.7030394483025,
+        -135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg1-1",
+      "shape": "cube",
+      "position": [
+        -1.7000000000000002,
+        8.6,
+        1.7000000000000002
+      ],
+      "scale": [
+        0.48,
+        5.96992462263972,
+        0.48
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        13.7030394483025,
+        135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg1-2",
+      "shape": "cube",
+      "position": [
+        -1.7000000000000002,
+        8.6,
+        -1.7000000000000002
+      ],
+      "scale": [
+        0.48,
+        5.96992462263972,
+        0.48
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        13.7030394483025,
+        45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg1-3",
+      "shape": "cube",
+      "position": [
+        1.7000000000000002,
+        8.6,
+        -1.7000000000000002
+      ],
+      "scale": [
+        0.48,
+        5.96992462263972,
+        0.48
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        13.7030394483025,
+        -45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "deck2",
+      "shape": "cube",
+      "position": [
+        0.0,
+        11.5,
+        0.0
+      ],
+      "scale": [
+        2.4,
+        0.38,
+        2.4
+      ],
+      "color": [
+        0.46,
+        0.38,
+        0.32
+      ],
+      "metallic": 0.6,
+      "roughness": 0.6,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg2-0",
+      "shape": "cube",
+      "position": [
+        0.825,
+        19.55,
+        0.825
+      ],
+      "scale": [
+        0.3,
+        16.134900061667565,
+        0.3
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        3.769171518913749,
+        -135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg2-1",
+      "shape": "cube",
+      "position": [
+        -0.825,
+        19.55,
+        0.825
+      ],
+      "scale": [
+        0.3,
+        16.134900061667565,
+        0.3
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        3.769171518913749,
+        135.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg2-2",
+      "shape": "cube",
+      "position": [
+        -0.825,
+        19.55,
+        -0.825
+      ],
+      "scale": [
+        0.3,
+        16.134900061667565,
+        0.3
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        3.769171518913749,
+        45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "leg2-3",
+      "shape": "cube",
+      "position": [
+        0.825,
+        19.55,
+        -0.825
+      ],
+      "scale": [
+        0.3,
+        16.134900061667565,
+        0.3
+      ],
+      "color": [
+        0.32,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.68,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        3.769171518913749,
+        -45.0,
+        0.0
+      ]
+    },
+    {
+      "id": "deck3",
+      "shape": "cube",
+      "position": [
+        0.0,
+        27.6,
+        0.0
+      ],
+      "scale": [
+        0.9,
+        0.3,
+        0.9
+      ],
+      "color": [
+        0.46,
+        0.38,
+        0.32
+      ],
+      "metallic": 0.6,
+      "roughness": 0.6,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "top",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        30.1,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.46,
+        0.38,
+        0.32
+      ],
+      "metallic": 0.7,
+      "roughness": 0.45,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.42,
+      "height": 1.5
+    },
+    {
+      "id": "antenna",
+      "shape": "cone",
+      "position": [
+        0.0,
+        32.3,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.75,
+        0.72,
+        0.68
+      ],
+      "metallic": 0.8,
+      "roughness": 0.3,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.16,
+      "height": 2.0
+    }
+  ],
+  "particles": []
+}
