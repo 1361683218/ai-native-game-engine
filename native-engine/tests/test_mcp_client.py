@@ -39,10 +39,11 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(init.protocol_version, "2024-11-05")
 
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 37)
+                    self.assertGreaterEqual(len(tools.tools), 38)
                     tool_names = {t.name for t in tools.tools}
                     self.assertIn("produce", tool_names, "任务级编排工具必须暴露给真实客户端")
                     self.assertIn("render_video", tool_names, "出片工具必须暴露给真实客户端")
+                    self.assertIn("scene_doctor", tool_names, "场景体检工具必须暴露给真实客户端")
                     for t in tools.tools:
                         self.assertTrue(hasattr(t, "input_schema"),
                                         f"{t.name} 缺少 inputSchema，官方客户端会拒绝连接")
@@ -76,7 +77,7 @@ class TestRealMCPClient(unittest.TestCase):
                     })
                     body = json.loads(made.content[0].text)
                     self.assertTrue(body["ok"])
-                    self.assertEqual(body["steps_done"], 11)
+                    self.assertEqual(body["steps_done"], 12)
                     self.assertLess(len(made.content[0].text), 10000,
                                     "编排结果不能把完整场景塞回 AI 上下文")
                     self.assertEqual(len([p for p in made.content if isinstance(p, ImageContent)]), 0,

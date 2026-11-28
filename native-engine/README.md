@@ -347,6 +347,12 @@ cargo test                                     # 4 项相机交互单测
 - **踩到的坑**：① 沙箱里 ffmpeg 写 `/var/folders` 临时目录会 rc=0 但文件不存在 → 改用 `image2pipe` 从 stdout 读 PNG；② 末帧取 `duration*0.92` 会在短视频里越过末帧导致抽不到图 → clamp 到倒数第二帧时间戳；③ 抽帧失败必须判 `unverified`，不能静默算 pass；④ `verify_video` 的 next 和 cinematic_video prompt 里残留"让用户跑 render_video.py"，一并改成工具调用。
 - 工具数 36 → 37；Python 80 → 82；Rust 20/20、零警告。WORKFLOW / TOOL_GROUPS / 真实客户端测试同步。
 
+**v14：场景语义体检**。前 13 轮把"做"打通了，但"做得对不对"的检查是散的：`validate` 只查结构（类型/上限），`diagnose` 只看渲染后像素，`verify_video` 只看裁切。相机在模型内部、实体埋地、灯够不到主体这些 AI 常犯的错，全靠人看图发现。
+
+- **`scene_doctor`**：渲染前静态体检——相机穿模（error）、实体埋地、点光源覆盖失效、主体出画/过小、三角形预算、雾色与昼夜基调冲突。复用 `camera_framing` 投影与 `asset_info` bbox，几何判断确定性强；启发式的雾色判断降为 info。已接入 `produce`：体检判 `needs_fixes` 就停在出片前，不浪费一次渲染。
+- **误报治理**：第一版对 HDRI 场景（sky=null）按默认白天判断雾色，健康场景误报——改成只在 `sky.procedural=true` 时检查。健康场景（铁塔/sanctum/fox-run）实测零误报；坏场景精准检出穿模/埋地/灯失效。
+- 工具数 37 → 38；Python 82 → 83；Rust 20/20、零警告。WORKFLOW / TOOL_GROUPS / 真实客户端测试同步。
+
 ---
 
 ## 诚实状态

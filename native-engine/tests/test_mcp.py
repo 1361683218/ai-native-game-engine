@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 37)
+        self.assertEqual(len(tools), 38)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -283,6 +283,32 @@ class TestTools(unittest.TestCase):
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
 
+    def test_scene_doctor_detects_semantic_issues(self):
+        """场景语义体检：好场景零误报，坏场景精准定位穿模/埋地/灯失效。"""
+        import copy
+        sys.path.insert(0, str(ROOT / "tools"))
+        from scene_doctor import examine
+
+        good = json.loads((ROOT / "scenes" / "eiffel-asset-night.json").read_text())
+        r = examine(good)
+        self.assertEqual(r["verdict"], "pass", "健康场景不能误报")
+        self.assertEqual(r["counts"]["error"] + r["counts"]["warning"], 0)
+
+        bad_eye = copy.deepcopy(good)
+        bad_eye["camera"]["distance"] = 1.0
+        bad_eye["camera"]["path"] = None
+        r = examine(bad_eye)
+        self.assertEqual(r["verdict"], "needs_fixes")
+        self.assertIn("camera_inside_model", [f["code"] for f in r["findings"]])
+
+        bad_scene = copy.deepcopy(good)
+        bad_scene["entities"][1]["position"][1] = -20.0
+        bad_scene["lights"][0]["position"] = [500, 5, 500]
+        bad_scene["lights"][0]["radius"] = 5
+        codes = [f["code"] for f in examine(bad_scene)["findings"]]
+        self.assertIn("entity_buried", codes)
+        self.assertIn("light_out_of_reach", codes)
+
     def test_render_video_gate_and_quality_probe(self):
         """出片工具：无轨道拒绝 → 有轨道自动修裁切 → 抽帧查成品。"""
         def req(i, n, a=None):
@@ -315,7 +341,7 @@ class TestTools(unittest.TestCase):
         self.assertTrue(Path(ROOT / r["mp4"]).exists())
 
     def test_produce_video_delivery(self):
-        """produce(deliver=video)：12 步从意图到 MP4。"""
+        """produce(deliver=video)：13 步从意图到 MP4。"""
         def req(i, n, a=None):
             return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                     "params": {"name": n, "arguments": a or {}}}
@@ -327,13 +353,14 @@ class TestTools(unittest.TestCase):
         ])
         r = json.loads(out[0]["result"]["content"][0]["text"])
         self.assertTrue(r["ok"])
-        self.assertEqual(r["steps_done"], 12)
+        self.assertEqual(r["steps_done"], 13)
         self.assertTrue(any(s["step"] == "出片" and s["ok"] for s in r["trace"]))
+        self.assertTrue(any(s["step"] == "场景体检" and s["ok"] for s in r["trace"]))
         self.assertTrue(r["video"]["mp4"].endswith(".mp4"))
         self.assertEqual(r["verdict"], "pass")
 
     def test_produce_orchestrates_and_locates_failure(self):
-        """任务级编排：11 步全通 + 失败时精确定位到哪一步。"""
+        """任务级编排：12 步全通 + 失败时精确定位到哪一步。"""
         def req(i, n, a):
             return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                     "params": {"name": n, "arguments": a}}
@@ -346,7 +373,7 @@ class TestTools(unittest.TestCase):
         ])
         r = json.loads(out[0]["result"]["content"][0]["text"])
         self.assertTrue(r["ok"])
-        self.assertEqual(r["steps_done"], 11, "应跑完 11 步而不是让 AI 逐个调")
+        self.assertEqual(r["steps_done"], 12, "应跑完 12 步而不是让 AI 逐个调")
         self.assertEqual(r["verdict"], "pass")
         self.assertAlmostEqual(r["scale"], 0.100143, places=4)
         self.assertEqual(r["video_check"]["before"], 1.0, "初始运镜应检出裁切")
@@ -367,7 +394,8 @@ class TestTools(unittest.TestCase):
         """能力声明必须跟上工具实现——否则 AI 看不见刚加的能力。"""
         from mcp_server import WORKFLOW, TOOL_GROUPS
         wf = " ".join(WORKFLOW)
-        for tool in ("produce", "render_video", "verify_video", "save_scene", "load_scene", "engine_health"):
+        for tool in ("produce", "render_video", "scene_doctor", "verify_video",
+                     "save_scene", "load_scene", "engine_health"):
             self.assertIn(tool, wf, f"WORKFLOW 漏了 {tool}，AI 不会主动用")
         grouped = {n for v in TOOL_GROUPS.values() for n in v}
         import mcp_server as m

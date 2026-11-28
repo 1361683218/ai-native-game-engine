@@ -37,6 +37,7 @@ from camera_path import (  # noqa: E402
 )
 from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
+from scene_doctor import examine as examine_scene  # noqa: E402
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
@@ -76,7 +77,8 @@ WORKFLOW = [
     "3) 现成资产优先：asset_info(path, target_height) 查尺寸与建议 scale → add_model(.glb, scale=[s,s,s])",
     "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
     "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
-    "6) validate → render 看画面；诊断的 suggested_patch 可直接喂 patch_scene",
+    "6) validate 查结构 → scene_doctor 查语义（穿模/埋地/灯失效/出画）→ render 看画面；"
+    "suggested_patch 可直接喂 patch_scene",
     "7) 交付：produce(deliver='video') 或 render_video(name) 出 MP4（出片自带裁切门禁+黑帧抽查）；"
     "save_scene 留档 → package 交付",
     "出错先 engine_health 自查（最常见：改了 Rust 没 cargo build --release）；undo 回退上一步",
@@ -91,8 +93,8 @@ TOOL_GROUPS = {
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
              "particle_presets", "apply_particle_preset", "add_particles"],
     "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
-    "delivery": ["validate", "render", "render_video", "save_scene", "load_scene",
-                 "list_scenes", "scene_state", "launch_window", "package"],
+    "delivery": ["validate", "scene_doctor", "render", "render_video", "save_scene",
+                 "load_scene", "list_scenes", "scene_state", "launch_window", "package"],
 }
 
 
@@ -594,6 +596,13 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {}},
     },
     {
+        "name": "scene_doctor",
+        "description": ("场景语义体检（渲染前）：查相机穿模、实体埋地、点光源够不到主体、主体出画/过小、"
+                        "面数超预算、雾色与昼夜基调冲突。和 validate（结构合法性）互补，"
+                        "和 diagnose（渲染后像素统计）互补。输出 verdict + findings + 可执行修复。"),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
         "name": "render",
         "description": (
             "关键工具：渲染当前场景，返回画面本身（image content，可直接看图）+ 构图诊断与调参建议。"
@@ -861,6 +870,17 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = run("场景校验", "validate", {})
         if checked is None or not checked.get("passed"):
             return {"ok": False, **trace, "trace": steps, "problems": (checked or {}).get("problems", [])}
+        # 语义体检：结构合法 ≠ 画面能看。硬伤（相机在模型内部等）直接拦下，别浪费一次渲染
+        checkup = run("场景体检", "scene_doctor", {})
+        if checkup is None:
+            return {"ok": False, **trace, "trace": steps}
+        trace["scene_check"] = {"verdict": checkup.get("verdict"),
+                                "findings": [f["code"] for f in checkup.get("findings", [])]}
+        if checkup.get("verdict") == "needs_fixes":
+            return {"ok": False, **trace, "trace": steps,
+                    "error": "场景体检发现硬伤，已停止出片",
+                    "findings": checkup.get("findings", []),
+                    "next": "按 findings[].fix 修好后重跑 produce；undo 可回退"}
         rendered = run("渲染", "render", {"name": sname, "time": args.get("time", 1.0),
                                       "include_image": bool(args.get("include_image", False))})
         if rendered is None:
@@ -1666,6 +1686,10 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "validate":
         problems = validate(scene)
         return {"ok": True, "passed": not problems, "problems": problems}
+
+    if name == "scene_doctor":
+        report = examine_scene(scene, MODELS)
+        return {"ok": True, **report}
 
     if name == "render":
         # preview：在临时场景副本上套 patch 渲染，不动 _current（A/B 测试不用手动记原值）
