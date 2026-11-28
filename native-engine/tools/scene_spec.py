@@ -194,6 +194,17 @@ def compile_spec(spec: dict[str, Any], vocab: dict[str, Any] | None = None) -> d
     }
 
 
+def compile_auto(spec: dict[str, Any], vocab: dict[str, Any] | None = None) -> dict[str, Any]:
+    """版本路由：含 v2 结构（variants/timeline/graph/meta/base）走 v2，否则走 v1。
+
+    调用方统一用这个入口，v1/v2 对其透明。延迟导入避免 spec_v2 ↔ scene_spec 循环。
+    """
+    from spec_v2 import compile_v2, is_v2
+    if is_v2(spec):
+        return compile_v2(spec, vocab)
+    return compile_spec(spec, vocab)
+
+
 if __name__ == "__main__":
     s = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")) if len(sys.argv) > 1 else {
         "name": "demo", "subject": "eiffel-tower",

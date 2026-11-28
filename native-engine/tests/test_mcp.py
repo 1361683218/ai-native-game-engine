@@ -283,6 +283,60 @@ class TestTools(unittest.TestCase):
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
 
+    def test_spec_v2_dimensions(self):
+        """v2 四维：继承 / 分镜 / 场景图约束 / 推理元数据。"""
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from spec_v2 import compile_v2, deep_merge, resolve_variant, is_v2
+
+        spec = {
+            "version": 2, "name": "v2-test",
+            "meta": {"goal": "测试", "source": "unit", "confidence": 0.9},
+            "base": {"subject": "eiffel-tower", "intent": {"height": 33, "fill": 0.8}},
+            "variants": {
+                "night": {"extends": "base", "intent": {"mood": "夜景", "shot": "主角"}},
+                "day": {"extends": "night", "intent": {"mood": "白天", "shot": "特写"}},
+            },
+            "timeline": [
+                {"variant": "night", "duration": 3.0},
+                {"variant": "day", "duration": 2.0},
+            ],
+            "graph": {
+                "entities": [{"id": "tower", "ref": "subject", "role": "hero"}],
+                "constraints": [{"type": "keep_in_frame"}],
+            },
+        }
+        self.assertTrue(is_v2(spec))
+        self.assertFalse(is_v2({"name": "v1", "subject": "eiffel-tower"}))
+        # 深合并 + 继承链
+        merged = deep_merge({"a": {"x": 1, "y": 2}}, {"a": {"y": 3}})
+        self.assertEqual(merged, {"a": {"x": 1, "y": 3}})
+        resolved = resolve_variant("day", spec["variants"], spec["base"])
+        self.assertEqual(resolved["intent"]["mood"], "白天")
+        self.assertEqual(resolved["intent"]["height"], 33, "应继承 base 的 height")
+
+        r = compile_v2(spec)
+        self.assertEqual(r["version"], 2)
+        self.assertEqual(list(r["variants"]), ["night", "day"])
+        self.assertEqual(len(r["timeline"]), 2)
+        self.assertEqual(r["totals"]["frames"] > 0, True)
+        self.assertEqual(r["meta"]["goal"], "测试", "meta 原样透传")
+        self.assertEqual(r["meta_warnings"], [])
+        for v in r["variants"].values():
+            self.assertEqual(v["qa"]["verdict"], "pass")
+
+        # 循环继承 + 悬空分镜引用都要拦下
+        bad = json.loads(json.dumps(spec))
+        bad["variants"] = {"a": {"extends": "b"}, "b": {"extends": "a"}}
+        with self.assertRaises(ValueError) as ctx:
+            compile_v2(bad)
+        self.assertIn("循环", str(ctx.exception))
+        bad2 = json.loads(json.dumps(spec))
+        bad2["timeline"][0]["variant"] = "ghost"
+        with self.assertRaises(ValueError) as ctx:
+            compile_v2(bad2)
+        self.assertIn("未定义变体", str(ctx.exception))
+
     def test_spec_file_roundtrip(self):
         """.spec 后缀格式：存→列→从文件编译；坏 spec 拒绝落盘。"""
         import tempfile

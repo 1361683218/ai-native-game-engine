@@ -39,7 +39,7 @@ from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
 from engine_catalog import search as search_engine  # noqa: E402
-from scene_spec import compile_spec, load_vocab  # noqa: E402
+from scene_spec import compile_auto, load_vocab  # noqa: E402
 from spec_store import save_spec, load_spec, list_specs, validate_spec  # noqa: E402
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
@@ -329,6 +329,7 @@ TOOLS = [
                     "description": "声明式意图：{name, subject, intent:{mood,shot,height,fill}, constraints:{quality,frames}}",
                 },
                 "spec_file": {"type": "string", "description": "从 specs/<name>.spec 读取意图（传了就优先于 spec 参数）"},
+                "variant": {"type": "string", "description": "v2 多变体时指定渲染哪个；默认第一个"},
                 "execute": {"type": "boolean", "description": "true 则把编译结果装进当前场景并渲染/出片；默认 false 只给计划"},
                 "deliver": {"type": "string", "description": "execute 时交付形式：image（默认）或 video"},
                 "include_image": {"type": "boolean", "description": "execute 时是否返回图片，默认 false 省上下文"},
@@ -790,16 +791,35 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 return loaded  # 带 ok=false + next
             spec_arg = loaded["spec"]
         try:
-            out = compile_spec(spec_arg)
+            out = compile_auto(spec_arg)
         except ValueError as exc:
             return {"ok": False, "error": str(exc),
                     "next": "mood/shot 用 list_capabilities(brief=true).vocab 查；subject 用 search(query) 查"}
         if not args.get("execute"):
+            # v2 内部靠 _scene 执行，但绝不回传 AI（变体多了会撑爆上下文）
+            if out.get("version") == 2:
+                for v in out["variants"].values():
+                    v.pop("_scene", None)
             out["next"] = "确认计划后 compile_scene(spec, execute=true) 真正渲染"
             return out
-        # execute：把编译好的场景装进会话，走既有 render / render_video
+        # execute：v1 直接取 scene；v2 取指定变体（默认第一个）。
+        # 多分镜合成尚未实现——只渲染单个变体，并在返回里明确说明。
+        if out.get("version") == 2:
+            vname = args.get("variant") or next(iter(out["variants"]), None)
+            if vname not in out["variants"]:
+                return {"ok": False, **out, "error": f"变体 '{vname}' 不存在",
+                        "next": f"可选 {list(out['variants'])}"}
+            chosen = out["variants"][vname]
+            scene = chosen.get("scene") or chosen.get("_scene")
+            estimate, name_used = chosen["estimate"], vname
+            out["executed_variant"] = vname
+            if len(out.get("timeline", [])) > 1:
+                out["warning"] = "v2 timeline 有多段分镜；当前只渲染所选变体，多段合成未实现"
+        else:
+            scene, estimate, name_used = out["scene"], out["estimate"], out["spec"].get("name", "compiled")
+        # 把编译好的场景装进会话，走既有 render / render_video
         _snapshot()
-        _current = out["scene"]
+        _current = scene
         _history = []
         _last_diagnosis = None
         deliver = args.get("deliver", "image")
@@ -809,9 +829,9 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 return {"ok": False, **out, "error": "编译结果没有 camera.path",
                         "next": "spec.intent.shot 用带轨道的预设（hero/closeup/orbit 等）"}
             video = handle_tool("render_video", {
-                "name": out["spec"].get("name", "compiled"),
-                "frames": out["estimate"]["frames"], "fps": out["estimate"]["fps"],
-                "width": out["estimate"]["width"], "height": out["estimate"]["height"],
+                "name": name_used,
+                "frames": estimate["frames"], "fps": estimate["fps"],
+                "width": estimate["width"], "height": estimate["height"],
                 "verify": False,  # 编译期已用 scene_doctor 体检过
             })
             if not video.get("ok"):
@@ -819,12 +839,15 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             out["video"] = {k: video.get(k) for k in ("mp4", "size_mb", "duration_s", "verdict", "frame_check")}
             out["next"] = f"MP4 已生成：{video.get('mp4')}"
         else:
-            r = handle_tool("render", {"name": out["spec"].get("name", "compiled"),
+            r = handle_tool("render", {"name": name_used,
                                        "include_image": bool(args.get("include_image", False))})
             if not r.get("ok"):
                 return {"ok": False, **out, "error": r.get("error")}
             out["render"] = {"stats": r.get("stats"), "diagnosis": r.get("diagnosis")}
             out["next"] = "看图确认；或 compile_scene(spec, execute=true, deliver='video') 出片"
+        if out.get("version") == 2:
+            for v in out["variants"].values():
+                v.pop("_scene", None)
         return out
 
     if name == "render_video":
@@ -2109,6 +2132,16 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
         # 关键：必须先摘出图片再序列化 text，否则 base64 会被塞进文本
         # content（AI 每帧吞几十万字符，视觉 token 被按文本计费）。
         image = result.pop("_image", None)
+
+        def strip_private(obj: Any) -> Any:
+            """递归剥离所有 _ 开头的内部键（如 v2 变体的 _scene）——
+            内部执行需要它们，但绝不能回传 AI 撑爆上下文。"""
+            if isinstance(obj, dict):
+                return {k: strip_private(v) for k, v in obj.items() if not k.startswith("_")}
+            if isinstance(obj, list):
+                return [strip_private(v) for v in obj]
+            return obj
+        result = strip_private(result)
         content: list[dict[str, Any]] = [{
             "type": "text", "text": json.dumps(result, ensure_ascii=False),
         }]

@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from scene_spec import compile_spec
+from scene_spec import compile_auto
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_DIR = ROOT / "specs"
@@ -59,17 +59,27 @@ def save_spec(name: str, spec: dict[str, Any] | None = None,
     payload.setdefault("name", path.stem)
     # 干跑：编译失败就拒绝保存
     try:
-        compiled = compile_spec(payload)
+        compiled = compile_auto(payload)
     except ValueError as exc:
         return {"ok": False, "error": f"spec 校验失败，拒绝保存: {exc}",
                 "next": "修好后重试；不确定 mood/shot 看 list_capabilities(brief=true).vocab"}
     SPEC_DIR.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # v1 返回 resolved，v2 返回 variants —— 预览要兼容两种形状
+    if compiled.get("version") == 2:
+        first = next(iter(compiled["variants"].values()), {})
+        r = first.get("resolved", {})
+        preview = {"version": 2, "variants": list(compiled["variants"]),
+                   "shots": len(compiled.get("timeline", [])),
+                   "first_mood": r.get("mood"), "first_shot": r.get("shot")}
+    else:
+        r = compiled.get("resolved", {})
+        preview = {"version": 1, "mood": r.get("mood"), "shot": r.get("shot"),
+                   "model": r.get("model_path")}
     return {
         "ok": True, "name": path.stem, "path": _display(path),
         "suffix": SUFFIX, "chars": len(json.dumps(payload, ensure_ascii=False)),
-        "preview": {"mood": compiled["resolved"]["mood"], "shot": compiled["resolved"]["shot"],
-                    "model": compiled["resolved"]["model_path"]},
+        "preview": preview,
         "next": f"compile_scene(spec_file='{path.stem}') 编译；或直接 execute",
     }
 
@@ -116,11 +126,16 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(spec, dict):
         return {"ok": False, "error": "spec 必须是对象", "next": "见 list_capabilities(brief=true).vocab"}
     try:
-        c = compile_spec(spec)
+        c = compile_auto(spec)
     except ValueError as exc:
         return {"ok": False, "error": str(exc),
                 "next": "mood/shot 看 vocab；subject 先 search(query) 查"}
-    return {"ok": True, "resolved": c["resolved"], "qa": c["qa"]["verdict"],
+    if c.get("version") == 2:
+        return {"ok": True, "version": 2, "variants": list(c["variants"]),
+                "timeline": c["timeline"], "totals": c["totals"],
+                "meta_warnings": c["meta_warnings"], "plan": c["plan"],
+                "next": "确认变体/分镜后 save_spec 落盘，或 compile_scene(spec, execute=true) 出片"}
+    return {"ok": True, "version": 1, "resolved": c["resolved"], "qa": c["qa"]["verdict"],
             "estimate": c["estimate"], "plan": c["plan"],
             "next": "save_spec(name, spec) 落盘，或 compile_scene(spec, execute=true) 直接执行"}
 
