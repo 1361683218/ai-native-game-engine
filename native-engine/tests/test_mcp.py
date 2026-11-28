@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 38)
+        self.assertEqual(len(tools), 39)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -282,6 +282,32 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_search_finds_assets_scenes_and_pitfalls(self):
+        """引擎内检索：三类信息都能查到，搜不到明确说没有并给降级路径。"""
+        def req(i, n, a):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"name": n, "arguments": a}}
+        out = run_requests([
+            req(1, "search", {"query": "夜景 地标"}),
+            req(2, "search", {"query": "裁切", "kind": "pitfall"}),
+            req(3, "search", {"query": "量子纠缠披萨"}),
+        ])
+        scenes = json.loads(out[0]["result"]["content"][0]["text"])
+        pitfalls = json.loads(out[1]["result"]["content"][0]["text"])
+        empty = json.loads(out[2]["result"]["content"][0]["text"])
+        self.assertTrue(scenes["found"])
+        self.assertTrue(any(h["kind"] == "scene" for h in scenes["hits"]))
+        self.assertTrue(any(h["kind"] == "asset" for h in scenes["hits"]))
+        self.assertTrue(pitfalls["found"])
+        self.assertTrue(all(h["kind"] == "pitfall" for h in pitfalls["hits"]))
+        self.assertTrue(any("camera-path" in h["id"] for h in pitfalls["hits"]))
+        self.assertFalse(empty["found"])
+        self.assertEqual(empty["hit_count"], 0)
+        self.assertIn("别编", empty["next"], "搜不到必须明说，不能让 AI 猜")
+        # 每条命中都要带 next，否则 AI 拿到结果不知道下一步
+        for h in scenes["hits"] + pitfalls["hits"]:
+            self.assertTrue(h.get("next"), f"{h['id']} 缺 next")
 
     def test_scene_doctor_detects_semantic_issues(self):
         """场景语义体检：好场景零误报，坏场景精准定位穿模/埋地/灯失效。"""

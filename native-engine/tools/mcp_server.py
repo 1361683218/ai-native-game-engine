@@ -38,6 +38,7 @@ from camera_path import (  # noqa: E402
 from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
+from engine_catalog import search as search_engine  # noqa: E402
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
@@ -69,6 +70,8 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
     "low_angle": {"camera.distance": 8.0, "camera.height": 0.8, "camera.target_y": 1.5},
 }
 WORKFLOW = [
+    "0) 遇到不确定先 search(query)：查引擎内资产/场景/已知坑（如 search('夜景 地标')、search('裁切')）；"
+    "搜不到会明确说没有，别编模型名或参数",
     "★ 一句话出片（首选）：produce(name, subject, camera_path?) 自动跑完 "
     "建场景→查尺寸→加载→取景→装运镜→裁切验收并自动修→校验→渲染→存档；返回 trace 逐步可追溯，失败停在具体步骤",
     "只有需要精细控制时才手动走下面流程：",
@@ -86,7 +89,9 @@ WORKFLOW = [
 
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
-    "quickstart": ["produce", "list_capabilities", "engine_health"],
+    "quickstart": ["search", "produce", "list_capabilities", "engine_health"],
+    "discover": ["search", "list_capabilities", "scene_templates", "camera_path_presets",
+                 "sky_presets", "fog_presets", "particle_presets"],
     "scene": ["new_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
               "add_entity", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
@@ -263,6 +268,23 @@ TOOLS = [
         "name": "engine_health",
         "description": "AI 自检引擎状态：release 二进制是否编译、知识库资产是否齐全、工具是否可调用。渲染失败/模型加载异常时先跑这个，别瞎猜。",
         "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "search",
+        "description": ("检索引擎内信息：资产、场景、已知坑。不确定该用什么模型/场景、"
+                        "或遇到莫名问题时先搜。结果只给摘要 + 为什么匹配 + next 精确工具；"
+                        "搜不到会明确返回 found=false 并给降级路径，不会让 AI 猜。"
+                        "新增资产/场景/坑数据后自动生效，无需改代码。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "自然语言关键词，如 '夜景 地标'、'裁切'、'release'"},
+                "kind": {"type": "string", "description": "可选过滤：asset / scene / pitfall"},
+                "limit": {"type": "integer", "description": "最多返回条数，默认 8"},
+                "force_refresh": {"type": "boolean", "description": "true 强制重建索引（新增文件通常自动失效缓存，不需这个）"},
+            },
+            "required": ["query"],
+        },
     },
     {
         "name": "list_capabilities",
@@ -1090,6 +1112,11 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "tool_count": len(TOOLS), "protocol": PROTOCOL,
                 "next": ("引擎就绪，可以 new_scene / load_template 开始"
                          if healthy else "按 checks[].fix 修复后再渲染；最常见是 cargo build --release 没跑")}
+
+    if name == "search":
+        q = args.get("query", "")
+        return search_engine(q, kind=args.get("kind"), limit=int(args.get("limit", 8)),
+                             force_refresh=bool(args.get("force_refresh", False)))
 
     if name == "list_capabilities":
         if args.get("brief"):
