@@ -40,6 +40,7 @@ from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
 from engine_catalog import search as search_engine  # noqa: E402
 from scene_spec import compile_spec, load_vocab  # noqa: E402
+from spec_store import save_spec, load_spec, list_specs, validate_spec  # noqa: E402
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
@@ -75,7 +76,8 @@ WORKFLOW = [
     "搜不到会明确说没有，别编模型名或参数",
     "★ 表达层（首选）：compile_scene(spec) 用声明式意图建场景——"
     "spec={name,subject,intent:{mood:'夜景',shot:'特写',height:33},constraints:{quality:'draft'}}；"
-    "编译器展开 67 个裸参数并做体检。先不 execute 看计划，确认后 execute=true 渲染/出片",
+    "编译器展开 67 个裸参数并做体检。先不 execute 看计划，确认后 execute=true 渲染/出片。"
+    "常用意图用 save_spec(name,spec) 存成 .spec 复用；list_specs 查看，compile_scene(spec_file=name) 直接编译",
     "★ 一句话出片（首选）：produce(name, subject, camera_path?) 自动跑完 "
     "建场景→查尺寸→加载→取景→装运镜→裁切验收并自动修→校验→渲染→存档；返回 trace 逐步可追溯，失败停在具体步骤",
     "只有需要精细控制时才手动走下面流程：",
@@ -94,6 +96,7 @@ WORKFLOW = [
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
     "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health"],
+    "spec": ["save_spec", "load_spec", "list_specs", "validate_spec", "compile_scene"],
     "discover": ["search", "list_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets"],
     "scene": ["new_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
@@ -274,6 +277,44 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {}},
     },
     {
+        "name": "save_spec",
+        "description": ("把声明式意图存成 .spec 文件（specs/ 目录）。保存前干跑编译校验，"
+                        "坏 spec 拒绝落盘——保证 specs/ 里每个文件都能编译成场景。"
+                        "这是 AI 的'意图存档'，和 save_scene 的'场景存档'分开。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "spec 名（自动加 .spec 后缀）"},
+                "spec": {"type": "object", "description": "声明式意图对象"},
+                "overwrite": {"type": "boolean", "description": "同名是否覆盖，默认 true"},
+            },
+            "required": ["name", "spec"],
+        },
+    },
+    {
+        "name": "load_spec",
+        "description": "读取 .spec 文件，返回原始意图对象，可直接喂给 compile_scene。",
+        "parameters": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "spec 名（带不带 .spec 都行）"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "list_specs",
+        "description": "列出 specs/ 下所有 .spec 意图存档，含 subject/mood/shot。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "validate_spec",
+        "description": "只校验 spec 不落盘：返回语义解析结果、编译期体检、成本预估或明确错误。",
+        "parameters": {
+            "type": "object",
+            "properties": {"spec": {"type": "object", "description": "声明式意图对象"}},
+            "required": ["spec"],
+        },
+    },
+    {
         "name": "compile_scene",
         "description": ("声明式场景编译：AI 只写意图（subject/mood/shot/height/quality），"
                         "编译器展开成完整引擎场景 + 执行计划 + 成本预估，并在编译期做体检——"
@@ -287,6 +328,7 @@ TOOLS = [
                     "type": "object",
                     "description": "声明式意图：{name, subject, intent:{mood,shot,height,fill}, constraints:{quality,frames}}",
                 },
+                "spec_file": {"type": "string", "description": "从 specs/<name>.spec 读取意图（传了就优先于 spec 参数）"},
                 "execute": {"type": "boolean", "description": "true 则把编译结果装进当前场景并渲染/出片；默认 false 只给计划"},
                 "deliver": {"type": "string", "description": "execute 时交付形式：image（默认）或 video"},
                 "include_image": {"type": "boolean", "description": "execute 时是否返回图片，默认 false 省上下文"},
@@ -730,9 +772,25 @@ def _find_bin() -> Path:
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
+    if name in ("save_spec", "load_spec", "list_specs", "validate_spec"):
+        if name == "save_spec":
+            return save_spec(args.get("name", ""), args.get("spec"),
+                             overwrite=bool(args.get("overwrite", True)))
+        if name == "load_spec":
+            return load_spec(args.get("name", ""))
+        if name == "list_specs":
+            return list_specs()
+        return validate_spec(args.get("spec") or {})
+
     if name == "compile_scene":
+        spec_arg = args.get("spec") or {}
+        if args.get("spec_file"):
+            loaded = load_spec(args["spec_file"])
+            if not loaded.get("ok"):
+                return loaded  # 带 ok=false + next
+            spec_arg = loaded["spec"]
         try:
-            out = compile_spec(args.get("spec") or {})
+            out = compile_spec(spec_arg)
         except ValueError as exc:
             return {"ok": False, "error": str(exc),
                     "next": "mood/shot 用 list_capabilities(brief=true).vocab 查；subject 用 search(query) 查"}

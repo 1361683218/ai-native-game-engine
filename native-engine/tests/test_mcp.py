@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 40)
+        self.assertEqual(len(tools), 44)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -282,6 +282,35 @@ class TestTools(unittest.TestCase):
         self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_spec_file_roundtrip(self):
+        """.spec 后缀格式：存→列→从文件编译；坏 spec 拒绝落盘。"""
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import spec_store
+
+        spec = {"name": "roundtrip-test", "subject": "eiffel-tower",
+                "intent": {"mood": "夜景", "shot": "特写", "height": 33}}
+        with tempfile.TemporaryDirectory() as td:
+            old = spec_store.SPEC_DIR
+            spec_store.SPEC_DIR = Path(td)
+            try:
+                saved = spec_store.save_spec("roundtrip-test", spec)
+                self.assertTrue(saved["ok"])
+                self.assertEqual(saved["suffix"], ".spec")
+                self.assertTrue((Path(td) / "roundtrip-test.spec").exists())
+                listed = spec_store.list_specs()
+                self.assertEqual(listed["count"], 1)
+                self.assertEqual(listed["specs"][0]["mood"], "夜景")
+                loaded = spec_store.load_spec("roundtrip-test.spec")
+                self.assertEqual(loaded["spec"]["intent"]["mood"], "夜景")
+                # 坏 spec 不落盘
+                bad = spec_store.save_spec("bad", {"subject": "eiffel-tower",
+                                                   "intent": {"mood": "不存在"}})
+                self.assertFalse(bad["ok"])
+                self.assertFalse((Path(td) / "bad.spec").exists())
+            finally:
+                spec_store.SPEC_DIR = old
 
     def test_compile_scene_intent_to_scene(self):
         """声明式表达：中文意图编译成场景，错误在编译期拦下。"""
