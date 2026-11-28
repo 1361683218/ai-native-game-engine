@@ -206,3 +206,37 @@ class TestGlassPass(unittest.TestCase):
                 scene = json.loads(p.read_text(encoding="utf-8"))
                 self.assertFalse(any(e.get("glass", 0) > 0 for e in scene["entities"]),
                                  f"{name} 不应含玻璃实体")
+
+
+class TestSSGI(unittest.TestCase):
+    def test_ssgi_scene_has_params(self):
+        p = ROOT / "scenes" / "ssgi-room.json"
+        if not p.exists():
+            self.skipTest("未生成 SSGI 场景")
+        scene = json.loads(p.read_text(encoding="utf-8"))
+        self.assertFalse(validate(scene), validate(scene))
+        self.assertGreater(scene["post"].get("ssgi_intensity", 0), 0)
+        self.assertGreater(scene["post"].get("ssgi_distance", 0), 0)
+
+    def test_ssgi_scene_renders(self):
+        p = ROOT / "scenes" / "ssgi-room.json"
+        binary = ROOT / "target" / "release" / "native-engine"
+        if not p.exists() or not binary.exists():
+            self.skipTest("未生成 SSGI 场景或未编译")
+        out = ROOT / "projects" / "_ssgi_test.png"
+        r = subprocess.run(
+            [str(binary), str(out), str(p), "1.5"],
+            cwd=ROOT, capture_output=True, text=True, timeout=90,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
+        self.assertIn("STATS_JSON", r.stdout)  # 三个 SSGI shader 都编译并运行成功
+        self.assertTrue(out.stat().st_size > 10_000)
+
+    def test_existing_scenes_ssgi_off(self):
+        """存量场景没显式开 SSGI → intensity=0 → composite 直通，画面不变。"""
+        for name in ("glass-orbit", "asset_gallery", "fortress", "cinematic_shrine_v2"):
+            p = ROOT / "scenes" / f"{name}.json"
+            if p.exists():
+                scene = json.loads(p.read_text(encoding="utf-8"))
+                self.assertEqual(scene["post"].get("ssgi_intensity", 0), 0,
+                                 f"{name} 不应默认启用 SSGI")

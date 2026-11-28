@@ -110,6 +110,11 @@
     "fog_density": 0.01,
     "ao_intensity": 0.8,
     "ao_radius": 1.2,
+    "ssgi_intensity": 1.2,
+    "ssgi_distance": 14.0,
+    "ssgi_step": 0.4,
+    "ssgi_thickness": 0.6,
+    "ssgi_denoise": 2,
     "dof_enabled": true,
     "dof_focus_distance": 8.5,
     "dof_aperture": 5.5,
@@ -216,6 +221,7 @@
       "roughness": 0.35,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -244,6 +250,7 @@
       "roughness": 0.35,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -272,6 +279,7 @@
       "roughness": 0.35,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -300,6 +308,7 @@
       "roughness": 0.24,
       "emissive": 0.0,
       "spin": 0.28,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -329,6 +338,7 @@
       "roughness": 0.3,
       "emissive": 1.5,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         90.0,
         0.0,
@@ -358,6 +368,7 @@
       "roughness": 0.3,
       "emissive": 1.1,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         90.0,
         0.0,
@@ -387,6 +398,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -417,6 +429,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -446,6 +459,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -476,6 +490,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -505,6 +520,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -535,6 +551,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -564,6 +581,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -594,6 +612,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -623,6 +642,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -653,6 +673,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -682,6 +703,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -712,6 +734,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -741,6 +764,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -771,6 +795,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -800,6 +825,7 @@
       "roughness": 0.75,
       "emissive": 0.0,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -830,6 +856,7 @@
       "roughness": 0.4,
       "emissive": 2.2,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -859,6 +886,7 @@
       "roughness": 0.2,
       "emissive": 1.6,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,
@@ -889,6 +917,7 @@
       "roughness": 0.2,
       "emissive": 1.6,
       "spin": 0.0,
+      "glass": 0.0,
       "rotation": [
         0.0,
         0.0,

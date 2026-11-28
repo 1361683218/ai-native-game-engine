@@ -37,6 +37,9 @@ def build(name: str = "sanctum") -> dict:
         "ambient_sky": [0.055, 0.08, 0.15], "ambient_ground": [0.018, 0.015, 0.022],
         "fog_color": [0.055, 0.065, 0.105], "fog_density": 0.010,
         "ao_intensity": 0.8, "ao_radius": 1.2,
+        # SSGI：半球射线间接光，让左侧暗柱与基座从纯黑里浮出形体
+        "ssgi_intensity": 1.2, "ssgi_distance": 14.0, "ssgi_step": 0.4,
+        "ssgi_thickness": 0.6, "ssgi_denoise": 2,
         # 景深锁主体：近前景柱虚化、远背景虚化，视线被引到悬浮头盔
         "dof_enabled": True, "dof_focus_distance": 8.5,
         "dof_aperture": 5.5, "dof_max_coc": 9.0,

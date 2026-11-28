@@ -31,6 +31,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR |
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |
 | **SSR Pass** | `src/shaders/ssr.wgsl` | **屏幕空间反射**：24 步几何射线 + 世界空间深度比较 + 3×3 降噪，Fresnel/粗糙度/metallic 混合；默认关闭，`ssr_showcase.json` 有演示 |
+| **SSGI Pass** | `src/shaders/ssgi.wgsl` | **屏幕空间全局光照**：4 条余弦半球射线 × 16 步屏幕步进采场景色反弹 → À-Trous 双边降噪（深度/法线/luma 三权重）→ 乘接收面 albedo 合成；`post.ssgi_intensity` 控制，0=直通 |
 | **Glass Pass** | `src/shaders/glass.wgsl` | **屏幕空间折射玻璃**：GBuffer 法线折射 + 投影终点采样背景 + R/G/B 三通道色散 + 9-tap 磨砂模糊 + Fresnel 反射；实体 `glass>0` 启用，`post.glass_*` 调 ior/色散/模糊/厚度，无玻璃时直通 |
 | **Volumetric Fog Pass** | `src/shaders/volumetric_fog.wgsl` | **体积雾/体积光**：16-24 步 ray marching + 指数高度衰减 + shadow + HG 相位散射；语义预设一键切换 |
 | **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
@@ -186,7 +187,9 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 
 **玻璃折射**：借鉴 rust-glass 的 Liquid Glass 思路但做成**场景材质**而非 UI 框架（框架自带 winit 事件循环，与我们接管窗口的引擎冲突）。新增 Glass pass 插在 SSR 与 Fog 之间：per-entity 的 `glass` 值经 `params.y`→GBufferC.a 透传给 shader，用 GBuffer 法线把视线折射进玻璃、把射线终点投影回屏幕采样背景，R/G/B 用不同 ior 产生色散彩虹边，9-tap 圆域做磨砂，近黑的折射样本按亮度回退到反射（全内反射近似）。`scenes/glass-orbit.json` 是演示——彩色发光柱廊前的大玻璃球把背后的红橙黄绿蓝紫柱扭曲放大，`python3 tools/make_glass_demo.py` 生成，`render_video.py` 出片。球心残留一个小的暗核是**单层屏幕空间折射的固有局限**（射线采到玻璃自身背面），已如实记录。
 
-**验证**：Python 51/51（含大场景拼装、地面贴图、HDRI 资产与场景开关、骨骼动画字段、Glass pass 渲染与存量场景直通）、Rust 8/8（含 Fox 蒙皮解析与顶点变换回归、全量模型解析与索引越界）。神殿演示 120 帧/24fps/960×540/1.3MB，狐狸动画演示同为 120 帧/24fps/0.9MB，玻璃折射演示 120 帧/24fps/0.8MB；旧资产陈列馆回归正常。33 张模型纹理全部校验通过。
+**屏幕空间全局光照**：SSGI 取自 GitHub `panxinmiao/myth`（Apache-2.0）的算法思路——它的完整实现依赖 HiZ 金字塔、PMREM、velocity buffer，我们一概没有，所以只摘了 À-Trous 边缘感知降噪（深度/法线/luma 三权重双边滤波），射线部分复用自研 SSR 的屏幕步进改成余弦半球采样。每像素 4 条射线（离屏逐帧独立进程，没法靠时域累积降噪），frame seed 用渲染时间驱动让视频帧间噪声去相关。`scenes/ssgi-room.json` 是开/关对照：暗室三面彩色墙把中央灰球染成红/绿/蓝，关闭时灰球纯黑。`tools/make_ssgi_demo.py` 生成，主推神殿场景也已开 `ssgi_intensity=1.2`（暗柱从纯黑浮出形体）。**局限**：无时域累积、无 HiZ、miss 回退到程序化天空而非 PMREM，噪点比 Lumen 明显，已如实记录。
+
+**验证**：Python 54/54（含大场景拼装、地面贴图、HDRI 资产与场景开关、骨骼动画字段、Glass/SSGI pass 渲染与存量场景直通）、Rust 8/8（含 Fox 蒙皮解析与顶点变换回归、全量模型解析与索引越界）。神殿演示 120 帧/24fps/960×540/1.4MB（含 SSGI），狐狸动画演示 120 帧/24fps/0.9MB，玻璃折射演示 120 帧/24fps/0.8MB；旧资产陈列馆回归正常。33 张模型纹理全部校验通过。
 
 **授权说明**：Sponza（Crytek 受限许可）和 VirtualCity（仅允许 glTF 工具测试）**未被使用**；库中资产为 CC0 与 CC-BY，逐个附 `LICENSE.txt`。
 

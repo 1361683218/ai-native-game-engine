@@ -16,6 +16,7 @@ const TAA_SHADER: &str = include_str!("shaders/taa.wgsl");
 const EXPOSURE_SHADER: &str = include_str!("shaders/exposure.wgsl");
 const SSR_SHADER: &str = include_str!("shaders/ssr.wgsl");
 const GLASS_SHADER: &str = include_str!("shaders/glass.wgsl");
+const SSGI_SHADER: &str = include_str!("shaders/ssgi.wgsl");
 const FOG_SHADER: &str = include_str!("shaders/volumetric_fog.wgsl");
 const DOF_SHADER: &str = include_str!("shaders/dof.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
@@ -83,6 +84,19 @@ struct Uniforms {
     light_view_proj: [[f32; 4]; 4],
     fog_params: [f32; 4],
     sun_params: [f32; 4],
+}
+
+/// SSGI pass uniform —— 屏幕空间全局光照
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct SSGIUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    view_proj: [[f32; 4]; 4],
+    camera_pos: [f32; 4],  // xyz=相机, w=intensity
+    params: [f32; 4],      // x=max_distance, y=step, z=thickness, w=frame_seed
+    texel: [f32; 4],       // xy=1/wh, z=blur_step, w=unused
+    ambient: [f32; 4],     // rgb=环境反弹色, w=ambient 强度
+    sun: [f32; 4],         // xyz=光方向, w=天空亮度
 }
 
 /// Glass pass uniform —— 屏幕空间折射玻璃
@@ -299,7 +313,10 @@ struct Targets {
     gbuffer_b_view: wgpu::TextureView,
     gbuffer_c_view: wgpu::TextureView,
     ao_view: wgpu::TextureView,
-    ssr_view: wgpu::TextureView,          // SSR 合成 HDR（供 Glass 读）
+    ssr_view: wgpu::TextureView,          // SSR 合成 HDR（供 SSGI 读）
+    ssgi_raw_view: wgpu::TextureView,     // SSGI raw 间接光
+    ssgi_denoise_view: wgpu::TextureView, // SSGI À-Trous 降噪后
+    ssgi_view: wgpu::TextureView,         // SSGI 合成 HDR（供 Glass 读）
     glass_view: wgpu::TextureView,        // Glass 折射合成 HDR（供 Fog 读）
     fog_view: wgpu::TextureView,          // 体积雾合成 HDR
     dof_view: wgpu::TextureView,          // 景深合成 HDR（TAA 输入）
@@ -308,6 +325,9 @@ struct Targets {
     history_textures: [wgpu::Texture; 2],
     taa_bg: [wgpu::BindGroup; 2],         // 两个 ping-pong bind group
     ssr_bg: wgpu::BindGroup,
+    ssgi_raw_bg: wgpu::BindGroup,
+    ssgi_atrous_bg: wgpu::BindGroup,
+    ssgi_composite_bg: wgpu::BindGroup,
     glass_bg: wgpu::BindGroup,
     fog_bg: wgpu::BindGroup,
     dof_bg: wgpu::BindGroup,
@@ -343,6 +363,7 @@ pub struct Renderer {
     taa_buffer: wgpu::Buffer,
     exposure_buffer: wgpu::Buffer,
     ssr_buffer: wgpu::Buffer,
+    ssgi_buffer: wgpu::Buffer,
     glass_buffer: wgpu::Buffer,
     fog_buffer: wgpu::Buffer,
     dof_buffer: wgpu::Buffer,
@@ -361,6 +382,9 @@ pub struct Renderer {
     ssao_pipeline: wgpu::RenderPipeline,
     taa_pipeline: wgpu::RenderPipeline,
     ssr_pipeline: wgpu::RenderPipeline,
+    ssgi_raw_pipeline: wgpu::RenderPipeline,
+    ssgi_atrous_pipeline: wgpu::RenderPipeline,
+    ssgi_composite_pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     fog_pipeline: wgpu::RenderPipeline,
     dof_pipeline: wgpu::RenderPipeline,
@@ -375,6 +399,7 @@ pub struct Renderer {
     taa_bgl: wgpu::BindGroupLayout,
     exposure_bgl: wgpu::BindGroupLayout,
     ssr_bgl: wgpu::BindGroupLayout,
+    ssgi_bgl: wgpu::BindGroupLayout,
     glass_bgl: wgpu::BindGroupLayout,
     fog_bgl: wgpu::BindGroupLayout,
     dof_bgl: wgpu::BindGroupLayout,
@@ -430,6 +455,9 @@ impl Renderer {
         let glass_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Glass Shader"), source: wgpu::ShaderSource::Wgsl(GLASS_SHADER.into()),
         });
+        let ssgi_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("SSGI Shader"), source: wgpu::ShaderSource::Wgsl(SSGI_SHADER.into()),
+        });
         let fog_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Fog Shader"), source: wgpu::ShaderSource::Wgsl(FOG_SHADER.into()),
         });
@@ -477,6 +505,12 @@ impl Renderer {
         let ssr_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("SSR Uniform Buffer"),
             size: std::mem::size_of::<SSRUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ssgi_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("SSGI Uniform Buffer"),
+            size: std::mem::size_of::<SSGIUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -789,6 +823,59 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 5, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
+                },
+            ],
+        });
+
+        // SSGI BGL：uniform + 源纹理 + 间接光纹理 + 法线 + albedo + 深度 + sampler
+        let ssgi_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("SSGI BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6, visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
                 },
             ],
@@ -1171,6 +1258,37 @@ impl Renderer {
             multiview_mask: None, cache: None,
         });
 
+        // SSGI pass：三个全屏 pipeline（raw / atrous / composite）共享一个 layout
+        let ssgi_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("SSGI Layout"), bind_group_layouts: &[Some(&ssgi_bgl)], immediate_size: 0,
+        });
+        let make_ssgi_pipeline = |entry: &'static str, label: &'static str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&ssgi_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &ssgi_module, entry_point: Some("vs_fullscreen"),
+                    buffers: &[], compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &ssgi_module, entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+                multiview_mask: None, cache: None,
+            })
+        };
+        let ssgi_raw_pipeline = make_ssgi_pipeline("fs_ssgi_raw", "SSGI Raw Pipeline");
+        let ssgi_atrous_pipeline = make_ssgi_pipeline("fs_ssgi_atrous", "SSGI Atrous Pipeline");
+        let ssgi_composite_pipeline = make_ssgi_pipeline("fs_ssgi_composite", "SSGI Composite Pipeline");
+
         // Eye Adaptation：两个全屏 pass，都输出到 1x1 Rgba16Float
         let exposure_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Exposure Layout"), bind_group_layouts: &[Some(&exposure_bgl)], immediate_size: 0,
@@ -1506,20 +1624,21 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &glass_bgl, &glass_buffer, &fog_bgl, &fog_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler, &env_view,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &ssgi_bgl, &ssgi_buffer, &glass_bgl, &glass_buffer, &fog_bgl, &fog_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler, &env_view,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, glass_buffer, fog_buffer, dof_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, ssgi_buffer, glass_buffer, fog_buffer, dof_buffer, post_buffer,
             shadow_view, shadow_sampler, linear_sampler,
             _env_texture: env_tex, env_view: env_view.clone(),
             env_strength: env_intensity, use_env,
             meshes,
             shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
-            ssr_pipeline, glass_pipeline, fog_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
+            ssr_pipeline, ssgi_raw_pipeline, ssgi_atrous_pipeline, ssgi_composite_pipeline, glass_pipeline,
+            fog_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, glass_bgl, fog_bgl, dof_bgl, lighting_bgl, post_bgl,
+            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, ssgi_bgl, glass_bgl, fog_bgl, dof_bgl, lighting_bgl, post_bgl,
             shadow_bg,
             targets, frame_index: 0, prev_view_proj: None, taa_enabled, exposure_dt: 0.2, hdr_format, ldr_format,
         };
@@ -1537,6 +1656,7 @@ impl Renderer {
         taa_bgl: &wgpu::BindGroupLayout, taa_buffer: &wgpu::Buffer,
         exposure_bgl: &wgpu::BindGroupLayout, exposure_buffer: &wgpu::Buffer,
         ssr_bgl: &wgpu::BindGroupLayout, ssr_buffer: &wgpu::Buffer,
+        ssgi_bgl: &wgpu::BindGroupLayout, ssgi_buffer: &wgpu::Buffer,
         glass_bgl: &wgpu::BindGroupLayout, glass_buffer: &wgpu::Buffer,
         fog_bgl: &wgpu::BindGroupLayout, fog_buffer: &wgpu::Buffer,
         dof_bgl: &wgpu::BindGroupLayout, dof_buffer: &wgpu::Buffer,
@@ -1566,6 +1686,9 @@ impl Renderer {
         let dof_tex = ct("DOF Composite", width, height, hdr_format, false);
         let fog_tex = ct("Volumetric Fog", width, height, hdr_format, false);
         let ssr_tex = ct("SSR Composite", width, height, hdr_format, false);
+        let ssgi_raw_tex = ct("SSGI Raw Indirect", width, height, hdr_format, false);
+        let ssgi_denoise_tex = ct("SSGI Denoised", width, height, hdr_format, false);
+        let ssgi_tex = ct("SSGI Composite", width, height, hdr_format, false);
         let glass_tex = ct("Glass Refraction Composite", width, height, hdr_format, false);
         let taa_tex = ct("TAA Output", width, height, hdr_format, true);
         let hist_tex = |label: &str| device.create_texture(&wgpu::TextureDescriptor {
@@ -1613,6 +1736,9 @@ impl Renderer {
         let dof_view = dof_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let fog_view = fog_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let ssr_view = ssr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let ssgi_raw_view = ssgi_raw_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let ssgi_denoise_view = ssgi_denoise_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let ssgi_view = ssgi_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let glass_view = glass_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let taa_view = taa_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let history_views = [
@@ -1662,13 +1788,32 @@ impl Renderer {
             ],
         });
 
-        // Glass bg：场景色=ssr_view（Glass 在 SSR 之后），法线=GBufferA，
+        // SSGI bg：raw 源=ssr_view，atrous 源=ssgi_raw_view，composite 源=ssr_view + 间接=ssgi_denoise_view
+        let make_ssgi_bg = |source: &wgpu::TextureView, indirect: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("SSGI BG"), layout: ssgi_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: ssgi_buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(source) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(indirect) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&gbuffer_a_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&gbuffer_c_view) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                ],
+            })
+        };
+        let ssgi_raw_bg = make_ssgi_bg(&ssr_view, &gbuffer_b_view);
+        let ssgi_atrous_bg = make_ssgi_bg(&ssgi_raw_view, &gbuffer_b_view);
+        let ssgi_composite_bg = make_ssgi_bg(&ssr_view, &ssgi_denoise_view);
+
+        // Glass bg：场景色=ssgi_view（Glass 在 SSGI 之后），法线=GBufferA，
         // BaseColor+mask=GBufferC，深度；no-glass 时 shader 直通
         let glass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Glass BG"), layout: glass_bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: glass_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ssr_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&ssgi_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&gbuffer_a_view) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&gbuffer_c_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth_view) },
@@ -1762,8 +1907,8 @@ impl Renderer {
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
             gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view,
-            dof_view, fog_view, ssr_view, glass_view, taa_view, taa_texture: taa_tex,
-            history_textures: [hist0, hist1], taa_bg, ssr_bg, glass_bg, fog_bg, dof_bg,
+            dof_view, fog_view, ssr_view, ssgi_raw_view, ssgi_denoise_view, ssgi_view, glass_view, taa_view, taa_texture: taa_tex,
+            history_textures: [hist0, hist1], taa_bg, ssr_bg, ssgi_raw_bg, ssgi_atrous_bg, ssgi_composite_bg, glass_bg, fog_bg, dof_bg,
             lum_view, exposure_views, exposure_textures: [exposure0, exposure1],
             exposure_current_texture: exposure_current,
             exposure_bg_lum, exposure_bg_adapt,
@@ -1785,7 +1930,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.glass_bgl, &self.glass_buffer, &self.fog_bgl, &self.fog_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.ssgi_bgl, &self.ssgi_buffer, &self.glass_bgl, &self.glass_buffer, &self.fog_bgl, &self.fog_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -1959,6 +2104,21 @@ impl Renderer {
         };
         self.queue.write_buffer(&self.ssr_buffer, 0, bytemuck::bytes_of(&ssr_u));
 
+        // SSGI uniform：帧种子用 time 驱动——视频逐帧是独立进程，frame_index 永远为 0
+        let frame_seed = (time * 24.0) as u32;
+        let ssgi_u = SSGIUniforms {
+            inv_view_proj: stable_view_proj.inverse().cols,
+            view_proj: stable_view_proj.cols,
+            camera_pos: [eye.x, eye.y, eye.z, self.scene.ssgi_intensity],
+            params: [self.scene.ssgi_distance, self.scene.ssgi_step,
+                     self.scene.ssgi_thickness, frame_seed as f32],
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32,
+                    self.scene.ssgi_denoise as f32, 0.0],
+            ambient: [self.scene.ambient_sky[0], self.scene.ambient_sky[1], self.scene.ambient_sky[2], 1.0],
+            sun: [light_dir.x, light_dir.y, light_dir.z, self.scene.light_intensity],
+        };
+        self.queue.write_buffer(&self.ssgi_buffer, 0, bytemuck::bytes_of(&ssgi_u));
+
         // Glass uniform：仅当场景有 glass>0 的实体时启用（否则 shader 直通）
         let glass_enabled = self.scene.entities.iter().any(|e| e.glass > 0.0);
         let glass_u = GlassUniforms {
@@ -2083,7 +2243,13 @@ impl Renderer {
         // intensity=0 时 shader 直接 passthrough，所以永远运行以保证管线一致
         self.fullscreen_pass(&mut encoder, "SSR Pass", &self.ssr_pipeline, &self.targets.ssr_bg, &self.targets.ssr_view);
 
-        // Pass 5: Glass — 屏幕空间折射玻璃，输出 scene+refraction 到 glass_view
+        // Pass 5: SSGI — 半球射线采间接光 → À-Trous 双边降噪 → 乘接收面 albedo 合成
+        // intensity=0 时 composite 直通，三个 pass 永远运行以保证管线一致
+        self.fullscreen_pass(&mut encoder, "SSGI Raw Pass", &self.ssgi_raw_pipeline, &self.targets.ssgi_raw_bg, &self.targets.ssgi_raw_view);
+        self.fullscreen_pass(&mut encoder, "SSGI Atrous Pass", &self.ssgi_atrous_pipeline, &self.targets.ssgi_atrous_bg, &self.targets.ssgi_denoise_view);
+        self.fullscreen_pass(&mut encoder, "SSGI Composite Pass", &self.ssgi_composite_pipeline, &self.targets.ssgi_composite_bg, &self.targets.ssgi_view);
+
+        // Pass 6: Glass — 屏幕空间折射玻璃，输出 scene+refraction 到 glass_view
         // 无 glass 实体时 shader 直通，永远运行以保证管线一致
         self.fullscreen_pass(&mut encoder, "Glass Pass", &self.glass_pipeline, &self.targets.glass_bg, &self.targets.glass_view);
 
@@ -2338,6 +2504,7 @@ mod tests {
             exposure_speed_up: 3.0, exposure_speed_down: 1.0, exposure_key: 0.4,
             ssr_intensity: 0.0, ssr_max_roughness: 0.5, ssr_step: 0.35,
             ssr_thickness: 0.3, ssr_max_distance: 30.0,
+            ssgi_intensity: 0.0, ssgi_distance: 14.0, ssgi_step: 0.35, ssgi_thickness: 0.55, ssgi_denoise: 2,
             glass_ior: 1.45, glass_dispersion: 0.06, glass_blur: 3.0, glass_thickness: 0.55,
             fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
             fog_start: 1.0, fog_max_distance: 60.0, fog_steps: 16,
