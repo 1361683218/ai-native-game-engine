@@ -1,0 +1,213 @@
+{
+  "name": "eiffel-asset-night",
+  "description": "埃菲尔铁塔：CC0 GLB 资产（grab3d）经 glb_to_gltf.py 拆包，直读引擎",
+  "camera": {
+    "yaw": -40.0,
+    "distance": 74.0,
+    "height": 6.0,
+    "target_y": 17.0,
+    "fov": 44.0,
+    "path_duration": 6.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -42.0,
+        "distance": 56.0,
+        "height": 6.0,
+        "target_y": 16.5,
+        "fov": 46.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.35,
+        "yaw": -14.0,
+        "distance": 51.0,
+        "height": 7.5,
+        "target_y": 16.5,
+        "fov": 46.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.7,
+        "yaw": 12.0,
+        "distance": 47.0,
+        "height": 9.0,
+        "target_y": 16.5,
+        "fov": 45.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 30.0,
+        "distance": 44.0,
+        "height": 10.0,
+        "target_y": 16.5,
+        "fov": 44.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      0.4,
+      0.75,
+      -0.3
+    ],
+    "color": [
+      0.45,
+      0.6,
+      0.95
+    ],
+    "intensity": 2.0,
+    "sun_disc": 0.0
+  },
+  "fog": {
+    "color": [
+      0.1,
+      0.055,
+      0.06
+    ],
+    "density": 0.01,
+    "height_falloff": 0.02,
+    "scatter_g": 0.55,
+    "inscatter": 0.5,
+    "start": 18.0,
+    "max_distance": 140.0,
+    "steps": 16
+  },
+  "sky": {
+    "procedural": true,
+    "time_of_day": 19.2,
+    "cycle_speed": 0.0,
+    "cloud_cover": 0.16,
+    "cloud_speed": 0.2,
+    "star_intensity": 1.6,
+    "turbidity": 1.2
+  },
+  "post": {
+    "auto_exposure": false,
+    "exposure": 1.7,
+    "bloom_threshold": 1.1,
+    "bloom_intensity": 0.8,
+    "ssao_intensity": 1.2,
+    "ssao_radius": 3.0,
+    "ambient_sky": [
+      0.1,
+      0.14,
+      0.28
+    ],
+    "ambient_ground": [
+      0.03,
+      0.03,
+      0.06
+    ]
+  },
+  "lights": [
+    {
+      "position": [
+        0.0,
+        5.7,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.7,
+        0.3
+      ],
+      "radius": 20.0,
+      "intensity": 9.0
+    },
+    {
+      "position": [
+        0.0,
+        11.5,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.72,
+        0.34
+      ],
+      "radius": 16.0,
+      "intensity": 7.0
+    },
+    {
+      "position": [
+        0.0,
+        27.6,
+        0.0
+      ],
+      "color": [
+        1.0,
+        0.8,
+        0.45
+      ],
+      "radius": 12.0,
+      "intensity": 6.0
+    }
+  ],
+  "particles": [],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "position": [
+        0.0,
+        -0.42,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.045,
+        0.035,
+        0.045
+      ],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": 320.0
+    },
+    {
+      "id": "eiffel-tower",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/EiffelTower/EiffelTower.gltf"
+    }
+  ]
+}

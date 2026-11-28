@@ -288,6 +288,10 @@ cargo test                                     # 4 项相机交互单测
 
 产物：`scenes/eiffel-landmark.json`、`output/eiffel_landmark.mp4`（6s / 144 帧）、`output/iteration/contact-sheet.png`（五轮对比图）。复刻走的是程序化梁件 + 夜景亮灯剪影，目标是**轮廓可辨识的地标感**，不是扫描资产级照片复刻。
 
+**v6：复用现成资产（关键转向）**。上面五轮都是在"自己拼几何"里打转，越抠越像木棍堆。真正省事的路子是**网上现成的 CC0 地标模型**——引擎本来就有 glTF 解析器，缺的只是 GLB 入口：`assets/models/EiffelTower/` 收录 grab3d 的 CC0 铁塔（1.5MB GLB / 19,251 三角形 / 2 张内嵌 PBR 贴图，附 LICENSE），`tools/glb_to_gltf.py` 把 GLB 无损拆成引擎可直读的 `.gltf + .bin + 独立贴图`（JSON chunk 落盘、BIN chunk 落盘、images 的 bufferView 导出成 jpg 并改写成 uri），不改一行 Rust。`tools/make_landmark_model.py` 用 2 个实体（地面 + 模型）替掉 66 根梁件，同样的相机/灯光/天色下，镂空桁架、三层平台、装饰拱和天线全部真实呈现。模型注册为 `eiffel-tower`，AI 一句 `add_model(model="eiffel-tower")` 即可加载，自动套 1:10 缩放。产物：`scenes/eiffel-asset-night.json`、`output/eiffel_asset.mp4`（6s / 144 帧）、`output/iteration/asset-vs-procedural.png`（程序化 vs 现成资产同机位对比）。
+
+**结论**：地标复刻的瓶颈从来不是"AI 会不会调参数"，而是"有没有想到用现成资产 + 资产能不能进引擎"。参数迭代解决不了资产精度问题；补上 GLB 拆包入口后，一个 CC0 模型直接把观感从"摆件级灰模"拉到"能认出来的地标"。
+
 ---
 
 ## 诚实状态
@@ -295,7 +299,7 @@ cargo test                                     # 4 项相机交互单测
 原型 0.3：**管线骨架完整，资产与高级特性仍是主要差距**：
 - ✅ 管线层：16 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→运动模糊→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
-- ✅ 内容层：7 个 CC0 PBR 模型 + 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，模型仍偏摆件级
+- ✅ 内容层：8 个 CC0 PBR 模型（含 CC0 铁塔地标）+ 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，多数旧模型仍偏摆件级
 - ⚠️ 高级特性：Nanite / 完整 Lumen 未实现；SSGI 无时域累积 / HiZ / PMREM，噪点高于 Lumen；屏幕空间玻璃中心有单层折射暗核；粒子无软粒子深度差混合；运动模糊无 per-object velocity（靠深度重投影近似）
 
 **演示场景**：`celestial-demo`（5 秒日夜流逝 + 柱廊 + 萤火火星）、`particle-showcase`（玻璃球折射 + 星芒能量雨 + 运动模糊拖影）、`sanctum`（HDRI 暗调特写）、`fox-run`（骨骼动画）、`fortress`（可漫游城堡）。

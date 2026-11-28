@@ -112,6 +112,7 @@ class TestTools(unittest.TestCase):
         self.assertIn("post.sky_horizon", r["scene_fields"])
         self.assertIn("damaged-helmet", [m["name"] for m in r["models"]])
         self.assertIn("scifi-helmet", [m["name"] for m in r["models"]])
+        self.assertIn("eiffel-tower", [m["name"] for m in r["models"]])
         self.assertEqual(r["max_entities"], 96)
         self.assertTrue(r["workflow"], "应给 AI 工作流引导")
         self.assertIn("camera_recipes", r)
@@ -169,6 +170,19 @@ class TestTools(unittest.TestCase):
         self.assertTrue(ent["model"].endswith("DamagedHelmet.gltf"))
         self.assertEqual(ent["rotation"], [90.0, 0.0, 0.0], "应自动转正坐标系")
         self.assertEqual(results[2]["scene"]["entities"][1]["id"], "helmet")
+
+    def test_add_landmark_model(self):
+        """AI 一句 add_model 加载地标：名字解析 + 1:10 自动缩放 + 路径存在。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "landmark-flow"}),
+            req(2, "add_model", {"id": "tower", "model": "eiffel-tower", "position": [0, 0, 0]}),
+            req(3, "scene_state"),
+        ])]
+        self.assertTrue(results[1]["ok"])
+        ent = results[1]["entity"]
+        self.assertTrue(ent["model"].endswith("EiffelTower.gltf"))
+        self.assertEqual(ent["scale"], [0.1, 0.1, 0.1])
+        self.assertTrue((ROOT / ent["model"]).with_suffix(".bin").exists(), "拆包后的 bin 必须存在")
 
     def test_add_light(self):
         results = [tool_result(r) for r in run_requests([

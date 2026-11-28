@@ -227,6 +227,7 @@ MODELS: dict[str, str] = {
     "boombox": "assets/models/BoomBox/BoomBox.gltf",
     "avocado": "assets/models/Avocado/Avocado.gltf",
     "fort-module": "assets/models/FortModule/FortModule.gltf",  # 22 个建筑模块（45 primitive）
+    "eiffel-tower": "assets/models/EiffelTower/EiffelTower.gltf",  # CC0 GLB 拆包，19k 三角形
 }
 
 # 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）
@@ -239,6 +240,7 @@ MODEL_ROTATIONS: dict[str, list[float]] = {
     "boombox": [0.0, 0.0, 0.0],
     "avocado": [0.0, 0.0, 0.0],
     "fort-module": [0.0, 0.0, 0.0],
+    "eiffel-tower": [0.0, 0.0, 0.0],
 }
 
 # 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），
@@ -251,6 +253,7 @@ MODEL_SCALES: dict[str, float] = {
     "boombox": 60.0,
     "avocado": 13.0,
     "fort-module": 1.0,
+    "eiffel-tower": 0.1,  # 模型真实高 330m，1:10 落到场景 33 单位
 }
 
 
