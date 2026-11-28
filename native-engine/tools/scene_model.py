@@ -25,6 +25,7 @@ SCENE_FIELDS: dict[str, Any] = {
     "camera.yaw": 0.0,
     "camera.path_duration": 3.0,
     "camera.path_loop": False,
+    "camera.motion_blur_dt": 0.0417,
     "light.direction": [0.5, 0.85, 0.3],
     "light.color": [1.0, 0.93, 0.84],
     "light.intensity": 4.2,
@@ -73,6 +74,9 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ambient_sky": [0.45, 0.58, 0.72],
     "post.ambient_ground": [0.18, 0.15, 0.12],
     "post.particle_intensity": 1.0,
+    "post.motion_blur_enabled": False,
+    "post.motion_blur_intensity": 0.55,
+    "post.motion_blur_samples": 12,
     "sky.procedural": False,
     "sky.time_of_day": 12.0,
     "sky.cycle_speed": 0.0,
@@ -540,8 +544,19 @@ def validate(scene: dict[str, Any]) -> list[str]:
         for key in ("cloud_cover", "cloud_speed", "star_intensity", "turbidity", "cycle_speed"):
             if key in sky and not isinstance(sky[key], (int, float)):
                 problems.append(f"sky.{key} 必须是数字")
-    if scene.get("post", {}).get("exposure", 1.0) <= 0:
+    post = scene.get("post", {})
+    if post.get("exposure", 1.0) <= 0:
         problems.append("post.exposure 必须 > 0")
+    if post.get("motion_blur_enabled"):
+        mi = post.get("motion_blur_intensity", 0.55)
+        if not isinstance(mi, (int, float)) or mi <= 0 or mi > 3.0:
+            problems.append("post.motion_blur_intensity 应在 (0,3]")
+        ms = post.get("motion_blur_samples", 12)
+        if not isinstance(ms, int) or ms < 2 or ms > 32:
+            problems.append("post.motion_blur_samples 应在 [2,32]")
+    dt = cam.get("motion_blur_dt", 0.0417)
+    if not isinstance(dt, (int, float)) or dt <= 0 or dt > 1.0:
+        problems.append("camera.motion_blur_dt 应在 (0,1] 秒")
     return problems
 
 

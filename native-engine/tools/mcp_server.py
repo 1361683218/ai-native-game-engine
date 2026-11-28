@@ -517,7 +517,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "particle_presets": list(PARTICLE_PRESETS),
             "particle_kinds": ["soft", "ember", "smoke", "star"],
             "max_particles_total": 4096,
-            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → DOF → TAA → Exposure → Bloom → Tonemap",
+            "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → MotionBlur → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "camera_recipes": CAMERA_RECIPES,
             "camera_path_presets": [
@@ -926,6 +926,8 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 "3) describe_camera_path(samples=8, time=...) 看轨迹与关键帧表，确认不会穿模\n"
                 "3.5) 想让演示更抓眼：apply_sky_preset('full-day-cycle') + apply_particle_preset(...)，"
                 "并 set post.auto_exposure=false 保留昼夜光比；用 render(time=...) 抽查不同天色\n"
+                "3.6) 运镜快时开 set post.motion_blur_enabled=true + camera.motion_blur_dt=0.08（等效长快门），"
+                "慢速运镜不必开（速度 <1px 时 shader 自动直通）\n"
                 "4) render(time=0)、render(time=duration/2)、render(time=duration) 抽查首中尾三帧；"
                 "不满意就 undo 换预设\n"
                 "5) 用 tools/render_video.py 直接渲染场景自带的 camera.path → MP4；"

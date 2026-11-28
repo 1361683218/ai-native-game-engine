@@ -98,6 +98,7 @@ def particle_showcase() -> dict:
         "camera": {
             "distance": 10.5, "height": 2.6, "target_y": 2.0, "fov": 46.0,
             "yaw": -20.0, "path_duration": 4.0, "path_loop": False,
+            "motion_blur_dt": 0.1,  # 等效 2.4 帧长快门；慢速运镜可省略（shader 自动直通）
             "path": normalize_path([
                 {"t": 0.00, "yaw": -34.0, "distance": 12.0, "height": 3.0, "target_y": 2.0, "fov": 48.0, "easing": "cubic"},
                 {"t": 0.50, "yaw": 0.0, "distance": 9.0, "height": 2.2, "target_y": 1.9, "fov": 44.0, "easing": "cubic"},
@@ -116,6 +117,8 @@ def particle_showcase() -> dict:
             "particle_intensity": 1.5,
             "glass_ior": 1.45, "glass_dispersion": 0.13, "glass_blur": 2.0, "glass_thickness": 2.5,
             "ssr_intensity": 0.5, "ssgi_intensity": 0.6,
+            "motion_blur_enabled": True, "motion_blur_intensity": 0.9,
+            "motion_blur_samples": 16,
             "ambient_sky": [0.10, 0.16, 0.32], "ambient_ground": [0.03, 0.03, 0.06],
         },
         "lights": [

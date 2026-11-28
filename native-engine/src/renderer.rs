@@ -22,6 +22,7 @@ const FOG_SHADER: &str = include_str!("shaders/volumetric_fog.wgsl");
 const DOF_SHADER: &str = include_str!("shaders/dof.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const PARTICLE_SHADER: &str = include_str!("shaders/particles.wgsl");
+const MOTION_BLUR_SHADER: &str = include_str!("shaders/motion_blur.wgsl");
 const POST_SHADER: &str = include_str!("shaders/post.wgsl");
 
 /// 延迟光照 pass 的 uniform（每帧一次，与物体数无关）
@@ -123,6 +124,16 @@ struct GlassUniforms {
     camera_pos: [f32; 4],  // xyz=相机世界位置, w=启用标志
     params: [f32; 4],      // x=ior, y=dispersion, z=blur_px, w=thickness
     texel: [f32; 4],
+}
+
+/// Motion blur pass uniform —— 稳定矩阵重建屏幕空间速度
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct MotionBlurUniforms {
+    inv_view_proj: [[f32; 4]; 4],
+    prev_view_proj: [[f32; 4]; 4],
+    params: [f32; 4], // x=intensity, y=samples, z=enabled
+    texel: [f32; 4],  // xy=1/wh, z=near, w=far
 }
 
 /// DOF pass uniform
@@ -334,6 +345,7 @@ struct Targets {
     ssgi_view: wgpu::TextureView,         // SSGI 合成 HDR（供 Glass 读）
     glass_view: wgpu::TextureView,        // Glass 折射合成 HDR（供 Fog 读）
     fog_view: wgpu::TextureView,          // 体积雾合成 HDR
+    motion_blur_view: wgpu::TextureView,  // 运动模糊合成 HDR（DOF 输入）
     dof_view: wgpu::TextureView,          // 景深合成 HDR（TAA 输入）
     taa_view: wgpu::TextureView,          // TAA 输出（供 bloom 读）
     taa_texture: wgpu::Texture,
@@ -345,6 +357,7 @@ struct Targets {
     ssgi_composite_bg: wgpu::BindGroup,
     glass_bg: wgpu::BindGroup,
     fog_bg: wgpu::BindGroup,
+    motion_blur_bg: wgpu::BindGroup,
     dof_bg: wgpu::BindGroup,
     lum_view: wgpu::TextureView,          // 1x1 平均亮度
     exposure_views: [wgpu::TextureView; 2], // 1x1 曝光 ping-pong
@@ -381,6 +394,7 @@ pub struct Renderer {
     ssgi_buffer: wgpu::Buffer,
     glass_buffer: wgpu::Buffer,
     fog_buffer: wgpu::Buffer,
+    motion_blur_buffer: wgpu::Buffer,
     dof_buffer: wgpu::Buffer,
     post_buffer: wgpu::Buffer,
     particle_buffer: wgpu::Buffer,       // storage：CPU 每帧写入的粒子实例
@@ -407,6 +421,7 @@ pub struct Renderer {
     ssgi_composite_pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     fog_pipeline: wgpu::RenderPipeline,
+    motion_blur_pipeline: wgpu::RenderPipeline,
     dof_pipeline: wgpu::RenderPipeline,
     exposure_lum_pipeline: wgpu::RenderPipeline,
     exposure_adapt_pipeline: wgpu::RenderPipeline,
@@ -422,6 +437,7 @@ pub struct Renderer {
     ssgi_bgl: wgpu::BindGroupLayout,
     glass_bgl: wgpu::BindGroupLayout,
     fog_bgl: wgpu::BindGroupLayout,
+    motion_blur_bgl: wgpu::BindGroupLayout,
     dof_bgl: wgpu::BindGroupLayout,
     lighting_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
@@ -492,6 +508,9 @@ impl Renderer {
         });
         let particle_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Particle Shader"), source: wgpu::ShaderSource::Wgsl(PARTICLE_SHADER.into()),
+        });
+        let motion_blur_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Motion Blur Shader"), source: wgpu::ShaderSource::Wgsl(MOTION_BLUR_SHADER.into()),
         });
 
         let camera = Camera::from_scene(&scene);
@@ -564,6 +583,12 @@ impl Renderer {
         let particle_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Particle Uniform Buffer"),
             size: std::mem::size_of::<ParticleUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let motion_blur_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Motion Blur Uniform Buffer"),
+            size: std::mem::size_of::<MotionBlurUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -973,6 +998,38 @@ impl Renderer {
             ],
         });
 
+        // Motion Blur BGL：uniform + 场景色(filterable) + 深度 + 过滤 sampler
+        let motion_blur_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Motion Blur BGL"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                    }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None,
+                },
+            ],
+        });
+
         // Fog BGL：uniform + 场景色 + 深度 + 阴影图 + sampler
         let fog_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Fog BGL"),
@@ -1247,6 +1304,32 @@ impl Renderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &taa_module, entry_point: Some("fs_taa"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState { count: 1, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+
+        // Motion Blur pass：深度重投影速度 + gather 采样（关闭时 passthrough）
+        let motion_blur_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Motion Blur Layout"), bind_group_layouts: &[Some(&motion_blur_bgl)], immediate_size: 0,
+        });
+        let motion_blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Motion Blur Pipeline"),
+            layout: Some(&motion_blur_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &motion_blur_module, entry_point: Some("vs_fullscreen"),
+                buffers: &[], compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &motion_blur_module, entry_point: Some("fs_motion_blur"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: hdr_format, blend: None, write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1740,12 +1823,12 @@ impl Renderer {
         let targets = Self::create_targets(
             &device, width, height, hdr_format,
             &post_bgl, &post_buffer, &linear_sampler,
-            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &ssgi_bgl, &ssgi_buffer, &glass_bgl, &glass_buffer, &fog_bgl, &fog_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler, &env_view,
+            &lighting_bgl, &light_buffer, &ssao_bgl, &ao_buffer, &taa_bgl, &taa_buffer, &exposure_bgl, &exposure_buffer, &ssr_bgl, &ssr_buffer, &ssgi_bgl, &ssgi_buffer, &glass_bgl, &glass_buffer, &fog_bgl, &fog_buffer, &motion_blur_bgl, &motion_blur_buffer, &dof_bgl, &dof_buffer, &shadow_view, &shadow_sampler, &env_view,
         );
 
         let mut r = Self {
             device, queue, scene, camera,
-            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, ssgi_buffer, glass_buffer, fog_buffer, dof_buffer, post_buffer,
+            uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, ssgi_buffer, glass_buffer, fog_buffer, motion_blur_buffer, dof_buffer, post_buffer,
             particle_buffer, particle_uniform_buffer, particle_bg, particle_pipeline, particle_count,
             shadow_view, shadow_sampler, linear_sampler,
             _env_texture: env_tex, env_view: env_view.clone(),
@@ -1753,9 +1836,9 @@ impl Renderer {
             meshes,
             shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
             ssr_pipeline, ssgi_raw_pipeline, ssgi_atrous_pipeline, ssgi_composite_pipeline, glass_pipeline,
-            fog_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
+            fog_pipeline, motion_blur_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
             bright_pipeline, blur_h_pipeline, blur_v_pipeline, composite_pipeline,
-            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, ssgi_bgl, glass_bgl, fog_bgl, dof_bgl, lighting_bgl, post_bgl,
+            ssao_bgl, taa_bgl, exposure_bgl, ssr_bgl, ssgi_bgl, glass_bgl, fog_bgl, motion_blur_bgl, dof_bgl, lighting_bgl, post_bgl,
             shadow_bg,
             targets, frame_index: 0, prev_view_proj: None, taa_enabled, exposure_dt: 0.2, hdr_format, ldr_format,
         };
@@ -1776,6 +1859,7 @@ impl Renderer {
         ssgi_bgl: &wgpu::BindGroupLayout, ssgi_buffer: &wgpu::Buffer,
         glass_bgl: &wgpu::BindGroupLayout, glass_buffer: &wgpu::Buffer,
         fog_bgl: &wgpu::BindGroupLayout, fog_buffer: &wgpu::Buffer,
+        motion_blur_bgl: &wgpu::BindGroupLayout, motion_blur_buffer: &wgpu::Buffer,
         dof_bgl: &wgpu::BindGroupLayout, dof_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
         env_view: &wgpu::TextureView,
@@ -1801,6 +1885,7 @@ impl Renderer {
         let ao_tex = ct("SSAO AO", width, height, wgpu::TextureFormat::R16Float, false);
         // TAA：输出纹理 + 两张 ping-pong 历史（都需 filterable 供历史采样）
         let dof_tex = ct("DOF Composite", width, height, hdr_format, false);
+        let motion_blur_tex = ct("Motion Blur Composite", width, height, hdr_format, false);
         let fog_tex = ct("Volumetric Fog", width, height, hdr_format, false);
         let ssr_tex = ct("SSR Composite", width, height, hdr_format, false);
         let ssgi_raw_tex = ct("SSGI Raw Indirect", width, height, hdr_format, false);
@@ -1851,6 +1936,7 @@ impl Renderer {
         let gbuffer_c_view = gbuffer_c.create_view(&wgpu::TextureViewDescriptor::default());
         let ao_view = ao_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let dof_view = dof_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let motion_blur_view = motion_blur_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let fog_view = fog_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let ssr_view = ssr_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let ssgi_raw_view = ssgi_raw_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1869,12 +1955,23 @@ impl Renderer {
         ];
         let exposure_current_view = exposure_current.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // DOF bg：场景色=fog_view（DOF 在雾之后），深度
+        // Motion Blur bg：场景色=fog_view（模糊在雾之后），深度
+        let motion_blur_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Motion Blur BG"), layout: motion_blur_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: motion_blur_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&fog_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+            ],
+        });
+
+        // DOF bg：场景色=motion_blur_view（DOF 在运动模糊之后），深度
         let dof_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("DOF BG"), layout: dof_bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: dof_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&fog_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&motion_blur_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth_view) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(linear_sampler) },
             ],
@@ -2024,8 +2121,8 @@ impl Renderer {
         Targets {
             width, height, hdr_view, bright_view, blur_view, depth_view,
             gbuffer_a_view, gbuffer_b_view, gbuffer_c_view, ao_view,
-            dof_view, fog_view, ssr_view, ssgi_raw_view, ssgi_denoise_view, ssgi_view, glass_view, taa_view, taa_texture: taa_tex,
-            history_textures: [hist0, hist1], taa_bg, ssr_bg, ssgi_raw_bg, ssgi_atrous_bg, ssgi_composite_bg, glass_bg, fog_bg, dof_bg,
+            dof_view, motion_blur_view, fog_view, ssr_view, ssgi_raw_view, ssgi_denoise_view, ssgi_view, glass_view, taa_view, taa_texture: taa_tex,
+            history_textures: [hist0, hist1], taa_bg, ssr_bg, ssgi_raw_bg, ssgi_atrous_bg, ssgi_composite_bg, glass_bg, fog_bg, motion_blur_bg, dof_bg,
             lum_view, exposure_views, exposure_textures: [exposure0, exposure1],
             exposure_current_texture: exposure_current,
             exposure_bg_lum, exposure_bg_adapt,
@@ -2047,7 +2144,7 @@ impl Renderer {
         self.targets = Self::create_targets(
             &self.device, width, height, self.hdr_format,
             &self.post_bgl, &self.post_buffer, &self.linear_sampler,
-            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.ssgi_bgl, &self.ssgi_buffer, &self.glass_bgl, &self.glass_buffer, &self.fog_bgl, &self.fog_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
+            &self.lighting_bgl, &self.light_buffer, &self.ssao_bgl, &self.ao_buffer, &self.taa_bgl, &self.taa_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.ssr_bgl, &self.ssr_buffer, &self.ssgi_bgl, &self.ssgi_buffer, &self.glass_bgl, &self.glass_buffer, &self.fog_bgl, &self.fog_buffer, &self.motion_blur_bgl, &self.motion_blur_buffer, &self.dof_bgl, &self.dof_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -2091,6 +2188,19 @@ impl Renderer {
         let prev_vp = self.prev_view_proj.unwrap_or(stable_view_proj);
         self.prev_view_proj = Some(stable_view_proj); // 留给下一帧
         let view_proj = proj.jittered(jitter.0, jitter.1).multiply(&view_mat);
+
+        // 运动模糊的"上一帧"矩阵：
+        // 离屏视频每帧是独立进程且同一 time 内多次累积，真实 prev_vp 恒等于当前帧 → 速度为 0。
+        // 所以有运镜轨道时用 time-dt 重建上一视频帧的相机；无轨道（交互窗口）用真实 prev_vp。
+        let motion_prev_vp = if self.scene.motion_blur_enabled && !self.scene.camera_path.is_empty() {
+            let pc = Camera::from_scene_at(&self.scene, (time - self.scene.motion_blur_dt).max(0.0));
+            let (pe, _, _, _) = pc.basis();
+            let pp = Mat4::perspective(pc.fov.to_radians(), aspect, 0.1, 100.0);
+            let pv = Mat4::look_at(pe, pc.target, Vec3::new(0.0, 1.0, 0.0));
+            pp.multiply(&pv).cols
+        } else {
+            prev_vp.cols
+        };
 
         // 程序化天空：日夜状态统一驱动方向光/太阳盘/雾色，避免太阳位置与阴影方向打架
         let sky_state = if self.scene.sky.procedural {
@@ -2300,6 +2410,16 @@ impl Renderer {
         };
         self.queue.write_buffer(&self.dof_buffer, 0, bytemuck::bytes_of(&dof_u));
 
+        // Motion blur uniform：与 TAA 一样用未 jittered 的稳定矩阵，避免抖动被误当成运动
+        let mb_u = MotionBlurUniforms {
+            inv_view_proj: stable_view_proj.inverse().cols,
+            prev_view_proj: motion_prev_vp,
+            params: [self.scene.motion_blur_intensity, self.scene.motion_blur_samples as f32,
+                     if self.scene.motion_blur_enabled { 1.0 } else { 0.0 }, 0.0],
+            texel: [1.0 / self.targets.width as f32, 1.0 / self.targets.height as f32, 0.1, 100.0],
+        };
+        self.queue.write_buffer(&self.motion_blur_buffer, 0, bytemuck::bytes_of(&mb_u));
+
         // Particle：CPU 按 time 确定性求值 → storage buffer；billboard 展开基来自相机。
         // 没有发射器时 count=0，render 里跳过 pass，存量场景零开销。
         let (gpu, count) = simulate(&self.scene.particles, time);
@@ -2437,6 +2557,10 @@ impl Renderer {
         // Pass 6: Volumetric Fog — ray marching 体积雾 + 方向光散射（雾在 Glass 后）
         // density=0 时 shader passthrough，所以永远运行保证管线一致
         self.fullscreen_pass(&mut encoder, "Volumetric Fog Pass", &self.fog_pipeline, &self.targets.fog_bg, &self.targets.fog_view);
+
+        // Motion Blur — 深度重投影速度 → gather 采样（关闭时 passthrough）
+        self.fullscreen_pass(&mut encoder, "Motion Blur Pass", &self.motion_blur_pipeline,
+                             &self.targets.motion_blur_bg, &self.targets.motion_blur_view);
 
         // Pass 4: DOF — 带符号 CoC 景深（关闭时 passthrough），TAA 会平滑其采样噪点
         self.fullscreen_pass(&mut encoder, "DOF Pass", &self.dof_pipeline, &self.targets.dof_bg, &self.targets.dof_view);
@@ -2692,6 +2816,8 @@ mod tests {
                 cloud_cover: 0.35, cloud_speed: 0.4, star_intensity: 1.0, turbidity: 1.0,
             },
             particles: vec![], particle_intensity: 1.0,
+            motion_blur_enabled: false, motion_blur_intensity: 0.55,
+            motion_blur_samples: 12, motion_blur_dt: 1.0 / 24.0,
             fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
             fog_start: 1.0, fog_max_distance: 60.0, fog_steps: 16,
             env_map: None, env_intensity: 1.0,

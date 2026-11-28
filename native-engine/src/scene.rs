@@ -226,6 +226,11 @@ pub struct Scene {
     // 粒子发射器：0 个时不创建粒子 buffer/pass（渲染链直通）
     pub particles: Vec<ParticleEmitter>,
     pub particle_intensity: f32,
+    // 运动模糊：默认关闭。dt=视频帧间隔，离屏逐帧渲染时用 time-dt 重建上一帧相机
+    pub motion_blur_enabled: bool,
+    pub motion_blur_intensity: f32,
+    pub motion_blur_samples: u32,
+    pub motion_blur_dt: f32,
     pub point_lights: Vec<PointLight>,
     pub entities: Vec<Entity>,
 }
@@ -411,6 +416,12 @@ impl Scene {
             },
             particles,
             particle_intensity: f32_val(&post, "particle_intensity", 1.0),
+            motion_blur_enabled: post.get("motion_blur_enabled")
+                .and_then(Value::as_bool).unwrap_or(false),
+            motion_blur_intensity: f32_val(&post, "motion_blur_intensity", 0.55),
+            motion_blur_samples: post.get("motion_blur_samples")
+                .and_then(Value::as_u64).unwrap_or(12) as u32,
+            motion_blur_dt: f32_val(&camera, "motion_blur_dt", 1.0 / 24.0),
             point_lights: root.get("lights").and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(|v| {
                     let pos = f32_arr(v, "position", [0.0; 3]);

@@ -9,6 +9,7 @@
     "yaw": -20.0,
     "path_duration": 4.0,
     "path_loop": false,
+    "motion_blur_dt": 0.1,
     "path": [
       {
         "t": 0.0,
@@ -88,6 +89,9 @@
     "glass_thickness": 2.5,
     "ssr_intensity": 0.5,
     "ssgi_intensity": 0.6,
+    "motion_blur_enabled": true,
+    "motion_blur_intensity": 0.9,
+    "motion_blur_samples": 16,
     "ambient_sky": [
       0.1,
       0.16,

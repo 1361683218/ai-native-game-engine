@@ -30,6 +30,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
 | **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR；天空含**程序化大气渐变 / 晨昏 / 太阳月亮盘 / 星空 / FBM 云层**，日夜循环同步驱动方向光与雾色 |
 | **Particle Pass** | `src/shaders/particles.wgsl` + `src/particles.rs` | **GPU billboard 粒子**：CPU 按 time 确定性求值（无跨帧状态，视频逐帧连续）→ storage buffer → 面向相机四边形 → 软光点/火星/烟雾/星芒四种衰减，加法混合进 HDR，读深度被几何体遮挡；`particles` 场景数组，5 个语义预设 |
+| **Motion Blur Pass** | `src/shaders/motion_blur.wgsl` | **屏幕空间运动模糊**：深度重投影求屏幕速度 → 沿速度 gather 采样 + 深度权重防前后景串色；用稳定矩阵的 `time-dt` 重建上一视频帧相机，离屏逐帧视频同样有效；默认关闭，速度 <1px 自动直通 |
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |
 | **SSR Pass** | `src/shaders/ssr.wgsl` | **屏幕空间反射**：24 步几何射线 + 世界空间深度比较 + 3×3 降噪，Fresnel/粗糙度/metallic 混合；默认关闭，`ssr_showcase.json` 有演示 |
 | **SSGI Pass** | `src/shaders/ssgi.wgsl` | **屏幕空间全局光照**：4 条余弦半球射线 × 16 步屏幕步进采场景色反弹 → À-Trous 双边降噪（深度/法线/luma 三权重）→ 乘接收面 albedo 合成；`post.ssgi_intensity` 控制，0=直通 |
@@ -38,7 +39,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **DOF Pass** | `src/shaders/dof.wgsl` | **景深**：带符号 CoC + 16 点 bokeh 采样，TAA 平滑采样噪点；`post.dof_enabled` 开关 |
 | **Exposure Pass** | `src/shaders/exposure.wgsl` | **自动曝光**：16×16 稀疏采样求平均亮度 → 中灰目标 → 对数域指数自适应（明暗速度不对称）；1x1 纹理纯 GPU 无 readback |
 | 后处理 Pass | `src/shaders/post.wgsl` | 亮度提取 → 分离式高斯模糊 → bloom 合成 → ACES |
-| 渲染器 | `src/renderer.rs` | 15 pass 编排、动态 uniform（512 slot）、**一 primitive 一 draw**、HDR/LDR、可复用（离屏/窗口共用） |
+| 渲染器 | `src/renderer.rs` | 16 pass 编排、动态 uniform（512 slot）、**一 primitive 一 draw**、HDR/LDR、可复用（离屏/窗口共用） |
 | 原生窗口 | `src/window.rs` | winit 0.30 ApplicationHandler + 交互（拖拽/滚轮/WASD/ESC） |
 | 入口 | `src/main.rs` | 离屏/窗口模式分发、app bundle 场景路径解析 |
 | **AI 工具层** | `tools/mcp_server.py` | 26 个 MCP 工具，AI 不写 Rust 就能建场景/运镜/调天空/撒粒子/渲染/打包 |
@@ -48,7 +49,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 **多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
 ```
-ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟+程序化天空) → Particle(billboard) → SSR(反射) → SSGI(间接光) → Glass(折射) → VolumetricFog(体积雾) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
+ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟+程序化天空) → Particle(billboard) → SSR(反射) → SSGI(间接光) → Glass(折射) → VolumetricFog(体积雾) → MotionBlur(速度模糊) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
 ```
 
 **为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
@@ -86,6 +87,7 @@ ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟+程序化天空) �
 - [x] MCP 工具层（26 工具，AI 通过工具调引擎 + 像素诊断自测闭环）
 - [x] 程序化天空 + 日夜循环（5 预设，`full-day-cycle` 5 秒走完一天，光照/雾色同步）
 - [x] 粒子系统（确定性 CPU 模拟 + GPU billboard，5 预设：萤火/火星/雪/尘埃/能量雨）
+- [x] 屏幕空间运动模糊（深度重投影 + gather 采样，离屏视频逐帧有效）
 - [x] 骨骼动画（Fox CC0，CPU 蒙皮 + glTF animation 采样）
 - [x] glTF 2.0 模型接入（自研解析器 + PBR 纹理采样 + AI add_model 工具）
 - [x] 数据化电影运镜（`camera.path` + UE Sequencer 式三次 Hermite 自动切线 + 5 个语义预设）
@@ -273,12 +275,12 @@ cargo test                                     # 4 项相机交互单测
 ## 诚实状态
 
 原型 0.3：**管线骨架完整，资产与高级特性仍是主要差距**：
-- ✅ 管线层：15 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
+- ✅ 管线层：16 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→运动模糊→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ✅ 内容层：7 个 CC0 PBR 模型 + 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，模型仍偏摆件级
-- ⚠️ 高级特性：Nanite / 完整 Lumen 未实现；SSGI 无时域累积 / HiZ / PMREM，噪点高于 Lumen；屏幕空间玻璃中心有单层折射暗核；粒子无软粒子深度差混合
+- ⚠️ 高级特性：Nanite / 完整 Lumen 未实现；SSGI 无时域累积 / HiZ / PMREM，噪点高于 Lumen；屏幕空间玻璃中心有单层折射暗核；粒子无软粒子深度差混合；运动模糊无 per-object velocity（靠深度重投影近似）
 
-**演示场景**：`celestial-demo`（5 秒日夜流逝 + 柱廊 + 萤火火星）、`particle-showcase`（玻璃球折射 + 星芒能量雨）、`sanctum`（HDRI 暗调特写）、`fox-run`（骨骼动画）、`fortress`（可漫游城堡）。
+**演示场景**：`celestial-demo`（5 秒日夜流逝 + 柱廊 + 萤火火星）、`particle-showcase`（玻璃球折射 + 星芒能量雨 + 运动模糊拖影）、`sanctum`（HDRI 暗调特写）、`fox-run`（骨骼动画）、`fortress`（可漫游城堡）。
 
 **离 UE 的质感还差得远**——差距主要在资产精细度与 GI 质量，不假装达标。
 

@@ -111,6 +111,17 @@ class TestPatchAndValidation(unittest.TestCase):
         self.assertTrue(any("lifetime" in p for p in problems))
         self.assertTrue(any("重复" in p for p in problems))
 
+    def test_validate_catches_motion_blur_errors(self):
+        bad = {"entities": [], "post": {
+            "motion_blur_enabled": True,
+            "motion_blur_intensity": 5.0,
+            "motion_blur_samples": 100,
+        }}
+        problems = validate(bad)
+        self.assertTrue(any("motion_blur_intensity" in p for p in problems))
+        self.assertTrue(any("motion_blur_samples" in p for p in problems))
+        self.assertEqual(validate(json.loads((ROOT / "scenes" / "particle-showcase.json").read_text())), [])
+
     def test_validate_catches_sky_errors(self):
         problems = validate({"entities": [], "sky": {"time_of_day": 99}})
         self.assertTrue(any("time_of_day" in p for p in problems))
@@ -163,6 +174,52 @@ class TestMCPTools(unittest.TestCase):
         self.assertIn("embers", r["particle_presets"])
         self.assertEqual(r["particle_kinds"], ["soft", "ember", "smoke", "star"])
         self.assertIn("Particle", r["render_pipeline"])
+        self.assertIn("MotionBlur", r["render_pipeline"])
+        self.assertIn("post.motion_blur_enabled", r["scene_fields"])
+
+
+class TestMotionBlur(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bin = ROOT / "target" / "debug" / "native-engine"
+        if not cls.bin.exists():
+            subprocess.run(["cargo", "build"], cwd=ROOT, check=True, capture_output=True)
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = json.loads((ROOT / "scenes" / "particle-showcase.json").read_text())
+
+        def write_scene(name: str, enabled: bool) -> Path:
+            s = json.loads(json.dumps(src))
+            s["post"]["motion_blur_enabled"] = enabled
+            if enabled:
+                s["post"]["motion_blur_intensity"] = 0.9
+                s["post"]["motion_blur_samples"] = 16
+                s["camera"]["motion_blur_dt"] = 0.1
+            p = Path(cls.tmp.name) / name
+            p.write_text(json.dumps(s), encoding="utf-8")
+            return p
+
+        cls.off_scene = write_scene("off.json", False)
+        cls.on_scene = write_scene("on.json", True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def render_stats(self, scene: Path, tag: str) -> dict:
+        png = Path(self.tmp.name) / f"{tag}.png"
+        r = subprocess.run([str(self.bin), str(png), str(scene), "2.0"],
+                           cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("STATS_JSON:")), "")
+        self.assertTrue(line, f"缺少渲染统计: {r.stdout}")
+        return json.loads(line.split(":", 1)[1])
+
+    def test_motion_blur_changes_frame_and_shader_compiles(self):
+        off = self.render_stats(self.off_scene, "mb-off")
+        on = self.render_stats(self.on_scene, "mb-on")
+        self.assertNotEqual(off["dominant"], on["dominant"],
+                            "快速运镜下开运动模糊应改变画面")
+        self.assertNotEqual(off["grid_luma"], on["grid_luma"])
 
 
 class TestRealRender(unittest.TestCase):
