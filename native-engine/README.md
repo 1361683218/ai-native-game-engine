@@ -288,9 +288,17 @@ cargo test                                     # 4 项相机交互单测
 
 产物：`scenes/eiffel-landmark.json`、`output/eiffel_landmark.mp4`（6s / 144 帧）、`output/iteration/contact-sheet.png`（五轮对比图）。复刻走的是程序化梁件 + 夜景亮灯剪影，目标是**轮廓可辨识的地标感**，不是扫描资产级照片复刻。
 
-**v6：复用现成资产（关键转向）**。上面五轮都是在"自己拼几何"里打转，越抠越像木棍堆。真正省事的路子是**网上现成的 CC0 地标模型**——引擎本来就有 glTF 解析器，缺的只是 GLB 入口：`assets/models/EiffelTower/` 收录 grab3d 的 CC0 铁塔（1.5MB GLB / 19,251 三角形 / 2 张内嵌 PBR 贴图，附 LICENSE），`tools/glb_to_gltf.py` 把 GLB 无损拆成引擎可直读的 `.gltf + .bin + 独立贴图`（JSON chunk 落盘、BIN chunk 落盘、images 的 bufferView 导出成 jpg 并改写成 uri），不改一行 Rust。`tools/make_landmark_model.py` 用 2 个实体（地面 + 模型）替掉 66 根梁件，同样的相机/灯光/天色下，镂空桁架、三层平台、装饰拱和天线全部真实呈现。模型注册为 `eiffel-tower`，AI 一句 `add_model(model="eiffel-tower")` 即可加载，自动套 1:10 缩放。产物：`scenes/eiffel-asset-night.json`、`output/eiffel_asset.mp4`（6s / 144 帧）、`output/iteration/asset-vs-procedural.png`（程序化 vs 现成资产同机位对比）。
+**v6：复用现成资产（关键转向）**。上面五轮都是在"自己拼几何"里打转，越抠越像木棍堆。真正省事的路子是**网上现成的 CC0 地标模型**——`assets/models/EiffelTower/` 收录 grab3d 的 CC0 铁塔（1.5MB GLB / 19,251 三角形 / 2 张内嵌 PBR 贴图，附 LICENSE）。`tools/make_landmark_model.py` 用 2 个实体（地面 + 模型）替掉 66 根梁件，同样的相机/灯光/天色下，镂空桁架、三层平台、装饰拱和天线全部真实呈现。产物：`scenes/eiffel-asset-night.json`、`output/eiffel_asset.mp4`（6s / 144 帧）、`output/iteration/asset-vs-procedural.png`（程序化 vs 现成资产同机位对比）。
 
-**结论**：地标复刻的瓶颈从来不是"AI 会不会调参数"，而是"有没有想到用现成资产 + 资产能不能进引擎"。参数迭代解决不了资产精度问题；补上 GLB 拆包入口后，一个 CC0 模型直接把观感从"摆件级灰模"拉到"能认出来的地标"。
+**v7：引擎原生吃 GLB + AI 自服务资产**。v6 的 `glb_to_gltf.py` 只是拆包绕路，引擎仍不支持 `.glb`——这算不上能力提升。这轮把能力做进引擎和工具层：
+
+- **Rust 原生 GLB**：`src/gltf.rs` 的 `load_model()` 检测 magic，解析 GLB header/chunks，BIN chunk 当 `buffers[0]`，`images[].bufferView` 的内嵌贴图抽成内存字节；`src/renderer.rs` 新增 `load_texture_bytes()` 直接建 wgpu 纹理，不落地临时文件。`.gltf` 外部贴图路径照旧（向后兼容）。移走所有拆包文件后，**直接读原始 GLB 渲染的 STATS 与拆包版逐位一致**。
+- **`asset_info` 工具**：AI 面对陌生模型不再靠人肉写 `MODEL_SCALES`——直接读 accessor min/max 得到包围盒、高度、三角形数、贴图数与 `suggested_scale`。铁塔 329.5m、缩到 33 要 ×0.100143，AI 自己算。
+- **`frame_subject` 工具**：模型加载成功但太小/被裁，是 AI 的另一处盲区。按包围盒 + 实体 scale/position 反推 `camera.distance/height/target_y/fov`（垂直占屏 + 16:9 水平占屏取大者，5% 余量），一键完整入画。
+- **端到端闭环实证**：同一 MCP 会话里 `asset_info → add_model(.glb) → frame_subject(apply) → render`，AI 没写一行 Rust、没手猜相机参数，塔完整入画占 85% 高度。`WORKFLOW` 与 `list_capabilities` 已昭告这些能力（`glb_native: true` / `model_formats`），下次 AI 自己就会走这条路。
+- 工具数 26 → 28；Rust 增 3 个 GLB 单测（内嵌贴图 JPEG 头、GLB/拆包逐字节一致、畸形 GLB 拒绝）。
+
+**结论**：AI 能力提升不在"会找模型"（这谁都能做），而在三点：**原语扩大**（引擎吃 GLB，资产进得来）、**自描述**（AI 看得见模型尺寸/格式，自己算 scale）、**自动取景**（AI 看得见主体，自己定相机）。找模型只是用了现成原语；这轮才真正扩大了 AI 能做的事。
 
 ---
 

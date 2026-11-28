@@ -34,6 +34,7 @@ from camera_path import (  # noqa: E402
     CAMERA_PATH_PRESETS, CHANNELS, EASINGS, build_camera_path,
     camera_at_time, camera_path_preset_names, describe_path,
 )
+from asset_info import describe as describe_asset  # noqa: E402
 
 PROTOCOL = "2024-11-05"
 SERVER_NAME = "native-game-engine"
@@ -65,7 +66,9 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
 WORKFLOW = [
     "1) new_scene(name, preset) 定视觉基调",
     "2) 先用 set_scene 调相机（可直接套 camera_recipes；相机不对，后面全白调）",
-    "3) add_model / add_entity 放主体（最多 8 个实体）",
+    "3) 用现成资产优先于程序化拼几何：asset_info(path, target_height) 查陌生 .gltf/.glb 的尺寸与建议缩放，"
+    "再 add_model(model=.glb路径, scale=[s,s,s])；引擎原生吃 GLB，不用拆包",
+    "3.1) add_model / add_entity 放主体（最多 96 个实体）",
     "4) validate 校验 → render 看画面与诊断",
     "5) 不满意就照 suggestions 调参再 render，不要盲改",
     "6) launch_window / package 交付",
@@ -228,12 +231,12 @@ TOOLS = [
     },
     {
         "name": "add_model",
-        "description": "加载 glTF PBR 模型（有真实纹理/法线/金属度）。model 用内置名字或自定义 .gltf 路径；自动转正坐标系。",
+        "description": "加载 glTF PBR 模型（真实纹理/法线/金属度）。model 用内置名字或自定义 .gltf/.glb 路径——引擎原生支持 GLB 二进制与内嵌贴图，无需拆包。陌生模型先用 asset_info 查尺寸算 scale。",
         "parameters": {
             "type": "object",
             "properties": {
                 "id": {"type": "string"},
-                "model": {"type": "string", "description": "damaged-helmet 或 .gltf 路径"},
+                "model": {"type": "string", "description": "内置名字，或 .gltf / .glb 路径"},
                 "position": {"type": "array", "items": {"type": "number"}},
                 "scale": {"type": "array", "items": {"type": "number"}},
                 "spin": {"type": "number"},
@@ -327,6 +330,39 @@ TOOLS = [
                 "turbulence": {"type": "number"},
             },
             "required": ["id"],
+        },
+    },
+    {
+        "name": "asset_info",
+        "description": (
+            "读取 .gltf/.glb 的几何自描述：包围盒、高度、三角形数、贴图数与建议缩放。"
+            "AI 加陌生模型前先查这个，不用人肉猜 MODEL_SCALES。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "模型相对项目根的路径，或内置模型名"},
+                "target_height": {"type": "number", "description": "期望在场景中的高度，给出 suggested_scale"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "frame_subject",
+        "description": (
+            "按主体包围盒自动取景：给定实体 id（或模型路径 + scale），反推 camera.distance/height/"
+            "target_y/fov 让主体完整入画。解决'模型加载成功但太小/被裁切'——AI 不用手猜相机数。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "entity_id": {"type": "string", "description": "当前场景中已放置的实体 id"},
+                "model": {"type": "string", "description": "模型路径或内置名（不传 entity_id 时用）"},
+                "scale": {"type": "number", "description": "统一缩放（不传 entity_id 时用）"},
+                "fill": {"type": "number", "description": "主体占画面高度比例 0~1，默认 0.8"},
+                "fov": {"type": "number", "description": "垂直视角，默认 45"},
+                "apply": {"type": "boolean", "description": "true 直接写进当前场景（可 undo）；默认只返回建议"},
+            },
         },
     },
     {
@@ -509,6 +545,8 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                  "rotation": MODEL_ROTATIONS.get(n, [0.0, 0.0, 0.0])}
                 for n, p in MODELS.items()
             ],
+            "model_formats": [".gltf", ".glb"],
+            "glb_native": True,  # GLB 二进制 + 内嵌贴图由 Rust 解析器直读，无需拆包
             "templates": template_names(),
             "fog_presets": fog_preset_names(),
             "max_entities": MAX_ENTITIES,
@@ -589,6 +627,89 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         _snapshot()
         scene.setdefault("particles", []).append(built)
         return {"ok": True, "emitter": built, "next": "render 看粒子效果"}
+
+    if name == "asset_info":
+        key = args["path"]
+        path = ROOT / MODELS.get(key, key)
+        if not path.exists():
+            return {"ok": False, "error": f"模型不存在: {path}"}
+        if path.suffix.lower() not in (".gltf", ".glb"):
+            return {"ok": False, "error": "只支持 .gltf / .glb"}
+        try:
+            info = describe_asset(path, args.get("target_height"))
+        except Exception as exc:
+            return {"ok": False, "error": f"解析资产失败: {exc}"}
+        if key in MODELS:
+            info["registered_name"] = key
+            info["current_scale"] = MODEL_SCALES.get(key, 1.0)
+        info["next"] = "用 add_model(id, model=<路径或名字>, scale=[s,s,s]) 摆入场景；引擎原生支持 glb/gltf"
+        return {"ok": True, **info}
+
+    if name == "frame_subject":
+        import math
+        eid = args.get("entity_id")
+        if eid:
+            ent = next((e for e in _current["entities"] if e["id"] == eid), None) if _current else None
+            if not ent:
+                return {"ok": False, "error": f"当前场景没有实体 {eid}"}
+            model_path = ent.get("model")
+            if not model_path:
+                return {"ok": False, "error": f"实体 {eid} 不是模型（无 model 字段）"}
+            sc = ent.get("scale", [1.0, 1.0, 1.0])
+            scale = float(sc[1]) if isinstance(sc, list) else float(sc)
+            base_pos = [float(ent.get("position", [0, 0, 0])[i]) for i in range(3)]
+        else:
+            key = args.get("model", "")
+            model_path = MODELS.get(key, key)
+            scale = float(args.get("scale", 1.0))
+            base_pos = [0.0, 0.0, 0.0]
+        path = ROOT / model_path
+        if not path.exists():
+            return {"ok": False, "error": f"模型不存在: {path}"}
+        try:
+            info = describe_asset(path)
+        except Exception as exc:
+            return {"ok": False, "error": f"解析资产失败: {exc}"}
+        bmin = info["bbox_min"]
+        bmax = info["bbox_max"]
+        h_world = (bmax[1] - bmin[1]) * scale
+        r_world = max(bmax[0] - bmin[0], bmax[2] - bmin[2]) * 0.5 * scale
+        cy = base_pos[1] + (bmin[1] + bmax[1]) * 0.5 * scale
+        if h_world <= 1e-6:
+            return {"ok": False, "error": "模型高度为 0，无法取景"}
+        fill = max(0.2, min(0.95, float(args.get("fill", 0.8))))
+        fov = max(15.0, min(100.0, float(args.get("fov", 45.0))))
+        # 垂直方向：物体视角 = 2*atan(H/2d)，占 fov 的 fill 比例
+        d_height = h_world / (2.0 * math.tan(math.radians(fov) * fill / 2.0))
+        # 水平方向（16:9 宽高比）：水平 fov = 2*atan(tan(vfov/2)*aspect)
+        aspect = 16.0 / 9.0
+        hfov = 2.0 * math.atan(math.tan(math.radians(fov) / 2.0) * aspect)
+        d_width = r_world / (math.tan(hfov * fill / 2.0)) if r_world > 1e-6 else 0.0
+        distance = max(d_height, d_width, 1.0) * 1.05  # 5% 余量防裁切
+        # 俯仰 10° 左右给点立体感：height = distance * sin(pitch)
+        pitch = math.radians(10.0)
+        height = distance * math.sin(pitch)
+        patch = {
+            "camera.distance": round(distance, 3),
+            "camera.height": round(height, 3),
+            "camera.target_y": round(cy, 3),
+            "camera.fov": round(fov, 2),
+        }
+        result = {"ok": True, "entity_id": eid, "model": model_path,
+                  "world_size": [round((bmax[i] - bmin[i]) * scale, 3) for i in range(3)],
+                  "world_center_y": round(cy, 3), "patch": patch}
+        if args.get("apply"):
+            if not _current:
+                return {"ok": False, "error": "当前没有场景，先 new_scene"}
+            for k, v in patch.items():
+                try:
+                    set_field(_current, k, v)
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+            result["applied"] = True
+        else:
+            result["next"] = "patch_scene(set=<patch>) 应用，或 frame_subject(..., apply=true) 一步到位"
+        return result
 
     if name == "fog_presets":
         return {"ok": True, "presets": [

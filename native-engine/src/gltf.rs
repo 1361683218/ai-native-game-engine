@@ -2,6 +2,11 @@
 //! 支持节点层级 + 多 mesh + 多 primitive + 逐 primitive 材质（Sponza / VirtualCity 级别），
 //! 同时保留单 mesh 模型的兼容视图（Model.vertices / indices）。
 //!
+//! 同时支持 .gltf（JSON + 外部 .bin/贴图）与 .glb（二进制容器）：
+//! GLB 的 JSON chunk 走同一套解析逻辑，BIN chunk 作为 buffers[0]，
+//! 内嵌贴图（images[].bufferView + mimeType）抽成内存字节交给渲染器直建纹理，
+//! 不落地临时文件。
+//!
 //! 关键设计：每个 glTF primitive 输出一个 SubMesh，渲染器各分配一个 draw + uniform slot。
 
 use crate::geometry::Vertex;
@@ -17,6 +22,11 @@ pub struct ModelMaterial {
     pub normal_texture: Option<String>,
     pub ao_texture: Option<String>,
     pub emissive_texture: Option<String>,
+    // GLB 内嵌贴图：从 bufferView 抽出的原始 JPEG/PNG 字节（含 mime 头信息用于解码）。
+    // 渲染器优先用这些字节建 wgpu 纹理；.gltf 外部贴图走上面的 uri 路径。
+    pub base_color_bytes: Option<Vec<u8>>,
+    pub metallic_roughness_bytes: Option<Vec<u8>>,
+    pub normal_bytes: Option<Vec<u8>>,
     pub base_color_factor: [f32; 4],
     pub metallic_factor: f32,
     pub roughness_factor: f32,
@@ -28,6 +38,7 @@ impl Default for ModelMaterial {
         Self {
             base_color_texture: None, metallic_roughness_texture: None,
             normal_texture: None, ao_texture: None, emissive_texture: None,
+            base_color_bytes: None, metallic_roughness_bytes: None, normal_bytes: None,
             base_color_factor: [1.0; 4], metallic_factor: 0.0, roughness_factor: 0.5,
             has_uv: false,
         }
@@ -112,20 +123,89 @@ pub struct Model {
     pub is_skinned: bool,
 }
 
-/// 从 .gltf 文件加载模型（同目录找 .bin 和图片）
+/// GLB 容器：magic(4) + version(4) + total_len(4)，随后若干 chunk(len + type + payload)
+fn parse_glb(raw: &[u8]) -> Result<(Value, Vec<u8>), String> {
+    if raw.len() < 20 || &raw[..4] != b"glTF" {
+        return Err("不是 GLB：缺少 glTF magic".to_string());
+    }
+    let version = u32::from_le_bytes(raw[4..8].try_into().unwrap());
+    if version != 2 {
+        return Err(format!("只支持 glTF 2.0 的 GLB，实际 version={version}"));
+    }
+    let declared = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
+    if declared != raw.len() {
+        return Err(format!("GLB 长度不符：声明 {declared}，实际 {}", raw.len()));
+    }
+    let mut json: Option<Value> = None;
+    let mut binary: Option<Vec<u8>> = None;
+    let mut off = 12usize;
+    while off + 8 <= raw.len() {
+        let size = u32::from_le_bytes(raw[off..off + 4].try_into().unwrap()) as usize;
+        let ctype = &raw[off + 4..off + 8];
+        let payload = raw.get(off + 8..off + 8 + size)
+            .ok_or_else(|| format!("GLB chunk 截断：offset={off} size={size}"))?;
+        if ctype == b"JSON" {
+            json = Some(serde_json::from_slice(payload)
+                .map_err(|e| format!("解析 GLB JSON chunk 失败: {e}"))?);
+        } else if ctype == b"BIN\x00" {
+            binary = Some(payload.to_vec());
+        }
+        off += 8 + size;
+    }
+    let root = json.ok_or("GLB 缺少 JSON chunk")?;
+    let bin = binary.unwrap_or_default();
+    Ok((root, bin))
+}
+
+/// 从 image 对象取贴图来源：返回 (uri, 内嵌字节)。
+/// .gltf 用 uri 指向同目录文件；GLB 内嵌图片用 bufferView + mimeType。
+fn image_source(image: &Value, views: &[Value], buffers: &[Vec<u8>]) -> (Option<String>, Option<Vec<u8>>) {
+    if let Some(uri) = image.get("uri").and_then(Value::as_str) {
+        return (Some(uri.to_string()), None);
+    }
+    let idx = match image.get("bufferView").and_then(Value::as_u64) {
+        Some(i) => i as usize,
+        None => return (None, None),
+    };
+    let Some(view) = views.get(idx) else { return (None, None) };
+    let start = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let len = view.get("byteLength").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let buffer_idx = view.get("buffer").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let Some(data) = buffers.get(buffer_idx) else { return (None, None) };
+    let Some(bytes) = data.get(start..start + len) else { return (None, None) };
+    (None, Some(bytes.to_vec()))
+}
+
+/// 从 .gltf（JSON + 外部资源）或 .glb（二进制容器）加载模型
 pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
-    let text = std::fs::read_to_string(gltf_path)
-        .map_err(|e| format!("读取 glTF 失败 {}: {}", gltf_path.display(), e))?;
-    let root: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("解析 glTF JSON 失败: {}", e))?;
+    let raw = std::fs::read(gltf_path)
+        .map_err(|e| format!("读取模型失败 {}: {}", gltf_path.display(), e))?;
+    let is_glb = raw.starts_with(b"glTF");
+    let (root, glb_bin): (Value, Option<Vec<u8>>) = if is_glb {
+        let (r, b) = parse_glb(&raw)?;
+        (r, Some(b))
+    } else {
+        let text = String::from_utf8(raw)
+            .map_err(|e| format!("glTF 不是合法 UTF-8: {e}"))?;
+        (serde_json::from_str(&text)
+            .map_err(|e| format!("解析 glTF JSON 失败: {e}"))?, None)
+    };
     let base = gltf_path.parent().unwrap_or(Path::new("."));
 
-    // 1. 所有 buffer（大场景会有多个 .bin）
+    // 1. 所有 buffer：GLB 的 BIN chunk 作为 buffers[0]（.gltf 走 uri 读外部文件）
     let empty: Vec<Value> = Vec::new();
     let mut buffers: Vec<Vec<u8>> = Vec::new();
-    for b in root.get("buffers").and_then(Value::as_array).unwrap_or(&empty) {
+    for (i, b) in root.get("buffers").and_then(Value::as_array).unwrap_or(&empty).iter().enumerate() {
         let uri = b.get("uri").and_then(Value::as_str).unwrap_or("");
-        let data = if let Some(encoded) = uri.strip_prefix("data:application/octet-stream;base64,") {
+        let data = if let Some(bin) = &glb_bin {
+            if i == 0 { bin.clone() }
+            else if let Some(encoded) = uri.strip_prefix("data:application/octet-stream;base64,") {
+                decode_base64(encoded)?
+            } else {
+                std::fs::read(base.join(uri))
+                    .map_err(|e| format!("读取 bin 失败 {}: {}", uri, e))?
+            }
+        } else if let Some(encoded) = uri.strip_prefix("data:application/octet-stream;base64,") {
             decode_base64(encoded)?
         } else {
             std::fs::read(base.join(uri))
@@ -142,24 +222,40 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
     let images = root.get("images").and_then(Value::as_array);
     let textures = root.get("textures").and_then(Value::as_array);
 
-    // 2. 材质表（含纹理 URI）
+    // 2. 材质表：纹理既可能是 uri（外部文件），也可能是 GLB 内嵌 bufferView
     let materials: Vec<ModelMaterial> = root.get("materials").and_then(Value::as_array)
         .map(|arr| arr.iter().map(|m| {
             let pbr = m.get("pbrMetallicRoughness");
             let mut mm = parse_material(m);
-            let texture_uri = |slot: &str| -> Option<String> {
-                let tex = pbr.and_then(|p| p.get(slot)).and_then(Value::as_object)
-                    .or_else(|| m.get(slot).and_then(Value::as_object))?;
-                let tex_i = tex.get("index").and_then(Value::as_u64)? as usize;
-                let texture = textures?.get(tex_i)?;
-                let img_i = texture.get("source").and_then(Value::as_u64)? as usize;
-                images?.get(img_i)?.get("uri").and_then(Value::as_str).map(str::to_string)
+            let texture_source = |slot: &str| -> (Option<String>, Option<Vec<u8>>) {
+                let tex = match pbr.and_then(|p| p.get(slot)).and_then(Value::as_object)
+                    .or_else(|| m.get(slot).and_then(Value::as_object)) {
+                    Some(t) => t,
+                    None => return (None, None),
+                };
+                let tex_i = match tex.get("index").and_then(Value::as_u64) {
+                    Some(i) => i as usize,
+                    None => return (None, None),
+                };
+                let Some(texture) = textures.and_then(|t| t.get(tex_i)) else { return (None, None) };
+                let img_i = match texture.get("source").and_then(Value::as_u64) {
+                    Some(i) => i as usize,
+                    None => return (None, None),
+                };
+                let Some(image) = images.and_then(|im| im.get(img_i)) else { return (None, None) };
+                image_source(image, views, &buffers)
             };
-            mm.base_color_texture = texture_uri("baseColorTexture");
-            mm.metallic_roughness_texture = texture_uri("metallicRoughnessTexture");
-            mm.normal_texture = texture_uri("normalTexture");
-            mm.ao_texture = texture_uri("occlusionTexture");
-            mm.emissive_texture = texture_uri("emissiveTexture");
+            let (uri, bytes) = texture_source("baseColorTexture");
+            mm.base_color_texture = uri;
+            mm.base_color_bytes = bytes;
+            let (uri, bytes) = texture_source("metallicRoughnessTexture");
+            mm.metallic_roughness_texture = uri;
+            mm.metallic_roughness_bytes = bytes;
+            let (uri, bytes) = texture_source("normalTexture");
+            mm.normal_texture = uri;
+            mm.normal_bytes = bytes;
+            mm.ao_texture = texture_source("occlusionTexture").0;
+            mm.emissive_texture = texture_source("emissiveTexture").0;
             mm
         }).collect())
         .unwrap_or_default();
@@ -329,6 +425,7 @@ fn parse_material(m: &Value) -> ModelMaterial {
     ModelMaterial {
         base_color_texture: None, metallic_roughness_texture: None,
         normal_texture: None, ao_texture: None, emissive_texture: None,
+        base_color_bytes: None, metallic_roughness_bytes: None, normal_bytes: None,
         base_color_factor: base_factor,
         metallic_factor: pbr.and_then(|p| p.get("metallicFactor")).and_then(Value::as_f64).unwrap_or(1.0) as f32,
         roughness_factor: pbr.and_then(|p| p.get("roughnessFactor")).and_then(Value::as_f64).unwrap_or(1.0) as f32,
@@ -762,5 +859,54 @@ mod tests {
         let uv = model.vertices[0].uv;
         assert!(uv[0].is_finite() && uv[1].is_finite());
         assert!((uv[0] - 0.7047).abs() < 0.01, "第一个 UV.u 应与 bin 原始数据一致");
+    }
+
+    #[test]
+    fn parses_glb_with_embedded_textures() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/models/EiffelTower/eiffel-light.glb");
+        if !path.exists() { return; }
+        let model = load_model(&path).expect("解析 GLB 失败");
+        assert_eq!(model.submeshes.len(), 4, "铁塔应有 4 个 primitive");
+        let tris: usize = model.submeshes.iter().map(|s| s.indices.len() / 3).sum();
+        assert_eq!(tris, 19251, "三角形数应与 GLB 一致");
+        // 关键：贴图必须从 BIN chunk 的 bufferView 抽成内存字节，而不是 uri
+        let base = model.submeshes[0].material.base_color_bytes.as_ref()
+            .expect("GLB baseColor 应内嵌在内存中");
+        assert!(base.starts_with(&[0xFF, 0xD8]), "内嵌贴图应是 JPEG（FF D8 头）");
+        assert!(base.len() > 10_000, "内嵌贴图不应是空壳");
+        assert!(model.submeshes[0].material.base_color_texture.is_none(),
+            "GLB 内嵌贴图不应伪造 uri");
+    }
+
+    #[test]
+    fn glb_roundtrip_matches_extracted_gltf() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/models/EiffelTower");
+        let (glb, gltf) = (dir.join("eiffel-light.glb"), dir.join("EiffelTower.gltf"));
+        if !glb.exists() || !gltf.exists() { return; }
+        let a = load_model(&glb).expect("GLB 解析失败");
+        let b = load_model(&gltf).expect("拆包 glTF 解析失败");
+        assert_eq!(a.submeshes.len(), b.submeshes.len());
+        for (sa, sb) in a.submeshes.iter().zip(b.submeshes.iter()) {
+            assert_eq!(sa.indices.len(), sb.indices.len());
+            assert_eq!(sa.vertices.len(), sb.vertices.len());
+            assert_eq!(sa.vertices[0].position, sb.vertices[0].position,
+                "GLB 与拆包 glTF 的顶点应逐字节一致");
+        }
+        // 内嵌字节应与拆包导出的 jpg 一致
+        assert_eq!(a.submeshes[0].material.base_color_bytes.as_ref().unwrap().len(),
+            std::fs::read(dir.join("texture-0.jpg")).unwrap().len());
+    }
+
+    #[test]
+    fn rejects_malformed_glb() {
+        let cases: Vec<Vec<u8>> = vec![
+            b"not a glb at all".to_vec(),
+            { let mut v = b"glTF".to_vec(); v.extend_from_slice(&1u32.to_le_bytes()); v.extend_from_slice(&20u32.to_le_bytes()); v.extend_from_slice(&[0; 12]); v },
+            { let mut v = b"glTF".to_vec(); v.extend_from_slice(&2u32.to_le_bytes()); v.extend_from_slice(&999u32.to_le_bytes()); v.extend_from_slice(&[0; 12]); v },
+        ];
+        for raw in cases {
+            assert!(parse_glb(&raw).is_err(), "畸形 GLB 应被拒绝");
+        }
     }
 }

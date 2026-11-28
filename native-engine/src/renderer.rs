@@ -210,6 +210,29 @@ struct AnimState {
     last_time: f32,
 }
 
+/// 从内存字节加载为 wgpu 纹理（GLB 内嵌贴图走这里，不落地临时文件）
+fn load_texture_bytes(device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8], label: &str) -> Result<wgpu::Texture, String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("解码内嵌纹理 {} 失败: {}", label, e))?
+        .to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &img,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    Ok(texture)
+}
+
 /// 从图片文件加载为 wgpu 纹理（sRGB 色彩空间）
 fn load_texture(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, label: &str) -> Result<wgpu::Texture, String> {
     let img = image::open(path)
@@ -1736,17 +1759,21 @@ impl Renderer {
                     .map(|p| Path::new(p).parent().unwrap_or(Path::new(".")).to_path_buf());
                 let mut textures: Vec<wgpu::Texture> = Vec::new();
                 let (base_view, mr_view, nrm_view) = if let (Some(m), Some(dir)) = (&mat, &model_dir) {
-                    let mut load = |name: &Option<String>, label: &str| -> wgpu::TextureView {
-                        if let Some(fname) = name {
-                            match load_texture(&device, &queue, &dir.join(fname), label) {
-                                Ok(t) => { let view = t.create_view(&wgpu::TextureViewDescriptor::default()); textures.push(t); view }
-                                Err(err) => { eprintln!("纹理加载失败 {}: {}", fname, err); dummy_view.clone() }
-                            }
-                        } else { dummy_view.clone() }
+                    // 内嵌字节（GLB）优先；uri（.gltf 外部贴图）兜底
+                    let mut load = |name: &Option<String>, bytes: &Option<Vec<u8>>, label: &str| -> wgpu::TextureView {
+                        let result = if let Some(data) = bytes {
+                            load_texture_bytes(&device, &queue, data, label)
+                        } else if let Some(fname) = name {
+                            load_texture(&device, &queue, &dir.join(fname), label)
+                        } else { return dummy_view.clone() };
+                        match result {
+                            Ok(t) => { let view = t.create_view(&wgpu::TextureViewDescriptor::default()); textures.push(t); view }
+                            Err(err) => { eprintln!("纹理加载失败 {}: {}", label, err); dummy_view.clone() }
+                        }
                     };
-                    (load(&m.base_color_texture, "BaseColor"),
-                     load(&m.metallic_roughness_texture, "MetalRough"),
-                     load(&m.normal_texture, "Normal"))
+                    (load(&m.base_color_texture, &m.base_color_bytes, "BaseColor"),
+                     load(&m.metallic_roughness_texture, &m.metallic_roughness_bytes, "MetalRough"),
+                     load(&m.normal_texture, &m.normal_bytes, "Normal"))
                 } else if let Some(tex_path) = &e.texture {
                     // 程序化几何外部贴图（如城堡地面铺石砖），路径相对项目根
                     match load_texture(&device, &queue, Path::new(tex_path), "EntityTexture") {
@@ -1762,7 +1789,8 @@ impl Renderer {
                     }
                 } else { (dummy_view.clone(), dummy_view.clone(), dummy_view.clone()) };
                 let use_tex = e.texture.is_some()
-                    || mat.as_ref().map(|m| m.base_color_texture.is_some()).unwrap_or(false);
+                    || mat.as_ref().map(|m| m.base_color_texture.is_some()
+                        || m.base_color_bytes.is_some()).unwrap_or(false);
 
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("PBR BG"), layout: &pbr_bgl,

@@ -46,7 +46,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 26)
+        self.assertEqual(len(tools), 28)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -183,6 +183,48 @@ class TestTools(unittest.TestCase):
         self.assertTrue(ent["model"].endswith("EiffelTower.gltf"))
         self.assertEqual(ent["scale"], [0.1, 0.1, 0.1])
         self.assertTrue((ROOT / ent["model"]).with_suffix(".bin").exists(), "拆包后的 bin 必须存在")
+
+    def test_asset_info_drives_scale(self):
+        """AI 查陌生资产尺寸 → 自己算缩放 → add_model，不靠人肉常量。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "asset_info", {"path": "assets/models/EiffelTower/eiffel-light.glb",
+                                  "target_height": 33.0}),
+            req(2, "asset_info", {"path": "eiffel-tower", "target_height": 33.0}),
+            req(3, "add_model", {"id": "glb-tower",
+                                 "model": "assets/models/EiffelTower/eiffel-light.glb",
+                                 "scale": [0.1, 0.1, 0.1]}),
+            req(4, "asset_info", {"path": "assets/models/Nope.glb"}),
+        ])]
+        self.assertTrue(results[0]["ok"])
+        self.assertEqual(results[0]["format"], "glb")
+        self.assertAlmostEqual(results[0]["height"], 329.5284, places=3)
+        self.assertEqual(results[0]["triangles"], 19251)
+        self.assertEqual(results[0]["embedded_images"], 2)
+        self.assertAlmostEqual(results[0]["suggested_scale"], 0.100143, places=5)
+        self.assertTrue(results[1]["ok"])
+        self.assertEqual(results[1]["registered_name"], "eiffel-tower")
+        self.assertTrue(results[2]["ok"], "add_model 应接受 .glb 路径")
+        self.assertFalse(results[3]["ok"], "不存在的资产应被拒绝")
+
+    def test_frame_subject_from_bbox(self):
+        """AI 按包围盒自动取景：33 单位高的塔应算出约 50 距离的相机。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "frame-flow"}),
+            req(2, "add_model", {"id": "tower", "model": "eiffel-tower"}),
+            req(3, "frame_subject", {"entity_id": "tower", "fill": 0.85}),
+            req(4, "frame_subject", {"entity_id": "tower", "fill": 0.85, "apply": True}),
+            req(5, "scene_state"),
+            req(6, "frame_subject", {"entity_id": "ghost"}),
+        ])]
+        self.assertTrue(results[2]["ok"])
+        self.assertAlmostEqual(results[2]["world_size"][1], 33.0, delta=0.1)
+        patch = results[2]["patch"]
+        self.assertAlmostEqual(patch["camera.target_y"], 16.5, places=1)
+        self.assertTrue(45 < patch["camera.distance"] < 60, "33 单位高 subjects 应退到约 50")
+        self.assertTrue(results[3]["applied"], "apply=true 应写入场景")
+        cam = results[4]["scene"]["camera"]
+        self.assertAlmostEqual(cam["distance"], patch["camera.distance"], places=2)
+        self.assertFalse(results[5]["ok"], "不存在的实体应被拒绝")
 
     def test_add_light(self):
         results = [tool_result(r) for r in run_requests([
