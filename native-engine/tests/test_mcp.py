@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 37)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -283,6 +283,55 @@ class TestTools(unittest.TestCase):
         self.assertTrue(results[4]["healthy"])
         self.assertGreaterEqual(results[4]["tool_count"], 31)
 
+    def test_render_video_gate_and_quality_probe(self):
+        """出片工具：无轨道拒绝 → 有轨道自动修裁切 → 抽帧查成品。"""
+        def req(i, n, a=None):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"name": n, "arguments": a or {}}}
+
+        # 没有 camera.path 必须拒绝，不能让 AI 以为出片成功
+        no_path = run_requests([
+            req(1, "new_scene", {"name": "no-path"}),
+            req(2, "render_video", {"name": "no-path"}),
+        ])
+        np = json.loads(no_path[1]["result"]["content"][0]["text"])
+        self.assertFalse(np["ok"])
+        self.assertIn("apply_camera_path", np["next"])
+
+        out = run_requests([
+            req(1, "new_scene", {"name": "video-gate", "preset": "night"}),
+            req(2, "add_model", {"id": "tw", "model": "eiffel-tower"}),
+            req(3, "apply_camera_path", {"name": "arc_reveal"}),
+            req(4, "render_video", {"name": "video-gate", "frames": 12, "fps": 12}),
+        ])
+        r = json.loads(out[3]["result"]["content"][0]["text"])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["video_check"]["before"], 1.0, "arc_reveal 默认会裁切，应触发门禁")
+        self.assertEqual(r["video_check"]["bad_ratio"], 0.0, "自动修后应清零")
+        self.assertEqual(len(r["frame_check"]), 3, "首/中/尾三帧都要查")
+        self.assertTrue(all("error" not in p for p in r["frame_check"]),
+                        "pipe 抽帧不应静默失败")
+        self.assertEqual(r["verdict"], "pass")
+        self.assertTrue(Path(ROOT / r["mp4"]).exists())
+
+    def test_produce_video_delivery(self):
+        """produce(deliver=video)：12 步从意图到 MP4。"""
+        def req(i, n, a=None):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"name": n, "arguments": a or {}}}
+        out = run_requests([
+            req(1, "produce", {"name": "test-produce-video", "subject": "eiffel-tower",
+                               "preset": "night", "target_height": 33,
+                               "camera_path": "arc_reveal", "deliver": "video",
+                               "frames": 12, "fps": 12, "include_image": False}),
+        ])
+        r = json.loads(out[0]["result"]["content"][0]["text"])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["steps_done"], 12)
+        self.assertTrue(any(s["step"] == "出片" and s["ok"] for s in r["trace"]))
+        self.assertTrue(r["video"]["mp4"].endswith(".mp4"))
+        self.assertEqual(r["verdict"], "pass")
+
     def test_produce_orchestrates_and_locates_failure(self):
         """任务级编排：11 步全通 + 失败时精确定位到哪一步。"""
         def req(i, n, a):
@@ -318,7 +367,7 @@ class TestTools(unittest.TestCase):
         """能力声明必须跟上工具实现——否则 AI 看不见刚加的能力。"""
         from mcp_server import WORKFLOW, TOOL_GROUPS
         wf = " ".join(WORKFLOW)
-        for tool in ("produce", "verify_video", "save_scene", "load_scene", "engine_health"):
+        for tool in ("produce", "render_video", "verify_video", "save_scene", "load_scene", "engine_health"):
             self.assertIn(tool, wf, f"WORKFLOW 漏了 {tool}，AI 不会主动用")
         grouped = {n for v in TOOL_GROUPS.values() for n in v}
         import mcp_server as m

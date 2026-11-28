@@ -39,9 +39,10 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(init.protocol_version, "2024-11-05")
 
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 36)
+                    self.assertGreaterEqual(len(tools.tools), 37)
                     tool_names = {t.name for t in tools.tools}
                     self.assertIn("produce", tool_names, "任务级编排工具必须暴露给真实客户端")
+                    self.assertIn("render_video", tool_names, "出片工具必须暴露给真实客户端")
                     for t in tools.tools:
                         self.assertTrue(hasattr(t, "input_schema"),
                                         f"{t.name} 缺少 inputSchema，官方客户端会拒绝连接")

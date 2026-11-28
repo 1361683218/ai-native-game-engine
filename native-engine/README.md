@@ -340,6 +340,13 @@ cargo test                                     # 4 项相机交互单测
 - **踩到的坑**：`render` 的 `diagnosis` 是 list、`suggestions` 是平级字段，按嵌套 dict 解析会直接崩 server；镂空铁塔被像素统计误报"主体不显著"，照着推近相机反而造成裁切——`produce` 把这类软诊断保留在 trace 但不定 verdict。
 - 工具数 35 → 36；Python 78 → 80；Rust 20/20、零警告。真实 MCP 客户端已验 `produce` 全链路。
 
+**v13：出片能力接进 AI 工具层**。发现一处能力断裂：`verify_video` 的提示让 AI "render_video 出片"，但**根本没有 `render_video` 工具**——AI 只能让用户去敲命令行。跟 v12 的"能力存在但 AI 看不见"同类。
+
+- **`render_video` 工具**：AI 出片的唯一入口。出片前自动 `verify_video` 验裁切（可自动修，未清干净就拒绝渲染 1 分钟再发现）；出片后抽首/中/尾帧查黑帧与亮度，返回 MP4 路径 / 体积 / 时长 / 质量结论。实测 `arc_reveal` 裁切 `1.0→0.0` 自动修，三帧亮度 166/167/166，`pass`。
+- **`produce(deliver=video)`**：12 步从意图到 MP4——建场景→查尺寸→加载→取景→装运镜→验裁切→自动修→复验→校验→渲染→出片→存档。裁切只在第 6 步验一次，出片阶段不重复验，只查成品。
+- **踩到的坑**：① 沙箱里 ffmpeg 写 `/var/folders` 临时目录会 rc=0 但文件不存在 → 改用 `image2pipe` 从 stdout 读 PNG；② 末帧取 `duration*0.92` 会在短视频里越过末帧导致抽不到图 → clamp 到倒数第二帧时间戳；③ 抽帧失败必须判 `unverified`，不能静默算 pass；④ `verify_video` 的 next 和 cinematic_video prompt 里残留"让用户跑 render_video.py"，一并改成工具调用。
+- 工具数 36 → 37；Python 80 → 82；Rust 20/20、零警告。WORKFLOW / TOOL_GROUPS / 真实客户端测试同步。
+
 ---
 
 ## 诚实状态

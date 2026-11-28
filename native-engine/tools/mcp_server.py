@@ -77,7 +77,8 @@ WORKFLOW = [
     "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
     "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
     "6) validate → render 看画面；诊断的 suggested_patch 可直接喂 patch_scene",
-    "7) save_scene 留档 → launch_window 预览 / package 交付",
+    "7) 交付：produce(deliver='video') 或 render_video(name) 出 MP4（出片自带裁切门禁+黑帧抽查）；"
+    "save_scene 留档 → package 交付",
     "出错先 engine_health 自查（最常见：改了 Rust 没 cargo build --release）；undo 回退上一步",
 ]
 
@@ -90,8 +91,8 @@ TOOL_GROUPS = {
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
              "particle_presets", "apply_particle_preset", "add_particles"],
     "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
-    "delivery": ["validate", "render", "save_scene", "load_scene", "list_scenes",
-                 "scene_state", "launch_window", "package"],
+    "delivery": ["validate", "render", "render_video", "save_scene", "load_scene",
+                 "list_scenes", "scene_state", "launch_window", "package"],
 }
 
 
@@ -198,10 +199,30 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
 # ---------- 工具 schema ----------
 TOOLS = [
     {
+        "name": "render_video",
+        "description": ("把当前场景的 camera.path 渲染成 MP4 演示视频。出片前自动验运镜裁切（可一键修），"
+                        "出片后抽首/中/尾帧查黑帧与亮度，返回质量结论和文件路径。"
+                        "这是 AI 出片的唯一入口——不用再让用户去敲命令行。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "输出名，MP4 写到 output/<name>.mp4"},
+                "frames": {"type": "integer", "description": "帧数，默认 96（约 1 分钟）"},
+                "fps": {"type": "integer", "description": "帧率，默认 24"},
+                "width": {"type": "integer", "description": "输出宽，默认 960"},
+                "height": {"type": "integer", "description": "输出高，默认 540"},
+                "verify": {"type": "boolean", "description": "出片前验运镜裁切，默认 true"},
+                "auto_fix": {"type": "boolean", "description": "检出裁切时自动修，默认 true"},
+                "quality_check": {"type": "boolean", "description": "出片后抽帧查黑帧，默认 true"},
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "produce",
         "description": ("一句话出片：给定主体模型，自动编排 建场景→查资产尺寸→加载→按包围盒取景→装运镜→"
-                        "裁切验收并自动修→校验→渲染→存档。不用自己记 9 个工具的调用顺序；"
-                        "返回逐步执行轨迹，失败定位到具体步骤。"),
+                        "裁切验收并自动修→校验→渲染→存档；deliver=video 可接着出 MP4。"
+                        "不用自己记 9 个工具的调用顺序；返回逐步执行轨迹，失败定位到具体步骤。"),
         "parameters": {
             "type": "object",
             "properties": {
@@ -215,6 +236,9 @@ TOOLS = [
                 "overwrite": {"type": "boolean", "description": "同名存档是否覆盖，默认 true（便于重跑）"},
                 "include_image": {"type": "boolean", "description": "render 是否返回图片，默认 false 以省上下文"},
                 "time": {"type": "number", "description": "渲染采样时刻，默认 1.0"},
+                "deliver": {"type": "string", "description": "交付形式：image（默认，只出图）或 video（接着出 MP4）"},
+                "frames": {"type": "integer", "description": "deliver=video 时的帧数，默认 96"},
+                "fps": {"type": "integer", "description": "deliver=video 时的帧率，默认 24"},
             },
             "required": ["name", "subject"],
         },
@@ -650,6 +674,111 @@ def _find_bin() -> Path:
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
+    if name == "render_video":
+        import shutil
+        import tempfile
+
+        if not _current:
+            return {"ok": False, "error": "当前没有场景", "next": "先 new_scene 或 load_scene"}
+        cam = _current.get("camera", {})
+        if not cam.get("path"):
+            return {"ok": False, "error": "场景没有 camera.path，无法出片",
+                    "next": "apply_camera_path(name) 装轨道；camera_path_presets() 列可用预设"}
+        script = ROOT / "tools" / "render_video.py"
+        if not RENDER_BIN.exists():
+            return {"ok": False, "error": f"渲染器未编译: {RENDER_BIN}",
+                    "next": "cargo build --release 后重试"}
+        if not shutil.which("ffmpeg"):
+            return {"ok": False, "error": "系统缺 ffmpeg，无法编码 MP4",
+                    "next": "安装 ffmpeg（brew install ffmpeg）后重试"}
+
+        vname = args.get("name", "video")
+        frames = int(args.get("frames", 96))
+        fps = int(args.get("fps", 24))
+        result: dict[str, Any] = {"ok": True, "name": vname, "frames": frames, "fps": fps}
+
+        # 出片门禁：先几何验裁切，避免渲染 1 分钟才发现主体出画
+        if args.get("verify", True):
+            v = handle_tool("verify_video", {"samples": 9})
+            if not v.get("ok"):
+                return {"ok": False, "error": f"出片前验收失败: {v.get('error')}", "next": v.get("next", "")}
+            result["video_check"] = {"verdict": v.get("verdict"), "bad_ratio": v.get("bad_ratio")}
+            if v.get("verdict") == "cropped":
+                if not args.get("auto_fix", True):
+                    return {"ok": False, **result,
+                            "error": f"运镜有 {len(v.get('bad_frames', []))}/9 帧裁切，拒绝出片",
+                            "next": "verify_video(apply_fix=true) 一键修后再 render_video"}
+                handle_tool("verify_video", {"samples": 9, "apply_fix": True})
+                final = handle_tool("verify_video", {"samples": 9})
+                result["video_check"] = {"verdict": final.get("verdict"),
+                                         "bad_ratio": final.get("bad_ratio"),
+                                         "before": result["video_check"]["bad_ratio"], "fixed": True}
+                if final.get("verdict") != "pass":
+                    return {"ok": False, **result, "error": "自动修复后仍有裁切",
+                            "next": "describe_camera_path 看轨道；手动 patch_scene 调整关键帧"}
+
+        project = PROJECTS / vname
+        project.mkdir(parents=True, exist_ok=True)
+        scene_path = project / "video_scene.json"
+        scene_path.write_text(json.dumps(_current, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_path = ROOT / "output" / f"{vname}.mp4"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        cmd = [sys.executable, str(script), str(scene_path), str(out_path),
+               "--frames", str(frames), "--fps", str(fps),
+               "--width", str(args.get("width", 960)), "--height", str(args.get("height", 540))]
+        try:
+            proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                                  timeout=max(180, frames * 3))
+        except subprocess.TimeoutExpired:
+            return {"ok": False, **result, "error": f"出片超时（{frames} 帧）",
+                    "next": "减少 frames（如 48）后重试"}
+        if proc.returncode != 0 or not out_path.exists():
+            return {"ok": False, **result,
+                    "error": f"出片失败: {(proc.stderr or proc.stdout)[-500:]}"}
+
+        duration = frames / fps
+        result.update({"mp4": str(out_path.relative_to(ROOT)),
+                       "size_mb": round(out_path.stat().st_size / (1024 * 1024), 2),
+                       "duration_s": round(duration, 2)})
+
+        # 出片后质量抽查：首/中/尾黑帧。MP4 是最终产物，必须验成品而不是信渲染统计。
+        if args.get("quality_check", True):
+            import io
+            from PIL import Image
+
+            probes = []
+            # 用 image2pipe 从 stdout 读 PNG，不落地临时文件：
+            # 沙箱里 ffmpeg 写 /var/folders 下的临时目录会"成功但文件不存在"。
+            # 末帧取倒数第二帧的时间戳：最后一帧的显示边界上 ffmpeg 可能输出 0 帧。
+            last_t = max(0.0, (frames - 2) / fps)
+            for label, t in (("first", 0.0), ("mid", duration / 2), ("last", last_t)):
+                try:
+                    r = subprocess.run(
+                        ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.3f}",
+                         "-i", str(out_path), "-frames:v", "1", "-f", "image2pipe",
+                         "-vcodec", "png", "-"],
+                        capture_output=True, timeout=30,
+                    )
+                    im = Image.open(io.BytesIO(r.stdout)).convert("RGB")
+                    px = list(im.resize((32, 18)).getdata())
+                    luma = sum(0.2126 * rr + 0.7152 * gg + 0.0722 * bb for rr, gg, bb in px) / len(px)
+                    probes.append({"frame": label, "luma": round(luma, 1), "black": luma < 5})
+                except Exception as exc:
+                    probes.append({"frame": label, "error": str(exc)[:80]})
+            result["frame_check"] = probes
+            if any(p.get("black") for p in probes):
+                result["verdict"] = "black_frame"
+                result["next"] = "有黑帧：检查 light/sky 与相机是否看向场景外"
+            elif any("error" in p for p in probes):
+                result["verdict"] = "unverified"
+                result["next"] = "抽帧失败，无法确认成品质量；检查 ffmpeg 与视频文件"
+            else:
+                result["verdict"] = "pass"
+        if "next" not in result:
+            result["next"] = f"MP4 已生成：output/{vname}.mp4；save_scene 留档可复现"
+        return result
+
     if name == "produce":
         # 任务级编排：把散落的原语串成一条可追溯的流水线。
         # 复用 handle_tool 本身而不是复制逻辑——工具行为只在一处定义。
@@ -741,7 +870,22 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         trace["diagnosis"] = {"problems": rendered.get("diagnosis", []),
                               "suggestions": rendered.get("suggestions", [])}
 
-        # 8) 存档（可选）
+        # 8) 视频交付（可选）：出片前裁切已在第 6 步验过并修好，这里不重复验，只抽帧查成品
+        if args.get("deliver") == "video":
+            if not cam_preset:
+                return {"ok": False, **trace, "trace": steps,
+                        "error": "deliver=video 需要 camera_path（静态相机出不了运镜视频）",
+                        "next": "传 camera_path='arc_reveal' 等预设，或先 apply_camera_path"}
+            video = run("出片", "render_video", {
+                "name": sname, "frames": int(args.get("frames", 96)),
+                "fps": int(args.get("fps", 24)), "verify": False,
+            })
+            if video is None:
+                return {"ok": False, **trace, "trace": steps}
+            trace["video"] = {"mp4": video.get("mp4"), "size_mb": video.get("size_mb"),
+                              "verdict": video.get("verdict"), "frame_check": video.get("frame_check")}
+
+        # 9) 存档（可选）
         if want_save:
             saved = run("存档", "save_scene", {"name": sname, "overwrite": args.get("overwrite", True)})
             if saved is None:
@@ -755,13 +899,17 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         hard = [p for p in problems if p not in soft]
         if soft:
             trace["diagnosis_note"] = "主体不显著属像素统计软诊断，已由几何取景覆盖，勿据此推近相机"
+        vid = trace.get("video") or {}
         verdict = ("needs_attention" if hard
-                   or (trace.get("video_check") or {}).get("bad_ratio", 0) > 0 else "pass")
+                   or (trace.get("video_check") or {}).get("bad_ratio", 0) > 0
+                   or (vid.get("verdict") not in (None, "pass")) else "pass")
+        next_step = ("按 diagnosis.suggestions 微调后重跑 produce，或 patch_scene 手动改"
+                     if verdict != "pass" else
+                     f"MP4 已生成：{vid['mp4']}" if vid.get("mp4") else
+                     "launch_window 预览 / package 交付；undo 可回退整条流水线")
         return {
             "ok": True, "verdict": verdict, "name": sname, "subject": subject,
-            "steps_done": len(steps), **trace, "trace": steps,
-            "next": ("按 diagnosis.suggestions 微调后重跑 produce，或 patch_scene 手动改"
-                     if verdict != "pass" else "launch_window 预览 / package 交付；undo 可回退整条流水线"),
+            "steps_done": len(steps), **trace, "trace": steps, "next": next_step,
         }
 
     if name == "verify_video":
@@ -863,7 +1011,7 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             result["next"] = ("已应用修复 patch，重新 verify_video 确认" if args.get("apply_fix")
                               else f"patch_scene(set={fix_patch}) 推远相机，或 verify_video(apply_fix=true) 一键修")
         else:
-            result["next"] = "运镜全程主体完整入画，可以 render_video 出片"
+            result["next"] = "运镜全程主体完整入画，可以 render_video(name) 出 MP4"
 
         # 可选：首/中/尾真实渲染查黑帧
         if args.get("render_check"):
@@ -1755,7 +1903,7 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
                 "慢速运镜不必开（速度 <1px 时 shader 自动直通）\n"
                 "4) render(time=0)、render(time=duration/2)、render(time=duration) 抽查首中尾三帧；"
                 "不满意就 undo 换预设\n"
-                "5) 用 tools/render_video.py 直接渲染场景自带的 camera.path → MP4；"
+                "5) 用 render_video(name) 工具出片（自带裁切门禁+黑帧抽查），不要让用户敲命令行；"
                 "也可打开 tools/camera_editor.html 人工拖动关键帧后导出 JSON"
             )
         elif name == "iterate_scene":
