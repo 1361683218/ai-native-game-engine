@@ -46,7 +46,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 30)
+        self.assertEqual(len(tools), 31)
         for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
@@ -265,6 +265,36 @@ class TestTools(unittest.TestCase):
         self.assertAlmostEqual(cam["distance"], patch["camera.distance"], places=2)
         self.assertFalse(results[5]["ok"], "不存在的实体应被拒绝")
 
+    def test_ai_first_error_guidance(self):
+        """AI-first：失败必须给 next 建议，坏模型路径入口就拒绝。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "new_scene", {"name": "err-guide"}),
+            req(2, "add_model", {"id": "x", "model": "does-not-exist.glb"}),
+            req(3, "patch_scene", {"add_entities": [{"id": "y", "model": "no.glb"}]}),
+            req(4, "scene_state"),
+            req(5, "engine_health"),
+        ])]
+        for idx in (1, 2):
+            self.assertFalse(results[idx]["ok"])
+            self.assertIn("next", results[idx], "错误必须带可执行下一步")
+            self.assertIn("asset_info", results[idx]["next"])
+        self.assertEqual(len(results[3]["scene"]["entities"]), 1, "失败 patch 不能污染场景")
+        self.assertTrue(results[4]["healthy"])
+        self.assertGreaterEqual(results[4]["tool_count"], 31)
+
+    def test_brief_capabilities_saves_context(self):
+        """brief 能力集应显著小于全量，省 AI 上下文。"""
+        results = [tool_result(r) for r in run_requests([
+            req(1, "list_capabilities", {"brief": True}),
+            req(2, "list_capabilities", {}),
+        ])]
+        import json as _json
+        brief = len(_json.dumps(results[0], ensure_ascii=False))
+        full = len(_json.dumps(results[1], ensure_ascii=False))
+        self.assertLess(brief, full * 0.5, f"brief={brief} 应远小于 full={full}")
+        self.assertIn("scene_fields", results[1])
+        self.assertNotIn("scene_fields", results[0])
+
     def test_add_light(self):
         results = [tool_result(r) for r in run_requests([
             req(1, "new_scene", {"name": "light-flow"}),
@@ -329,6 +359,11 @@ class TestRenderClosedLoop(unittest.TestCase):
         img = content[1]
         self.assertEqual(img["type"], "image")
         self.assertEqual(img["mimeType"], "image/png")
+        # AI-first：图片绝不能污染文本 content（否则每帧吞几十万字符，视觉 token 按文本计费）
+        self.assertLess(len(content[0]["text"]), 5000,
+                        "render 的 text content 不应塞入 base64 图片")
+        self.assertNotIn("base64", content[0]["text"])
+        self.assertGreater(len(img["data"]), 10000, "图片数据应在独立 image part 里")
         data = base64.b64decode(img["data"])
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", "应是合法 PNG")
         self.assertGreater(len(data), 10000, "图片内容不应为空")

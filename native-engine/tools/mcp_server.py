@@ -182,9 +182,16 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
 # ---------- 工具 schema ----------
 TOOLS = [
     {
-        "name": "list_capabilities",
-        "description": "列出引擎能力：形状、场景参数、视觉预设、模型、实体上限，以及推荐工作流和相机配方。建场景前先看。",
+        "name": "engine_health",
+        "description": "AI 自检引擎状态：release 二进制是否编译、知识库资产是否齐全、工具是否可调用。渲染失败/模型加载异常时先跑这个，别瞎猜。",
         "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_capabilities",
+        "description": "列出引擎能力：形状、场景参数、视觉预设、模型、实体上限，以及推荐工作流和相机配方。建场景前先看。brief=true 只给最小可用集省上下文。",
+        "parameters": {"type": "object", "properties": {
+            "brief": {"type": "boolean", "description": "true 只返回高频字段与预设名，省略 1840 字符的完整 scene_fields（默认 false）"},
+        }},
     },
     {
         "name": "new_scene",
@@ -571,7 +578,42 @@ def _find_bin() -> Path:
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
+    if name == "engine_health":
+        debug_bin = ROOT / "target" / "debug" / "native-engine"
+        checks = [
+            {"name": "release_binary", "ok": RENDER_BIN.exists(),
+             "detail": str(RENDER_BIN),
+             "fix": "cargo build --release" if not RENDER_BIN.exists() else None},
+            {"name": "debug_binary", "ok": debug_bin.exists(), "detail": str(debug_bin)},
+            {"name": "registered_models", "ok": len(MODELS) >= 6,
+             "detail": f"{len(MODELS)} 个：{', '.join(MODELS)}",
+             "fix": "检查 assets/models/ 是否完整" if len(MODELS) < 6 else None},
+        ]
+        missing = [n for n, p in MODELS.items() if not (ROOT / p).exists()]
+        checks.append({"name": "model_files", "ok": not missing,
+                       "detail": f"缺失 {missing}" if missing else "全部存在",
+                       "fix": "缺失的资产重新拉取" if missing else None})
+        healthy = all(c["ok"] for c in checks)
+        return {"ok": True, "healthy": healthy, "checks": checks,
+                "tool_count": len(TOOLS), "protocol": PROTOCOL,
+                "next": ("引擎就绪，可以 new_scene / load_template 开始"
+                         if healthy else "按 checks[].fix 修复后再渲染；最常见是 cargo build --release 没跑")}
+
     if name == "list_capabilities":
+        if args.get("brief"):
+            # AI-first：首次接入只需知道"能做什么"，不必一次吞下完整字段枚举
+            return {
+                "ok": True, "brief": True,
+                "shapes": list(SHAPES),
+                "presets": list(PRESETS),
+                "models": [n for n in MODELS],
+                "model_formats": [".gltf", ".glb"], "glb_native": True,
+                "sky_presets": list(SKY_PRESETS), "particle_presets": list(PARTICLE_PRESETS),
+                "scene_templates": template_names(),
+                "max_entities": MAX_ENTITIES, "max_point_lights": MAX_POINT_LIGHTS,
+                "workflow": WORKFLOW,
+                "next": "需要完整 scene_fields / camera_recipes / model_qa 时再调 list_capabilities()（不带 brief）",
+            }
         return {
             "ok": True,
             "shapes": list(SHAPES),
@@ -1016,6 +1058,19 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, **info}
 
     if name == "patch_scene":
+        # AI-first：提前拒绝坏模型路径，别让 patch 表面成功、render 才空场
+        for spec in args.get("add_entities") or []:
+            mdl = spec.get("model")
+            if not mdl:
+                continue
+            mp = ROOT / MODELS.get(mdl, mdl)
+            if not mp.exists():
+                return {"ok": False, "error": f"模型文件不存在: {mdl}",
+                        "next": "用 asset_info(path) 确认路径；外部生成模型先 inspect_model(path) 体检",
+                        "note": "patch 失败，场景未改变"}
+            if mp.suffix.lower() not in (".gltf", ".glb"):
+                return {"ok": False, "error": f"不支持的模型格式: {mp.suffix}",
+                        "next": "导出为 glTF 2.0 后再试", "note": "patch 失败，场景未改变"}
         try:
             new_scene = apply_patch(scene, args)  # 纯函数：失败不改原场景
         except ValueError as exc:
@@ -1083,6 +1138,14 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         model_key = args["model"]
         # 内置名字 → 路径；自定义路径直接用
         path = MODELS.get(model_key, model_key)
+        # AI-first：入口就拒绝坏路径，别让 AI 以为成功、render 时才发现模型是空的
+        model_path = ROOT / path
+        if not model_path.exists():
+            return {"ok": False, "error": f"模型文件不存在: {path}",
+                    "next": "用 asset_info(path) 确认路径；外部生成模型先 inspect_model(path) 体检"}
+        if model_path.suffix.lower() not in (".gltf", ".glb"):
+            return {"ok": False, "error": f"不支持的模型格式: {model_path.suffix}（只支持 .gltf/.glb）",
+                    "next": "用 glb_to_gltf.py 转换其他格式，或重新导出为 glTF 2.0"}
         rotation = args.get("rotation", MODEL_ROTATIONS.get(model_key, [0.0, 0.0, 0.0]))
         scale = args.get("scale")
         if scale is None and model_key in MODEL_SCALES:
@@ -1232,6 +1295,27 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "error": f"未知工具: {name}"}
 
 
+def _error_next(tool: str, error: str) -> str:
+    """把常见失败翻译成 AI 的下一步动作——错误信息本身不足以让 AI 自救。"""
+    if "模型不存在" in error or "解析资产失败" in error:
+        return "先用 asset_info(path) 确认路径；外部生成模型先 inspect_model(path) 体检"
+    if "实体 id 重复" in error:
+        return "换个 id，或先 remove_entity(id) 删掉旧的；patch_scene 是原子的不会留半成品"
+    if "上限" in error:
+        return "删掉不必要实体/灯/粒子，或减小发射器 count 后重试"
+    if "未知" in error and "预设" in error:
+        return "先调对应的 *_presets() 列出可用名字，再传精确名字"
+    if "未通过校验" in error or "校验失败" in error:
+        return "看 problems 字段逐项修；不确定字段是否合法可 list_capabilities() 查 scene_fields"
+    if "没有场景" in error or "当前场景没有" in error:
+        return "先 new_scene(name, preset) 建场景，或用 scene_state() 看当前有什么"
+    if "渲染器未编译" in error:
+        return "在项目根执行 cargo build --release 后重试"
+    if "无 NORMAL" in error or "高度为 0" in error:
+        return "模型几何异常，先 inspect_model(path) 看体检报告"
+    return f"检查 {tool} 的参数；可用 scene_state() 看当前状态，或 validate() 查场景问题"
+
+
 def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if "id" not in request:
         return None
@@ -1295,11 +1379,18 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
         })
     if method == "tools/call":
         params = request.get("params", {})
-        result = handle_tool(params.get("name", ""), params.get("arguments") or {})
+        tool_name = params.get("name", "")
+        result = handle_tool(tool_name, params.get("arguments") or {})
+        # AI-first：任何失败都要带可执行的 next，别让 AI 对着裸错误猜。
+        if not result.get("ok") and "next" not in result:
+            err = str(result.get("error", ""))
+            result["next"] = _error_next(tool_name, err)
+        # 关键：必须先摘出图片再序列化 text，否则 base64 会被塞进文本
+        # content（AI 每帧吞几十万字符，视觉 token 被按文本计费）。
+        image = result.pop("_image", None)
         content: list[dict[str, Any]] = [{
             "type": "text", "text": json.dumps(result, ensure_ascii=False),
         }]
-        image = result.pop("_image", None)
         if image:
             # text 保持第一项：老客户端只读 content[0] 也不受影响
             content.append({"type": "image", **image})
