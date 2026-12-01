@@ -16,7 +16,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 ---
 
-## 当前实现（原型 0.2 — 多 pass 管线）
+## 当前实现（多 pass 管线 + AGX 验收体系）
 
 | 模块 | 文件 | 说明 |
 |---|---|---|
@@ -26,7 +26,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | 模型资产 | `assets/models/` | **7 个 PBR 模型 + 1 套建筑模块**（SciFiHelmet / Corset / WaterBottle / BoomBox / Avocado / DamagedHelmet / **Fox 骨骼动画** / FortModule），纹理压到 1024px，每个目录附 `LICENSE.txt` |
 | **场景数据模型** | `src/scene.rs` | **AI 写 JSON 就能搭场景，不改 Rust 代码**；含 `camera.path` 运镜轨道求值 |
 | 阴影 Pass | `src/shaders/shadow.wgsl` | 光源视角深度图，PCF 3x3 采样；正交范围按场景尺寸自适应（大场景不再截断） |
-| **硬件 RT 阴影（诊断）** | `src/raytracing.rs` + `src/shaders/rt_shadow.wgsl` | **v4.0 接入主管线**：静态几何烘世界空间顶点 → BLAS/TLAS → ray query 阴影可视化。GPU 支持 `EXPERIMENTAL_RAY_QUERY` 时构建（`RT_ENABLED_JSON` 报告），`AGX_NO_RT=1` 优雅回退；`post.rt_shadow_debug=true` 才执行，默认零开销、存量画面完全一致。当前是**诊断覆盖层**，不替换 Lighting 的 shadow map |
+| **硬件 RT 阴影** | `src/raytracing.rs` + `src/shaders/rt_shadow.wgsl` | **v4.3**：静态几何烘世界空间顶点 → BLAS/TLAS → ray query 逐像素 visibility，通过 binding 13 进入 Lighting，与 shadow map **取更暗者**参与 BRDF 合成（直接替换会丢地面投影，实测过）。GPU 支持 `EXPERIMENTAL_RAY_QUERY` 时构建，`AGX_NO_RT=1` 优雅回退；`post.rt_shadow_debug=true` 才执行，默认零开销、存量画面完全一致。`tests/test_rt.py` 运行时门禁守住 limits/BLAS_INPUT/回退路径。边界：二值阴影、动画 mesh 不进 AS（wgpu 30 实验性 API 限制，详见「诚实状态」） |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
 | **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR；天空含**程序化大气渐变 / 晨昏 / 太阳月亮盘 / 星空 / FBM 云层**，日夜循环同步驱动方向光与雾色 |
@@ -388,7 +388,7 @@ cargo test                                     # 4 项相机交互单测
 
 ## 诚实状态
 
-原型 0.3：**管线骨架完整，资产与高级特性仍是主要差距**：
+当前状态：**管线骨架与验收体系完整，资产与高级特性仍是主要差距**：
 - ✅ 管线层：16 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→运动模糊→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
 - ✅ 内容层：8 个 CC0 PBR 模型（含 CC0 铁塔地标）+ 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，多数旧模型仍偏摆件级
