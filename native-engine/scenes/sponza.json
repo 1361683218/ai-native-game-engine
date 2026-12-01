@@ -1,0 +1,214 @@
+{
+  "name": "sponza",
+  "description": "石廊：Sponza 巨构宫殿内部，柱廊穿行 + 全套光影 + 真实 PBR 材质",
+  "camera": {
+    "distance": 100.0,
+    "height": 30.0,
+    "target_y": 30.0,
+    "fov": 58.0,
+    "far": 4000.0,
+    "near": 0.5,
+    "shadow_extent": 400.0,
+    "path_duration": 7.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "position": [
+          60,
+          20,
+          40
+        ],
+        "look_at": [
+          -60,
+          30,
+          -40
+        ],
+        "fov": 58,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.3,
+        "position": [
+          -90,
+          14,
+          30
+        ],
+        "look_at": [
+          90,
+          20,
+          -20
+        ],
+        "fov": 62,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.58,
+        "position": [
+          -30,
+          10,
+          10
+        ],
+        "look_at": [
+          20,
+          95,
+          -30
+        ],
+        "fov": 68,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.8,
+        "position": [
+          35,
+          16,
+          -25
+        ],
+        "look_at": [
+          -45,
+          22,
+          30
+        ],
+        "fov": 60,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "position": [
+          75,
+          28,
+          65
+        ],
+        "look_at": [
+          -40,
+          35,
+          -30
+        ],
+        "fov": 55,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      0.72,
+      0.34,
+      -0.3
+    ],
+    "color": [
+      1.0,
+      0.82,
+      0.62
+    ],
+    "intensity": 4.2,
+    "sun_disc": 2.5
+  },
+  "fog": {
+    "color": [
+      0.3,
+      0.27,
+      0.26
+    ],
+    "density": 0.0004,
+    "height_falloff": 0.02,
+    "scatter_g": 0.8,
+    "inscatter": 0.8,
+    "start": 40.0,
+    "max_distance": 3000.0,
+    "steps": 20
+  },
+  "post": {
+    "tone_mapper": "agx",
+    "agx_look": "medium_high_contrast",
+    "auto_exposure": false,
+    "exposure": 1.5,
+    "bloom_threshold": 2.2,
+    "bloom_intensity": 0.25,
+    "ambient_sky": [
+      0.38,
+      0.42,
+      0.52
+    ],
+    "ambient_ground": [
+      0.14,
+      0.12,
+      0.1
+    ],
+    "color_saturation": 1.08,
+    "color_contrast": 1.14,
+    "ssr_intensity": 0.4,
+    "ssr_max_roughness": 0.3,
+    "ssr_max_distance": 200.0,
+    "ao_intensity": 0.8,
+    "ao_radius": 4.0,
+    "soft_shadow": true,
+    "csm_enabled": true,
+    "contact_shadow_enabled": true,
+    "contact_shadow_strength": 1.0,
+    "contact_shadow_length": 1.0,
+    "fxaa_enabled": true,
+    "taa_enabled": true,
+    "fog_density": 0.0004,
+    "fog_max_distance": 3000.0
+  },
+  "lights": [
+    {
+      "position": [
+        80,
+        60,
+        60
+      ],
+      "color": [
+        1.0,
+        0.7,
+        0.42
+      ],
+      "radius": 400.0,
+      "intensity": 70.0
+    },
+    {
+      "position": [
+        -80,
+        40,
+        -40
+      ],
+      "color": [
+        0.42,
+        0.6,
+        1.0
+      ],
+      "radius": 350.0,
+      "intensity": 50.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "SPONZA",
+      "shape": "cube",
+      "model": "assets/models/sponza/Sponza.gltf",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        12.0,
+        12.0,
+        12.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "color": [
+        0.95,
+        0.93,
+        0.9
+      ],
+      "metallic": 0.0,
+      "roughness": 0.85
+    }
+  ],
+  "particles": []
+}

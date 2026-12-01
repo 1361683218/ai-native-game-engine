@@ -1,0 +1,69 @@
+# ============================================================
+# 3D 收集者 —— 用 .agx + 运行时 VM 写的第一个可玩游戏
+# 玩法：WASD 移动蓝色玩家方块，碰到任意绿色宝石就得分，宝石瞬移。
+# 分数可视化：相机高度随分数上升（收集越多，视角越高）。
+# 验证：
+#   ./target/release/agxc games/collector.agx                              # 编译静态场景
+#   ./target/release/agxc --vm games/collector.agx --frames 5 --input d    # 模拟按 D
+#   ./target/release/native-engine --window games/collector.agx           # 真玩
+# ============================================================
+
+scene "collector":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    # 竞技场地面
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(20, 1, 20), color=Vector3(0.3, 0.38, 0.34))
+    # 玩家：蓝色方块
+    add_entity("player", "cube", Vector3(0, 0.6, 0), color=Vector3(0.1, 0.3, 0.95))
+    # 三颗宝石：绿色球（分散摆放，随便走都能碰）
+    add_entity("gem1", "sphere", Vector3(4, 0.6, 0), color=Vector3(0.1, 0.9, 0.25))
+    add_entity("gem2", "sphere", Vector3(0, 0.6, 5), color=Vector3(0.1, 0.9, 0.25))
+    add_entity("gem3", "sphere", Vector3(-4, 0.6, -3), color=Vector3(0.1, 0.9, 0.25))
+    # 固定俯视机位
+    camera.distance = 24
+    camera.height = 18
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    # persist 跨帧持久；var 每帧重算
+    persist score = 0
+
+    # --- 玩家移动：WASD ---
+    var px = player.position.x
+    var pz = player.position.z
+    var mx = input_d - input_a
+    var mz = input_s - input_w
+    player.position.x = px + mx * dt * 7
+    player.position.z = pz + mz * dt * 7
+
+    # --- 收集判定：玩家与三颗宝石的距离 ---
+    var spots = [4, 0, 0, 5, -4, -3, 3, 3, -3, 3, 3, -3, -3, -3, 0, 0]
+    var idx = (score * 2) % 16
+
+    var d1x = px - gem1.position.x
+    var d1z = pz - gem1.position.z
+    if sqrt(d1x * d1x + d1z * d1z) < 1.3:
+        score = score + 1
+        gem1.position.x = spots[idx]
+        gem1.position.z = spots[idx + 1]
+
+    var d2x = px - gem2.position.x
+    var d2z = pz - gem2.position.z
+    if sqrt(d2x * d2x + d2z * d2z) < 1.3:
+        score = score + 1
+        gem2.position.x = spots[idx]
+        gem2.position.z = spots[idx + 1]
+
+    var d3x = px - gem3.position.x
+    var d3z = pz - gem3.position.z
+    if sqrt(d3x * d3x + d3z * d3z) < 1.3:
+        score = score + 1
+        gem3.position.x = spots[idx]
+        gem3.position.z = spots[idx + 1]
+
+    # --- 反馈：分数越高相机越高 ---
+    camera.height = 18 + score

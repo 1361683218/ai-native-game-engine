@@ -1,0 +1,55 @@
+scene "invaders":
+    quality draft
+
+# 太空侵略者：玩家飞船 + 4 个外星人 + 1 颗子弹（共 6 实体）
+# persist: score=分数, dir=外星人移动方向(+1/-1), bullet_active=子弹状态(0/1)
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), scale=Vector3(1, 1, 1), color=Vector3(0.2, 0.8, 0.2))
+    for i in range(4):
+        add_entity("alien" + str(i), "sphere", Vector3(-3 + i * 2, 0, 4), scale=Vector3(1, 1, 1), color=Vector3(0.9, 0.2, 0.2))
+    add_entity("bullet", "cube", Vector3(0, 0, 0.5), scale=Vector3(0.3, 0.3, 0.8), color=Vector3(1, 1, 0))
+    camera.height = 6
+
+func _update(dt):
+    persist score = 0
+    persist dir = 1
+    persist bullet_active = 0
+
+    # A/D 移动飞船，限制 x ∈ [-7,7]
+    var px = player.position.x
+    if input_a == 1:
+        px = px - 6 * dt
+    if input_d == 1:
+        px = px + 6 * dt
+    px = clamp(px, -7, 7)
+    player.position.x = px
+
+    # 外星人整体左右平移，到边界反向
+    var at_edge = 0
+    for i in range(4):
+        var ax = alien[i].position.x
+        if ax > 7 or ax < -7:
+            at_edge = 1
+    if at_edge == 1:
+        dir = -dir
+    for i in range(4):
+        var nx = alien[i].position.x + dir * 2 * dt
+        alien[i].position.x = clamp(nx, -7, 7)
+
+    # 空格发射：子弹从飞船位置出发，沿 z 增大方向飞行
+    if input_space == 1 and bullet_active == 0:
+        bullet.position.x = player.position.x
+        bullet.position.z = 0.5
+        bullet_active = 1
+    if bullet_active == 1:
+        bullet.position.z = bullet.position.z + 9 * dt
+        for i in range(4):
+            if alien[i].position.z > 0 and abs(bullet.position.x - alien[i].position.x) < 1.2 and abs(bullet.position.z - 4) < 1.0:
+                alien[i].position.z = -100
+                score += 1
+                bullet_active = 0
+                bullet.position.z = 0.5
+                bullet.position.x = player.position.x
+
+    # 反馈：相机高度随分数变化
+    camera.height = 6 + score * 0.5

@@ -1,0 +1,40 @@
+# 波次围城（长测试：大场面 + 长流程）
+# 设计：persist wave/phase_timer/total_kills 做长时状态机，每波 dt 累加到 3.2s(≈200帧) 切波；
+# core 颜色随 phase_timer 充能；12 敌用运行时实体索引 enemy[i] 一行批量驱动
+# sin(time + i*0.5) 相位波浪；enemy0_y/enemy11_y 从实体索引回读暴露到 trace。
+scene "siege":
+    quality draft
+    height 10
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(40, 40, 40), color=Vector3(0.2, 0.2, 0.2))
+    add_entity("core", "sphere", Vector3(0, 0.6, 0), scale=Vector3(2, 2, 2), color=Vector3(0.1, 0.3, 0.9))
+    for i in range(12):
+        add_entity("enemy" + str(i), "cube", Vector3(-5.5 + i, 0.6, 0), scale=Vector3(1, 1, 1), color=Vector3(0.1, 0.8, 0.2))
+
+func _update(dt):
+    persist wave = 0
+    persist phase_timer = 0.0
+    persist total_kills = 0
+    persist enemy0_y = 0.0
+    persist enemy11_y = 0.0
+
+    phase_timer = phase_timer + dt
+
+    # core 充能：颜色随本波进度变化
+    var charge = clamp(phase_timer / 3.2, 0.0, 1.0)
+    core.color.r = charge
+    core.color.g = 0.3
+    core.color.b = 1.0 - charge
+
+    # 群体行为：一行批量驱动 12 敌，各敌相位差 i*0.5
+    for i in range(12):
+        enemy[i].position.y = 0.6 + sin(time + i * 0.5)
+    enemy0_y = enemy[0].position.y
+    enemy11_y = enemy[11].position.y
+
+    # 波次状态机：每波 3.2s(≈200 帧 @0.016)，3 波后 wave 停在 3
+    if wave < 3 and phase_timer >= 3.2:
+        total_kills = total_kills + 12
+        wave = wave + 1
+        phase_timer = 0.0

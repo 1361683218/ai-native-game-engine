@@ -1,0 +1,19 @@
+# FPS · 弹道下坠（Battlefield 狙击 / PUBG 栓动步枪）
+# L2：y = y0 - 0.5*g*t^2，编译期逐采样点折叠出确定坐标并生成轨迹发射器。
+# gravity/speed 等引擎参数由常量折叠直接写回 scene，不需要运行时状态。
+scene "fps-bullet-drop":
+    subject eiffel-tower
+    mood sunset
+    quality draft
+
+func _ready():
+    var g = 9.8
+    var y0 = 12
+    var v = 30
+    for i in range(6):
+        var t = i
+        var x = v * t / 5
+        var y = y0 - 0.5 * g * (t * t) / 5
+        add_particles("trace", Vector3(x, y, 0), count=2, kind=0, speed=v, gravity=g, size=0.2 - i * 0.02)
+    camera.distance = 24
+    camera.target_y = y0 / 2

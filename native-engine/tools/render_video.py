@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -51,12 +52,18 @@ def ensure_path(scene: dict[str, Any]) -> float:
     return float(cam.get("path_duration", 3.0))
 
 
-def render_frame(scene: dict[str, Any], frame_path: Path, tmp_scene: Path, time: float) -> bool:
+def render_frame(scene: dict[str, Any], frame_path: Path, tmp_scene: Path, time: float,
+                 width: int = 0, height: int = 0) -> bool:
     s = json.loads(json.dumps(scene))
     tmp_scene.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    # 真分辨率渲染：把宽高传给引擎，而不是先渲染 1280×720 再放大（那是假 4K）。
+    env = os.environ.copy()
+    if width and height:
+        env["AGX_WIDTH"] = str(width)
+        env["AGX_HEIGHT"] = str(height)
     r = subprocess.run(
         [str(BIN), str(frame_path), str(tmp_scene), str(time)],
-        cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True, env=env,
     )
     return r.returncode == 0 and frame_path.exists()
 
@@ -96,17 +103,23 @@ def main() -> int:
             t = u * duration
             cam = camera_at_time(scene, t) or sample_path(scene["camera"]["path"], u)
             frame = td_path / f"frame_{i:04d}.png"
-            if not render_frame(scene, frame, tmp_scene, t):
+            if not render_frame(scene, frame, tmp_scene, t, args.width, args.height):
                 print(f"第 {i} 帧渲染失败", file=sys.stderr)
                 return 1
             if (i + 1) % 12 == 0 or i == 0:
-                print(f"  渲染 {i + 1}/{args.frames} 帧 (yaw={cam['yaw']:.1f}° dist={cam['distance']:.1f})")
+                # 自由相机返回 position/look_at，轨道相机返回 yaw/distance —— 两者都要能打日志
+                if "position" in cam:
+                    p = cam["position"]
+                    print(f"  渲染 {i + 1}/{args.frames} 帧 (pos={p[0]:.0f},{p[1]:.0f},{p[2]:.0f})")
+                else:
+                    print(f"  渲染 {i + 1}/{args.frames} 帧 (yaw={cam['yaw']:.1f}° dist={cam['distance']:.1f})")
 
         # ffmpeg 编码：H.264 + yuv420p（通用兼容）
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error",
             "-framerate", str(args.fps),
             "-i", str(td_path / "frame_%04d.png"),
+            # 引擎已按目标尺寸真渲染；scale 保留仅作兜底（同尺寸时 ffmpeg 会直通）。
             "-vf", f"scale={args.width}:{args.height}:flags=lanczos",
             "-c:v", "libx264", "-preset", "medium", "-crf", "18",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",

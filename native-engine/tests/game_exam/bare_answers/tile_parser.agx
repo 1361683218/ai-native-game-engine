@@ -1,0 +1,27 @@
+# 考题13 Tile 数据解析与安全查表
+# 设计：idx/hits/miss_sum 跨帧持久化；records/lod_table 每帧重建。
+# 用 find+substr 解析 id，get 安全读取 + has/and 短路守卫避免查不存在的 key 崩溃。
+scene "tile-parser":
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0, 1, 1))
+
+func _update(dt):
+    var records = ["tile:1", "tile:2", "tile:1", "tile:9"]
+    var lod_table = {"1": 2, "2": 4}
+    persist idx = 0
+    idx += 1
+    var rec = records[(idx - 1) % 4]
+    var pos = rec.find(":")
+    var tid = rec.substr(pos + 1, 8)
+    var is_tile = "tile" in rec
+    var lod = lod_table.get(tid, -1)
+    var valid = has(lod_table, tid) and lod_table[tid] > 0
+    persist hits = 0
+    persist miss_sum = 0
+    if valid == 1:
+        hits += 1
+    if valid == 0:
+        miss_sum += lod
+    var tag = "HIT" if valid == 1 else "MISS"

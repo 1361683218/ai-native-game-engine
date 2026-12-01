@@ -1,0 +1,19 @@
+# MOBA · 兵线阵型（LoL / Dota 2 的 minion wave formation）
+# L1：3x3 近战 + 后排远程用嵌套 for 摆成确定网格。
+# 真实推进与保持阵型的运行时运动是 L3。
+scene "moba-minion-formation":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    for row in range(3):
+        for col in range(3):
+            var x = col * 2 - 2
+            var z = row * 2 - 2
+            add_particles("melee", Vector3(x, 0, z), count=2, kind=0, intensity=2)
+    # 后排远程单位：沿 x 轴一字排开
+    for caster in range(3):
+        add_particles("caster", Vector3(caster * 2 - 2, 0, -4), count=1, kind=3, intensity=3)
+    camera.distance = 18
+    camera.height = 10

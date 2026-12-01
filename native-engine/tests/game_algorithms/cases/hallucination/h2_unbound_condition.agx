@@ -1,0 +1,11 @@
+# 幻觉注入 2：在 if 条件里用拼错的变量 modd（应为 mood）
+# 最危险的一类：若静默当 false，会编译出"看似 ok 但实际错误"的场景。
+scene "h2-unbound-condition":
+    subject eiffel-tower
+    mood night
+
+func _ready():
+    if modd == night:
+        fog.density = 0.008
+    else:
+        fog.density = 0.02

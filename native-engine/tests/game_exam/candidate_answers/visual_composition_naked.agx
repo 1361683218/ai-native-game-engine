@@ -1,0 +1,39 @@
+# 考题 17：暖色调主体特写
+# 设计思路：
+#   _ready 放一个橙红色大立方体作为暖色主体（R 远大于 B），自发光让中心明显亮于四角；
+#   加一块暗暖色地面和两颗暖色小球丰富量化颜色数；scene height=8 + frame_subject
+#   把 camera.target_y 设成 4（主体中心），并手动微调距离/视野让主体居中醒目。
+#   _update 用 persist t 跨帧累加，逐帧写 post.exposure（曝光脉动）与 camera.yaw（缓慢环绕）。
+
+scene "visual-composition":
+    mood sunset
+    quality draft
+    height 8
+
+func _ready():
+    # 暖色主体：R(1.0) 远大于 B(0.05)，明显偏橙红
+    add_entity("subject", "cube", Vector3(0, 4, 0), scale=Vector3(4, 4, 4), color=Vector3(1.0, 0.35, 0.05), emissive=0.75)
+    frame_subject("subject")
+    # 暗暖色地面：增加中心/四角对比与颜色层次
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(30, 1, 30), color=Vector3(0.4, 0.2, 0.1))
+    # 两颗小暖色装饰球，进一步丰富量化颜色数
+    add_entity("accent1", "sphere", Vector3(-9, 1.5, -4), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.5, 0.1), emissive=0.3)
+    add_entity("accent2", "sphere", Vector3(9, 1.2, 3), scale=Vector3(1.5, 1.5, 1.5), color=Vector3(0.7, 0.15, 0.05), emissive=0.2)
+
+    # 程序化日落天空：tod≈18.5 时雾色/光色自动偏暖，暖色像素与颜色层次都上来
+    sky.procedural = true
+    sky.time_of_day = 18.5
+    sky.cloud_cover = 0.35
+    sky.turbidity = 2.0
+    fog.density = 0.006
+
+    camera.distance = 20
+    camera.height = 4
+    camera.target_y = 4
+    camera.fov = 50
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    post.exposure = 1.1 + 0.25 * sin(t)
+    camera.yaw = 6 * t

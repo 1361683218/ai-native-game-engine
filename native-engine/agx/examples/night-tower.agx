@@ -1,0 +1,23 @@
+# 夜景铁塔 · 单镜头
+# 用 GDScript 熟悉语法写，Rust 编译器翻成引擎 scene JSON
+
+scene "night-tower":
+    subject eiffel-tower
+    mood night
+    shot closeup
+    quality draft
+
+func _ready():
+    var tower = add_model("tower", "eiffel-tower", 33)
+    camera.distance = 9.0
+    camera.height = 4.0
+    camera.target_y = 16.5
+
+    sky.procedural = true
+    sky.time_of_day = 22.0
+    fog.density = 0.012
+
+    at 0.0:
+        call "scripts/reveal.py"::on_start
+    at 3.0:
+        call "scripts/reveal.py"::on_peak

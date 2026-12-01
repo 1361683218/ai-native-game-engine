@@ -11,6 +11,10 @@
 
 use crate::geometry::Vertex;
 use crate::math::Mat4;
+use draco_core::decoder_buffer::DecoderBuffer;
+use draco_core::geometry_attribute::GeometryAttributeType;
+use draco_core::mesh::Mesh as DracoMesh;
+use draco_core::mesh_decoder::MeshDecoder;
 use serde_json::Value;
 use std::path::Path;
 
@@ -238,7 +242,13 @@ pub fn load_model(gltf_path: &Path) -> Result<Model, String> {
                     None => return (None, None),
                 };
                 let Some(texture) = textures.and_then(|t| t.get(tex_i)) else { return (None, None) };
-                let img_i = match texture.get("source").and_then(Value::as_u64) {
+                // KTX2 贴图走 KHR_texture_basisu：texture.source 为空，
+                // 真正的 image 索引藏在 texture.extensions.KHR_texture_basisu.source。
+                let img_i = match texture.get("source").and_then(Value::as_u64)
+                    .or_else(|| texture.get("extensions")
+                        .and_then(|e| e.get("KHR_texture_basisu"))
+                        .and_then(|e| e.get("source"))
+                        .and_then(Value::as_u64)) {
                     Some(i) => i as usize,
                     None => return (None, None),
                 };
@@ -471,9 +481,69 @@ fn node_transform(node: &Value) -> Result<Mat4, String> {
     Ok(m)
 }
 
+/// KHR_draco_mesh_compression 解码：把压缩 bufferView 解成普通顶点/索引。
+/// 引擎不再挑模型格式——Sketchfab/Khronos 的高模大多用 Draco 压缩。
+fn decode_draco_primitive(
+    prim: &Value, views: &[Value], buffers: &[Vec<u8>],
+) -> Result<Option<(Vec<Vertex>, Vec<u32>)>, String> {
+    let ext = match prim.get("extensions").and_then(|e| e.get("KHR_draco_mesh_compression")) {
+        Some(e) => e,
+        None => return Ok(None),
+    };
+    let view_idx = ext.get("bufferView").and_then(Value::as_u64)
+        .ok_or("Draco 扩展缺 bufferView")? as usize;
+    let view = views.get(view_idx).ok_or("Draco bufferView 越界")?;
+    let buf_idx = view.get("buffer").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let bin = buffers.get(buf_idx).ok_or("Draco buffer 越界")?;
+    let base = view.get("byteOffset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let len = view.get("byteLength").and_then(Value::as_u64)
+        .ok_or("Draco bufferView 缺 byteLength")? as usize;
+    if base + len > bin.len() { return Err("Draco bufferView 越界".to_string()); }
+
+    let mut dbuf = DecoderBuffer::new(&bin[base..base + len]);
+    let mut mesh = DracoMesh::new();
+    MeshDecoder::new().decode(&mut dbuf, &mut mesh)
+        .map_err(|e| format!("Draco 解码失败: {:?}", e))?;
+    let np = mesh.num_points();
+    if np == 0 { return Err("Draco 解码得到 0 顶点".to_string()); }
+
+    // Draco 的几何属性按语义查找（POSITION/NORMAL/TEXCOORD_0）
+    let read = |ty: GeometryAttributeType, comps: usize, default: f32| -> Vec<f32> {
+        mesh.named_attribute(ty)
+            .map(|a| a.read_f32s(np, comps))
+            .unwrap_or_else(|| vec![default; np * comps])
+    };
+    let pos = read(GeometryAttributeType::Position, 3, 0.0);
+    let nrm = read(GeometryAttributeType::Normal, 3, 0.0);
+    let uv = read(GeometryAttributeType::TexCoord, 2, 0.0);
+
+    let mut vertices = Vec::with_capacity(np);
+    for i in 0..np {
+        let p = [pos[i*3], pos[i*3+1], pos[i*3+2]];
+        // 无 NORMAL 属性时用默认上方向（Draco 高模通常都带法线）
+        let n = if nrm.iter().any(|&v| v != 0.0) && nrm.len() >= np*3 {
+            [nrm[i*3], nrm[i*3+1], nrm[i*3+2]]
+        } else { [0.0, 1.0, 0.0] };
+        let t = if uv.len() >= np*2 { [uv[i*2], uv[i*2+1]] } else { [0.0, 0.0] };
+        vertices.push(Vertex { position: p, normal: n, uv: t });
+    }
+    let mut indices = Vec::with_capacity(mesh.num_faces() * 3);
+    for f in mesh.faces() {
+        indices.extend_from_slice(&[f[0].0, f[1].0, f[2].0]);
+    }
+    Ok(Some((vertices, indices)))
+}
+
 fn parse_primitive(
     prim: &Value, accessors: &[Value], views: &[Value], buffers: &[Vec<u8>],
 ) -> Result<(Vec<Vertex>, Vec<u32>, bool, Vec<[u32; 4]>, Vec<[f32; 4]>), String> {
+    // Draco 压缩 primitive：直接解码出顶点/索引，跳过 accessor 读取
+    if let Some((vertices, indices)) = decode_draco_primitive(prim, views, buffers)? {
+        let joints = Vec::new();
+        let weights = Vec::new();
+        // Draco 高模普遍带 UV，材质解析在调用处独立进行，这里只需标记 has_uv
+        return Ok((vertices, indices, true, joints, weights));
+    }
     let attrs = prim.get("attributes").and_then(Value::as_object)
         .ok_or("primitive 缺少 attributes")?;
     let pos_i = attrs.get("POSITION").and_then(Value::as_u64).ok_or("缺少 POSITION")? as usize;
@@ -724,19 +794,17 @@ fn trs_mat(n: &AnimNode) -> Mat4 {
 
 /// 对 SubMesh 做 CPU 蒙皮，返回变形后的顶点（位置+法线）。
 /// anim_index: 动画序号；time: 播放时间（秒）；loop 由调用方处理。
-pub fn skin_vertices(
+/// 采样动画并计算 joint 矩阵（jointWorld × inverseBind）。
+/// GPU 蒙皮路径：CPU 只算这几十个矩阵上传，顶点混合交给 compute shader。
+pub fn joint_matrices(
     model: &Model, sub: &SubMesh, anim_index: usize, time: f32,
-) -> Result<Vec<Vertex>, String> {
+) -> Result<Vec<Mat4>, String> {
     let skin = sub.skin.as_ref().ok_or("该 submesh 无 skin")?;
     let anim = model.animations.get(anim_index).ok_or("动画序号越界")?;
-
-    // 1. 复制节点，按通道覆盖本地 TRS
     let mut nodes = model.nodes.clone();
     for ch in &anim.channels {
         if ch.node < nodes.len() { sample_channel(ch, time, &mut nodes[ch.node]); }
     }
-
-    // 2. 自底向上算世界矩阵（用递归，节点数少）
     fn world_of(idx: usize, nodes: &[AnimNode], cache: &mut [Option<Mat4>]) -> Mat4 {
         if let Some(m) = cache[idx] { return m; }
         let local = trs_mat(&nodes[idx]);
@@ -749,8 +817,6 @@ pub fn skin_vertices(
     }
     let mut cache = vec![None; nodes.len()];
     let _ = world_of(sub.mesh_node, &nodes, &mut cache);
-
-    // 3. joint 矩阵 = jointWorld × inverseBind
     let mut joint_mats = Vec::with_capacity(skin.joints.len());
     for &j in &skin.joints {
         let j = j.min(nodes.len().saturating_sub(1));
@@ -758,8 +824,15 @@ pub fn skin_vertices(
         let ib = skin.inverse_bind.get(joint_mats.len()).copied().unwrap_or_else(Mat4::identity);
         joint_mats.push(w.multiply(&ib));
     }
+    Ok(joint_mats)
+}
 
-    // 4. 逐顶点混合（最多 4 骨骼）
+pub fn skin_vertices(
+    model: &Model, sub: &SubMesh, anim_index: usize, time: f32,
+) -> Result<Vec<Vertex>, String> {
+    let joint_mats = joint_matrices(model, sub, anim_index, time)?;
+
+    // 逐顶点混合（最多 4 骨骼）——CPU 路径保留供对照/无 GPU 蒙皮环境
     let mut out = Vec::with_capacity(sub.vertices.len());
     for (i, vtx) in sub.vertices.iter().enumerate() {
         let j4 = sub.joints.get(i).copied().unwrap_or([0, 0, 0, 0]);
@@ -792,6 +865,27 @@ pub fn skin_vertices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joint_matrices_match_skin_vertices_source() {
+        // GPU 蒙皮路径：joint_matrices 抽出的矩阵应与 CPU skin_vertices 使用的一致。
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/models/Fox/Fox.gltf");
+        let model = load_model(&path).expect("加载狐狸模型");
+        let sub = model.submeshes.iter().find(|s| s.skin.is_some()).expect("应有蒙皮 submesh");
+        let mats = joint_matrices(&model, sub, 0, 0.5).expect("应能采样关节矩阵");
+        assert_eq!(mats.len(), sub.skin.as_ref().unwrap().joints.len());
+        assert!(mats.len() > 0);
+        // 矩阵应是有限值（动画采样无 NaN）
+        for m in &mats {
+            for row in m.cols {
+                for v in row { assert!(v.is_finite()); }
+            }
+        }
+        // CPU 全顶点蒙皮仍可用（GPU 路径的对照基准）
+        let verts = skin_vertices(&model, sub, 0, 0.5).expect("CPU 蒙皮应成功");
+        assert_eq!(verts.len(), sub.vertices.len());
+    }
 
     #[test]
     fn parses_all_bundled_models() {

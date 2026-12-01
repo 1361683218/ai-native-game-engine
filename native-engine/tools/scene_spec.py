@@ -195,14 +195,22 @@ def compile_spec(spec: dict[str, Any], vocab: dict[str, Any] | None = None) -> d
 
 
 def compile_auto(spec: dict[str, Any], vocab: dict[str, Any] | None = None) -> dict[str, Any]:
-    """版本路由：含 v2 结构（variants/timeline/graph/meta/base）走 v2，否则走 v1。
+    """版本路由：按 agix 格式声明（顶层 'agix' 字段）决定 v1/v2。
 
-    调用方统一用这个入口，v1/v2 对其透明。延迟导入避免 spec_v2 ↔ scene_spec 循环。
+    声明优先且有校验——声明与结构冲突会当场报错，不再靠猜。
+    裸 spec（AI 直接传对象、未落盘）由 ensure 按结构自动补声明，保持兼容。
+    延迟导入避免 spec_v2 ↔ scene_spec 循环。
     """
-    from spec_v2 import compile_v2, is_v2
-    if is_v2(spec):
-        return compile_v2(spec, vocab)
-    return compile_spec(spec, vocab)
+    from agix_format import ensure, validate
+    from spec_v2 import compile_v2
+
+    check = validate(spec, require=False)
+    if not check["ok"]:
+        raise ValueError(check["error"])
+    normalized = ensure(spec)  # 注入声明；声明与结构冲突时 validate 已拦下
+    if check["version"] == "2":
+        return compile_v2(normalized, vocab)
+    return compile_spec(normalized, vocab)
 
 
 if __name__ == "__main__":

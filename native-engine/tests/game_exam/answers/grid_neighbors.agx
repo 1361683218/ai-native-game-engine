@@ -1,0 +1,45 @@
+# 考题 11 参考答案：网格邻域流式加载（模块化）
+# 设计说明：
+#   - cell_id(x,y) 与 lod_for(d) 抽成纯表达式函数——大世界代码里这两处重复最多
+#   - v0.5 的 VM 在 prepare 阶段把调用内联成表达式，无调用栈开销、无副作用泄漏
+#   - 3x3 邻域用嵌套 for（运行时循环，v0.4 起支持）逐格算 id / lod / 距离
+
+scene "grid-neighbors":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func cell_id(x, y):
+    return "c" + str(x) + "_" + str(y)
+
+func lod_for(d):
+    return clamp(floor(log2(max(d, 1) / 4)), 0, 5)
+
+func _update(dt):
+    # --- 1) 玩家沿 x 前进（y 固定在 0）---
+    persist gx = 0
+    gx = gx + 1
+    var gy = 0
+
+    # --- 2) 预算：4 块 ---
+    stream_capacity(4 * 4096)
+
+    # --- 3) 3x3 邻域：两处都调用函数 ---
+    var max_lod = 0
+    for dx in range(3):
+        for dy in range(3):
+            var nx = gx + dx - 1
+            var ny = gy + dy - 1
+            var d = hypot(nx - gx, ny - gy)
+            var id = cell_id(nx, ny)
+            var lod = lod_for(d * 16)
+            if lod > max_lod:
+                max_lod = lod
+            if d < 1.5:
+                stream_load(id, lod, 4096)
+
+    # --- 4) 暴露 vars ---
+    var center_id = cell_id(gx, gy)
+    var loaded = stream_resident()

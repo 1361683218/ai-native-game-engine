@@ -1,0 +1,48 @@
+# v0.4 无缝大世界能力演示：可变容器 + 球面数学 + 向量 + 虚拟流送账本
+# 验证方式：agxc --vm agx/examples/streaming-world.agx --frames 6 --dt 0.5
+# 考点对应：常驻块有预算、远处卸载、LOD 由距离算、原点重定位抗精度损失
+
+scene "streaming-world":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func _update(dt):
+    # 玩家沿球面经度移动（弧度 → 世界坐标）
+    persist lon = 0.0
+    lon = lon + dt * 0.02
+
+    var R = 1000.0
+    var px = R * cos(lon)
+    var pz = R * sin(lon)
+    player.position.x = px
+    player.position.z = pz
+
+    # 原点重定位：世界坐标大，渲染用相对原点的小坐标（f32 验证）
+    var origin_x = R * cos(lon - 0.01)
+    var local_x = px - origin_x
+    var precision_err = abs(local_x - f32(local_x))
+
+    # 虚拟流送：算 4 个 chunk 的距离与 LOD，近处加载、预算内常驻
+    stream_capacity(3 * 4096)
+    for i in range(4):
+        var tile_lon = (i - 1.5) * 0.01
+        var tx = R * cos(tile_lon)
+        var tz = R * sin(tile_lon)
+        var d = distance(Vector3(px, 0, pz), Vector3(tx, 0, tz))
+        # LOD 层级 = log2(距离 / 基础块尺寸)，下限 0 上限 5（VM 内内联，用户函数只在编译期内联）
+        var lod = clamp(floor(log2(max(d, 1) / 64)), 0, 5)
+        var id = "chunk_" + str(i)
+        if d < 60.0:
+            stream_load(id, lod, 4096)
+        elif stream_has(id) == 1:
+            stream_unload(id)
+
+    # 暴露给评分器的中间量
+    var resident = stream_resident()
+    var used = stream_used()
+    var rejects = stream_rejects()
+    var err_out = precision_err

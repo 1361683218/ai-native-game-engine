@@ -47,8 +47,9 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 44)
-        for expected in ("new_scene", "add_entity", "add_model", "add_light", "patch_scene",
+        self.assertEqual(len(tools), 54)  # 52 + composer_presets + compose_scene（发现式编排工具）
+        for expected in ("compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm",
+                         "new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
                          "sky_presets", "apply_sky_preset", "particle_presets",
                          "apply_particle_preset", "add_particles",
@@ -75,7 +76,6 @@ class TestMCPProtocol(unittest.TestCase):
 
     def test_fog_diagnosis_suggests_reduction(self):
         # 雾浓 + 主体对比低 → suggested_patch 应给降密度 + 推远起雾
-        from tools.mcp_server import diagnose
         d = diagnose({"avg_luma": 160, "color_bins": 12,
                       "grid_luma": [160]*9, "tone": [0.1, 0.7, 0.2], "dominant": []},
                      {"fog": {"density": 0.08, "start": 0.0}})
@@ -337,34 +337,34 @@ class TestTools(unittest.TestCase):
             compile_v2(bad2)
         self.assertIn("未定义变体", str(ctx.exception))
 
-    def test_spec_file_roundtrip(self):
-        """.spec 后缀格式：存→列→从文件编译；坏 spec 拒绝落盘。"""
+    def test_agix_file_roundtrip(self):
+        """.agix 后缀格式：存→列→从文件编译；坏 spec 拒绝落盘。"""
         import tempfile
         sys.path.insert(0, str(ROOT / "tools"))
-        import spec_store
+        import agix_store
 
         spec = {"name": "roundtrip-test", "subject": "eiffel-tower",
                 "intent": {"mood": "夜景", "shot": "特写", "height": 33}}
         with tempfile.TemporaryDirectory() as td:
-            old = spec_store.SPEC_DIR
-            spec_store.SPEC_DIR = Path(td)
+            old = agix_store.AGIX_DIR
+            agix_store.AGIX_DIR = Path(td)
             try:
-                saved = spec_store.save_spec("roundtrip-test", spec)
+                saved = agix_store.save_agix("roundtrip-test", spec)
                 self.assertTrue(saved["ok"])
-                self.assertEqual(saved["suffix"], ".spec")
-                self.assertTrue((Path(td) / "roundtrip-test.spec").exists())
-                listed = spec_store.list_specs()
+                self.assertEqual(saved["suffix"], ".agix")
+                self.assertTrue((Path(td) / "roundtrip-test.agix").exists())
+                listed = agix_store.list_agix()
                 self.assertEqual(listed["count"], 1)
-                self.assertEqual(listed["specs"][0]["mood"], "夜景")
-                loaded = spec_store.load_spec("roundtrip-test.spec")
+                self.assertEqual(listed["agix"][0]["mood"], "夜景")
+                loaded = agix_store.load_agix("roundtrip-test.agix")
                 self.assertEqual(loaded["spec"]["intent"]["mood"], "夜景")
                 # 坏 spec 不落盘
-                bad = spec_store.save_spec("bad", {"subject": "eiffel-tower",
+                bad = agix_store.save_agix("bad", {"subject": "eiffel-tower",
                                                    "intent": {"mood": "不存在"}})
                 self.assertFalse(bad["ok"])
-                self.assertFalse((Path(td) / "bad.spec").exists())
+                self.assertFalse((Path(td) / "bad.agix").exists())
             finally:
-                spec_store.SPEC_DIR = old
+                agix_store.AGIX_DIR = old
 
     def test_compile_scene_intent_to_scene(self):
         """声明式表达：中文意图编译成场景，错误在编译期拦下。"""
@@ -785,6 +785,133 @@ class TestIterationTools(unittest.TestCase):
         state = results[2]["scene"]
         self.assertEqual(state["camera"]["distance"], 4.5, "preview 不能改当前场景")
         self.assertEqual(state["post"]["exposure"], 1.0)
+
+
+class TestToolContract(unittest.TestCase):
+    """AI-first 工具契约：错误必须可自愈，不能崩溃或静默假成功。
+
+    AI 调工具时最常见的失败：漏必填参数、把参数结构写错、enum 值猜错。
+    历史上这些会 KeyError 崩溃或返回 ok:true 却什么都没改——AI 无法察觉。
+    这里锁住新的统一契约：所有失败都带 ok:false + error + next。
+    """
+
+    def call(self, name: str, args: dict) -> dict:
+        return tool_result(run_requests([req(1, name, args)])[0])
+
+    def test_missing_required_is_actionable(self):
+        r = self.call("add_entity", {"shape": "cube"})
+        self.assertFalse(r["ok"])
+        self.assertIn("id", r["error"])
+        self.assertTrue(r.get("next"))
+        self.assertTrue(r.get("example"), "应给可照抄的示例，AI 才能自救")
+
+    def test_missing_value_is_actionable(self):
+        r = self.call("set_scene", {"key": "camera.distance"})
+        self.assertFalse(r["ok"])
+        self.assertIn("value", r["error"])
+        self.assertTrue(r.get("next"))
+
+    def test_wrong_param_structure_not_silent_success(self):
+        # AI 曾把 patch_scene(path=..., value=...) 当 set_field 用，
+        # 旧行为返回 ok:true 但 set_fields=[] —— 假成功。现在必须拦下。
+        r = self.call("patch_scene", {"path": "post.exposure", "value": 2.0})
+        self.assertFalse(r["ok"])
+        self.assertIn("set", r.get("next", ""), "应引导改用 set:{字段:值}")
+
+    def test_enum_error_lists_allowed(self):
+        r = self.call("generate_lut", {"preset": "no_such_preset"})
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("allowed"))
+        self.assertTrue(r.get("next"))
+
+    def test_unknown_tool_suggests_alternative(self):
+        r = self.call("render_scene", {})
+        self.assertFalse(r["ok"])
+        self.assertIn("next", r)
+        self.assertTrue(r["next"])
+
+    def test_valid_call_still_works(self):
+        # 校验层不能误伤正常流程
+        r = run_requests([
+            req(1, "new_scene", {"name": "contract-check"}),
+            req(2, "add_entity", {"id": "box", "shape": "cube", "position": [0, 0, 0]}),
+            req(3, "set_scene", {"key": "camera.distance", "value": 9.0}),
+        ])
+        self.assertTrue(all(tool_result(x)["ok"] for x in r))
+        self.assertEqual(tool_result(r[2])["scene"]["camera"]["distance"], 9.0)
+
+    def test_alternative_required_field(self):
+        # compile_scene 的 spec / agix_file 是二选一，schema 的 required 表达不了
+        r = self.call("compile_scene", {"agix_file": "not_saved", "include_image": False})
+        self.assertTrue(r["ok"] or "不存在" in r.get("error", "") or "找不到" in r.get("error", ""),
+                        "给了 agix_file 就不该被判缺 spec")
+
+    def test_field_query_gives_legal_values(self):
+        # scene_fields 只给当前值 aces，AI 看不到 agx/punchy 这些合法枚举——
+        # 字段级查询必须在设值前就给出 allowed，而不是让 AI 先犯错再从报错里学。
+        r = self.call("list_capabilities", {"field": "post.tone_mapper"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["type"], "enum")
+        self.assertIn("agx", r["allowed"])
+        self.assertLess(len(json.dumps(r, ensure_ascii=False)), 800, "单字段查询必须远小于全量")
+
+    def test_field_query_unknown_suggests(self):
+        r = self.call("list_capabilities", {"field": "post.tone_mapperr"})
+        self.assertFalse(r["ok"])
+        self.assertIn("post.tone_mapper", r.get("suggest", []))
+
+    def test_enum_meta_matches_rust_source(self):
+        # FIELD_META 与 src/scene.rs 的 match 分支必须同步——
+        # 否则 AI 查到的 allowed 是过期的，比没有更糟。
+        import re
+        src = (ROOT / "src" / "scene.rs").read_text(encoding="utf-8")
+        tone = re.search(r'tone_mapper: match.*?\{(.*?)\n\s*\},', src, re.S).group(1)
+        agx = re.search(r'agx_look: match.*?\{(.*?)\n\s*\},', src, re.S).group(1)
+        from scene_model import FIELD_META
+        for lit in re.findall(r'"([^"]+)"', tone):
+            self.assertIn(lit, FIELD_META["post.tone_mapper"]["allowed"], f"Rust 支持 {lit} 但元数据漏了")
+        for lit in re.findall(r'"([^"]+)"', agx):
+            self.assertIn(lit, FIELD_META["post.agx_look"]["allowed"], f"Rust 支持 {lit} 但元数据漏了")
+
+    def test_search_rejects_partial_bigram_noise(self):
+        # 端到端实测卡点：search("水晶塔") 曾命中 demo/pointlights——
+        # 只因描述里有 bigram"水晶"。AI 会以为找到了"水晶塔"资产而选错。
+        # 现在要求概念单元完整命中，编造的多字资产应明确 found=false。
+        # 限定 kind=asset：知识库里可能有一篇讲这个坑的 pitfall（合理命中），
+        # 但资产表里绝不该有"水晶塔"。
+        r = self.call("search", {"query": "水晶塔", "kind": "asset"})
+        self.assertFalse(r.get("found"), f"编造资产不该假命中: {r.get('hits')}")
+        self.assertTrue(r.get("next"))
+
+    def test_search_multiword_returns_relevant(self):
+        r = self.call("search", {"query": "铁塔"})
+        self.assertTrue(r["found"])
+        self.assertTrue(any("eiffel" in (h.get("id") or "") for h in r.get("hits", [])))
+        # 完整词命中应排在只匹配部分 bigram 的条目之前
+        first = r["hits"][0]
+        self.assertIn("eiffel", first.get("id", ""))
+
+    def test_single_chinese_char_searchable(self):
+        # 端到端实测卡点：AI 搜"塔"返回"查询为空"，但铁塔 tags 明明有"铁塔"。
+        # 正则 {2,} 把单字过滤了——中文单字必须可用（英文单字母仍过滤）。
+        r = self.call("search", {"query": "塔"})
+        self.assertTrue(r["ok"], f"单字中文应可搜: {r}")
+        self.assertTrue(any("eiffel" in (h.get("id") or "") for h in r.get("hits", [])))
+        self.assertFalse(self.call("search", {"query": "a"})["ok"], "单字母英文仍应过滤")
+
+    def test_diagnosis_does_not_override_camera_path(self):
+        # 端到端实测卡点：compile_scene 装好 closeup+dolly_in 轨道后，
+        # 诊断无脑建议 model_closeup，应用后主体对比从 2% 降到 0%（更糟）。
+        from mcp_server import diagnose
+        stats = {"avg_luma": 100.0, "grid_luma": [90, 90, 90, 90, 99, 90, 90, 90, 90],
+                 "tone": [0.2, 0.5, 0.3], "dominant": []}
+        with_path = {"camera": {"path": [{"t": 0}, {"t": 1}]}}
+        patched = diagnose(stats, with_path)
+        self.assertNotIn("camera_recipe", patched.get("suggested_patch", {}),
+                         "有运镜轨道时不该塞固定 recipe")
+        without = diagnose(stats, {"camera": {}})
+        self.assertEqual(without["suggested_patch"].get("camera_recipe"), "model_closeup",
+                         "无轨道时仍应给 recipe 建议")
 
 
 if __name__ == "__main__":

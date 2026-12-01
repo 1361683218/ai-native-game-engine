@@ -1,0 +1,51 @@
+# Flappy：persist 存 vy(鸟竖直速度)、score、pipeX(管道 x)与 passed(是否已计分)。
+# 重力积分 vy -= g*dt; y += vy*dt；空格给向上冲量。管道用 pipeX 统一驱动上下两段并循环回右侧。
+# 穿过管道(pipeX 越过鸟)计分；碰撞/落地/超高重置鸟与分数。
+scene "flappy":
+    quality draft
+    height 20
+
+func _ready():
+    add_entity("bird", "sphere", Vector3(0, 5, 0), color=Vector3(1.0, 0.8, 0.1), scale=Vector3(0.7, 0.7, 0.7))
+    add_entity("pipe_top", "cube", Vector3(8, 9, 0), color=Vector3(0.1, 0.8, 0.2), scale=Vector3(1.5, 2, 1.5))
+    add_entity("pipe_bottom", "cube", Vector3(8, 1, 0), color=Vector3(0.1, 0.8, 0.2), scale=Vector3(1.5, 2, 1.5))
+    camera.height = 12
+
+func _update(dt):
+    persist vy = 0
+    persist score = 0
+    persist pipeX = 8
+    persist passed = 0
+
+    # 拍翅：给向上冲量（限制高度以免直接撞顶管）
+    if input_space == 1 and bird.position.y < 7.5:
+        vy = 5
+
+    # 重力积分
+    vy = vy - 0.5 * dt
+    bird.position.y = bird.position.y + vy * dt
+
+    # 管道从右向左移动，越界回到右侧
+    pipeX = pipeX - 6 * dt
+    if pipeX < -8:
+        pipeX = 8
+        passed = 0
+    pipe_top.position.x = pipeX
+    pipe_bottom.position.x = pipeX
+
+    # 穿过管道计分
+    if pipeX < bird.position.x and passed == 0:
+        score += 1
+        passed = 1
+
+    # 碰撞/落地/超高：重置
+    if bird.position.y < 0 or bird.position.y > 10:
+        score = 0
+        bird.position.y = 5
+        vy = 0
+    if abs(pipeX - bird.position.x) < 0.9 and (bird.position.y < 2 or bird.position.y > 8):
+        score = 0
+        bird.position.y = 5
+        vy = 0
+
+    camera.height = 12 + score * 2

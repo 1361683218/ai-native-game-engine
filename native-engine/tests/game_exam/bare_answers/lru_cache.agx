@@ -1,0 +1,39 @@
+# 考题12：LRU tile 缓存淘汰
+# 设计：persist recent 数组存访问历史（尾部为最近），hits/gx 用复合赋值跨帧累加；
+# 每帧访问 id=gx^2%7，先在 recent 里查找（命中 hits+=1 并 break），
+# 未命中则 append 并在超容量 3 时 erase(0) 淘汰最旧，同步 stream 账本。
+scene "lru-cache":
+    quality draft
+    height 8
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), scale=Vector3(2, 2, 2), color=Vector3(0.0, 1.0, 1.0))
+
+func _update(dt):
+    persist recent = []
+    persist hits = 0
+    persist gx = 0
+
+    stream_capacity(3 * 1024)
+    gx += 1
+    var id = (gx * gx) % 7
+    var before = hits
+
+    # 查找命中：命中即累加并提前退出
+    for i in range(len(recent)):
+        if recent[i] == id:
+            hits += 1
+            break
+
+    var last_evicted = -1
+    # 未命中：追加新项，超容量则淘汰最旧
+    if hits == before:
+        recent.append(id)
+        stream_load("t" + str(id), 0, 1024)
+        if len(recent) > 3:
+            var oldest = recent[0]
+            last_evicted = oldest
+            recent.erase(0)
+            stream_unload("t" + str(oldest))
+
+    var recent_len = len(recent)

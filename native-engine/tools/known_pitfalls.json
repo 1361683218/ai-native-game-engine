@@ -5,7 +5,14 @@
     "symptom": "GLB 加载失败只剩地面 / 新字段不认 / 画面没变化",
     "detail": "MCP 的 render 和 render_video 走 target/release/native-engine，不是 debug。只 cargo build 会用旧二进制。",
     "fix": "改完 Rust 必须 cargo build --release，然后 engine_health() 确认 release_binary=true。",
-    "tags": ["渲染", "构建", "GLB", "不生效", "cargo", "release"],
+    "tags": [
+      "渲染",
+      "构建",
+      "GLB",
+      "不生效",
+      "cargo",
+      "release"
+    ],
     "next": "engine_health() 自查二进制状态"
   },
   {
@@ -14,7 +21,14 @@
     "symptom": "tools/list 后客户端报校验失败，自测却全过",
     "detail": "自测是自己喂 JSON-RPC 给自己读，绕过协议校验。MCP 规范要求 tools/list 用 inputSchema 而不是 parameters。",
     "fix": "内部 TOOLS 沿用 parameters，tools/list 出口映射成 inputSchema；用 tests/test_mcp_client.py（官方 SDK）验证，别只信自测。",
-    "tags": ["协议", "MCP", "客户端", "inputSchema", "校验", "自测假阳性"],
+    "tags": [
+      "协议",
+      "MCP",
+      "客户端",
+      "inputSchema",
+      "校验",
+      "自测假阳性"
+    ],
     "next": "python3 -m unittest tests.test_mcp_client -v"
   },
   {
@@ -23,7 +37,14 @@
     "symptom": "model_doctor 报大量开放边/非流形，但渲染正常",
     "detail": "按顶点索引统计边时，UV seam 把同一空间位置拆成多个索引，全被当成洞。且开放边不影响光栅化。",
     "fix": "按量化后的空间位置统计边（×1e5 取整）；开放边/非流形降为 info，别用噪音淹没真问题。",
-    "tags": ["模型", "体检", "拓扑", "UV", "误报", "非流形"],
+    "tags": [
+      "模型",
+      "体检",
+      "拓扑",
+      "UV",
+      "误报",
+      "非流形"
+    ],
     "next": "model_doctor 的 findings 里区分 level，只看 error/warning"
   },
   {
@@ -32,7 +53,15 @@
     "symptom": "地平线是一条整齐的直线，雾色调了没用",
     "detail": "雾对某些视角覆盖有限，改 fog.color 几乎无效；硬边主要来自地面自身颜色偏亮。",
     "fix": "把地面 color 压暗到接近天空地平色（如 [0.045,0.035,0.045]）；雾色只做辅助对齐。",
-    "tags": ["雾", "天空", "地平线", "硬边", "地面", "夜景", "画面"],
+    "tags": [
+      "雾",
+      "天空",
+      "地平线",
+      "硬边",
+      "地面",
+      "夜景",
+      "画面"
+    ],
     "next": "render 后采样交界处像素验证，别凭感觉调"
   },
   {
@@ -41,7 +70,14 @@
     "symptom": "每次 render 后上下文涨 60 万字符，视觉 token 按文本计费",
     "detail": "handle_request 里先序列化 result 再 pop _image，base64 PNG 被塞进 text content。",
     "fix": "先 pop _image 再序列化；图片走独立 image content part，text 保持第一项兼容老客户端。",
-    "tags": ["上下文", "render", "图片", "base64", "token", "AI-first"],
+    "tags": [
+      "上下文",
+      "render",
+      "图片",
+      "base64",
+      "token",
+      "AI-first"
+    ],
     "next": "tests/test_mcp.py 断言 text < 5000 且不含 base64"
   },
   {
@@ -50,7 +86,14 @@
     "symptom": "apply_fix 返回成功，bad_ratio 降了但渲染出来还是被裁",
     "detail": "场景有 camera.path 时引擎只用关键帧，顶层 camera.distance 被忽略。修复 patch 改顶层字段等于没改。",
     "fix": "修复必须落到 path 每个 keyframe；只按单个坏帧算距离会漏其他 yaw 角，要对全帧取最大并留 15% margin。",
-    "tags": ["运镜", "裁切", "verify_video", "关键帧", "相机", "不生效"],
+    "tags": [
+      "运镜",
+      "裁切",
+      "verify_video",
+      "关键帧",
+      "相机",
+      "不生效"
+    ],
     "next": "verify_video(apply_fix=true) 后必须再 verify_video 复验"
   },
   {
@@ -59,7 +102,13 @@
     "symptom": "编排工具调用后 MCP 进程无响应，没有 JSON 返回",
     "detail": "render 返回的 diagnosis 是 list（problems），suggestions 是平级字段，不是嵌套 dict。按 dict 解析会抛异常。",
     "fix": "rendered.get('diagnosis', []) 当列表；rendered.get('suggestions', []) 平级取。编排 handler 要做容错。",
-    "tags": ["render", "诊断", "返回结构", "崩溃", "produce"],
+    "tags": [
+      "render",
+      "诊断",
+      "返回结构",
+      "崩溃",
+      "produce"
+    ],
     "next": "看 server stderr 的 traceback 定位，别猜"
   },
   {
@@ -68,7 +117,14 @@
     "symptom": "verify_video 加了一轮，AI 从不用；next 里写着让 AI 调一个不存在的工具",
     "detail": "工具实现、WORKFLOW 声明、next 提示三处不同步。AI 只看能力声明，不看源码。",
     "fix": "每加工具同步 WORKFLOW/TOOL_GROUPS/capabilities，并检查所有 next/prompt 指向真实工具。测试断言 WORKFLOW 提到关键工具。",
-    "tags": ["工具", "能力声明", "WORKFLOW", "AI", "发现", "漂移"],
+    "tags": [
+      "工具",
+      "能力声明",
+      "WORKFLOW",
+      "AI",
+      "发现",
+      "漂移"
+    ],
     "next": "search('能力声明') 查相关坑；tests 里 test_workflow_declares_new_capabilities"
   },
   {
@@ -77,7 +133,95 @@
     "symptom": "质量抽查报抽帧失败，明明 ffmpeg rc=0",
     "detail": "沙箱里 ffmpeg 写 /var/folders 临时目录会\"成功但文件不存在\"；末帧按 duration*0.92 取会越过末帧。",
     "fix": "用 image2pipe 从 stdout 读 PNG 不落地；末帧 clamp 到 (frames-2)/fps；抽帧失败判 unverified 不静默 pass。",
-    "tags": ["ffmpeg", "视频", "抽帧", "沙箱", "质量", "交付"],
+    "tags": [
+      "ffmpeg",
+      "视频",
+      "抽帧",
+      "沙箱",
+      "质量",
+      "交付"
+    ],
     "next": "render_video 的 frame_check 三帧都应有 luma 无 error"
+  },
+  {
+    "id": "tool-contract",
+    "title": "工具返回 ok:true 却什么都没改 / 缺参数直接断连",
+    "symptom": "patch_scene 报成功但 set_fields 为空；add_entity 缺 id 时 MCP 连接崩掉",
+    "detail": "AI 常把 patch_scene 当 set_field 用（传 path/value 而非 set:{字段:值}），旧实现静默忽略；Python 直调绕过 MCP schema 校验，缺必填参数触发 KeyError。现在 handle_tool 入口统一校验 required/未知参数/enum，协议层再兜底所有异常。",
+    "fix": "按返回的 next 提示改：patch_scene 用 set:{字段:值}；缺参按 example 补齐；enum 非法从 allowed 里选。不要忽略 ok:false。",
+    "tags": [
+      "MCP",
+      "工具",
+      "参数",
+      "静默失败",
+      "AI",
+      "校验",
+      "next"
+    ],
+    "next": "tests.test_mcp.TestToolContract 覆盖了这些契约"
+  },
+  {
+    "id": "field-legal-values",
+    "title": "scene_fields 只有当前值，AI 猜不出枚举合法值",
+    "symptom": "想设 tone_mapper=agx 却只知道当前是 aces；猜错再从报错里学，白费一轮",
+    "detail": "list_capabilities().scene_fields 是默认值快照（post.tone_mapper=aces），不含合法枚举；brief 只给名字。现在 list_capabilities(field=...) 单字段返回 allowed/min/max/note，约 250 字符。",
+    "fix": "设带枚举/范围的字段前先 list_capabilities(field=...)；FIELD_META 与 src/scene.rs 枚举由 test_enum_meta_matches_rust_source 守同步。",
+    "tags": [
+      "MCP",
+      "能力发现",
+      "字段",
+      "枚举",
+      "token",
+      "AI"
+    ],
+    "next": "list_capabilities(field='post.tone_mapper')"
+  },
+  {
+    "id": "single-char-cjk-search",
+    "title": "搜单字中文返回'查询为空'",
+    "symptom": "search('塔') 失败，但铁塔 tags 明明有'铁塔'；AI 以为资产不存在",
+    "detail": "_TOKEN_RE 用 [\\u4e00-\\u9fff]{2,} 要求至少 2 字，单字中文进不了分词。_tokenize 的单字分支因此永远走不到。",
+    "fix": "正则改中文 +（允许单字），英文数字仍 {2,} 避免噪音；单字匹配噪音由 min_matched 阈值兜住。",
+    "tags": [
+      "检索",
+      "中文",
+      "分词",
+      "单字",
+      "AI"
+    ],
+    "next": "search('塔') 现在能找到 eiffel-light"
+  },
+  {
+    "id": "diagnosis-overrides-path",
+    "title": "诊断补丁把精心取景的运镜轨道覆盖掉",
+    "symptom": "compile_scene 装好 closeup+dolly_in 后，render 诊断仍建议 model_closeup；应用后主体对比从 2% 降到 0%，更糟",
+    "detail": "diagnose() 的'主体不显著'分支无脑 patch['camera_recipe']='model_closeup'，硬编码 distance=4.5 覆盖 compile_scene 算好的取景。场景已有 camera.path 时不该套固定 recipe。",
+    "fix": "diagnose 检测 scene.camera.path，有轨道时不塞 recipe，改建议 frame_subject(entity_id, apply=true) 或 camera_path_overrides；无轨道时保留原行为。",
+    "tags": [
+      "诊断",
+      "运镜",
+      "取景",
+      "suggested_patch",
+      "AI",
+      "回归"
+    ],
+    "next": "test_diagnosis_does_not_override_camera_path 守此契约"
+  },
+  {
+    "id": "search-bigram-noise",
+    "title": "搜'水晶塔'命中 demo——bigram 散落匹配假命中",
+    "symptom": "search('水晶塔') 返回 demo/pointlights，只因描述里有'水晶'；AI 以为找到了资产而选错主体",
+    "detail": "旧检索要求 1/3 token 命中，中文 bigram 让'水晶塔'只匹配'水晶'就放行。现按空格拆概念单元、要求单元完整命中且信息量权重≥50%；编造的多字资产明确 found=false。",
+    "fix": "多字中文查不到就别用——引擎里没有该资产；用 search 看真实候选，或用单字/精确名。",
+    "tags": [
+      "检索",
+      "中文",
+      "bigram",
+      "噪音",
+      "假命中",
+      "资产选择",
+      "AI"
+    ],
+    "next": "search('铁塔') 精确命中 eiffel-light；search('水晶塔') 明确说没有"
   }
 ]

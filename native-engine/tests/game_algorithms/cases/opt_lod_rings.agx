@@ -1,0 +1,19 @@
+# 计算机优化 · LOD 距离环（level of detail 阈值可视化）
+# L2：编译期按距离环算出各等级的半径/密度/尺寸阈值并固化进场景。
+# 按相机距离实时切 LOD 档位是 L3（需逐帧距离计算与状态）。
+scene "opt-lod-rings":
+    subject eiffel-tower
+    mood studio
+    quality draft
+
+func _ready():
+    for level in range(4):
+        var radius = 4 + level * 4
+        var density = 16 - level * 4
+        var size = 0.5 - level * 0.1
+        add_particles("lod_ring", Vector3(radius, 0, 0), count=density, kind=0, size=size)
+        add_particles("lod_ring", Vector3(0 - radius, 0, 0), count=density, kind=0, size=size)
+        add_particles("lod_ring", Vector3(0, 0, radius), count=density, kind=0, size=size)
+        add_particles("lod_ring", Vector3(0, 0, 0 - radius), count=density, kind=0, size=size)
+    camera.distance = 32
+    camera.height = 18

@@ -1,0 +1,51 @@
+scene "raycast":
+    quality draft
+
+# FPS 射线-球命中判定
+# 射手在原点附近，3 个球形靶分别位于 +X / +Z / -Z（yaw=0 时朝 +X，即正前方靶）
+# persist: yaw=瞄准角(绕 Y), hits=累计命中数
+# 暴露 vars: hit(本帧命中), yaw, ray_dist(最近命中距离)
+func _ready():
+    add_entity("ground", "plane", Vector3(0, -2, 0), scale=Vector3(20, 20, 20), color=Vector3(0.3, 0.3, 0.3))
+    add_entity("shooter", "cube", Vector3(0, 1, 0), scale=Vector3(0.8, 0.8, 0.8), color=Vector3(0.3, 0.6, 1))
+    add_entity("tgt0", "sphere", Vector3(9, 1, 0), scale=Vector3(2, 2, 2), color=Vector3(0.2, 0.4, 0.9))
+    add_entity("tgt1", "sphere", Vector3(0, 1, 9), scale=Vector3(2, 2, 2), color=Vector3(0.2, 0.9, 0.4))
+    add_entity("tgt2", "sphere", Vector3(0, 1, -9), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.9, 0.2))
+
+func _update(dt):
+    persist yaw = 0
+    persist hits = 0
+
+    # A/D 转瞄准角，W/S 俯仰（可选，此处仅改 yaw）
+    if input_a == 1:
+        yaw = yaw - 2 * dt
+    if input_d == 1:
+        yaw = yaw + 2 * dt
+
+    var dirx = cos(yaw)
+    var dirz = sin(yaw)
+    var hit = 0
+    var ray_dist = 0
+    var best = 0
+
+    for i in range(3):
+        var ox = shooter.position.x
+        var oy = shooter.position.y
+        var oz = shooter.position.z
+        var vx = tgt[i].position.x - ox
+        var vy = tgt[i].position.y - oy
+        var vz = tgt[i].position.z - oz
+        var t = vx * dirx + vz * dirz
+        if t > 0:
+            var d2 = vx * vx + vy * vy + vz * vz - t * t
+            if d2 < 1.0:
+                hit = 1
+                if best == 0 or t < best:
+                    best = t
+                tgt[i].color.r = 1
+                tgt[i].color.g = 0
+                tgt[i].color.b = 0
+
+    if hit == 1:
+        hits += 1
+        ray_dist = best

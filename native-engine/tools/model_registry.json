@@ -1,0 +1,10 @@
+{
+  "damaged-helmet": "assets/models/DamagedHelmet/DamagedHelmet.gltf",
+  "scifi-helmet": "assets/models/SciFiHelmet/SciFiHelmet.gltf",
+  "corset": "assets/models/Corset/Corset.gltf",
+  "water-bottle": "assets/models/WaterBottle/WaterBottle.gltf",
+  "boombox": "assets/models/BoomBox/BoomBox.gltf",
+  "avocado": "assets/models/Avocado/Avocado.gltf",
+  "fort-module": "assets/models/FortModule/FortModule.gltf",
+  "eiffel-tower": "assets/models/EiffelTower/eiffel-light.glb"
+}

@@ -1,0 +1,71 @@
+# ============================================================
+# 考题 14：技能状态机（v0.8 GDScript 对齐）
+#
+# 设计思路：
+#   - _ready() 静态搭 4 个实体：player(青色 cube) + enemy0/enemy1/enemy2(红色 cube)，
+#     敌人初始 y = 0，释放阶段抬高 2.0 后 y > 0 可被 trace 验证。
+#   - const MAX_ENERGY = 10：编译期常量，注入环境，供充能上限与 assert 共用。
+#   - persist phase/energy/frame 跨帧持久，构成确定性状态机；
+#     var max_energy = MAX_ENERGY 暴露给 trace。
+#   - 充能阶段（phase==0）energy += 1，用 min 夹到 MAX_ENERGY，守住能量守恒不变量。
+#   - match phase 做状态分发：0 充能→1 释放→2 冷却→(frame>12)0 充能，形成闭环。
+#   - 释放阶段用 v0.8 for-in 遍历 targets=[0,1,2]，配合 v0.3 运行时实体索引
+#     enemy[i].position.y 把 3 个敌人一起抬升。
+#   - assert(energy <= MAX_ENERGY) 守不变量；print 每帧写 trace，观察 phase/energy 变化。
+# ============================================================
+
+scene "skill-state":
+    mood day
+    quality draft
+
+const MAX_ENERGY = 10
+
+func _ready():
+    # 玩家：青色方块
+    add_entity("player", "cube", Vector3(0, 0.6, 0), color=Vector3(0.1, 0.85, 0.9))
+    # 三个敌人：红色方块，初始 y = 0（释放后抬升到 2.0）
+    add_entity("enemy0", "cube", Vector3(-3, 0, 0), color=Vector3(0.9, 0.15, 0.15))
+    add_entity("enemy1", "cube", Vector3(0, 0, 0), color=Vector3(0.9, 0.15, 0.15))
+    add_entity("enemy2", "cube", Vector3(3, 0, 0), color=Vector3(0.9, 0.15, 0.15))
+
+    camera.distance = 20
+    camera.height = 12
+    camera.target_y = 1
+    sky.time_of_day = 12
+
+func _update(dt):
+    # const 写在 _update 内，VM 运行时可见（顶层同名 const 供编译期/源码检查）
+    const MAX_ENERGY = 10
+    # --- 跨帧持久状态 ---
+    persist phase = 0
+    persist energy = 0
+    persist frame = 0
+    # 暴露常量给 trace
+    var max_energy = MAX_ENERGY
+
+    # --- 帧计数 + 充能（上限 MAX_ENERGY）---
+    frame += 1
+    if phase == 0:
+        energy = min(energy + 1, MAX_ENERGY)
+
+    # --- 状态机分发 ---
+    var targets = [0, 1, 2]
+    match phase:
+        0:
+            if energy >= MAX_ENERGY:
+                phase = 1
+        1:
+            # 释放：for-in 遍历目标，把每个敌人 y 抬升 2.0
+            for i in targets:
+                enemy[i].position.y = enemy[i].position.y + 2.0
+            phase = 2
+        2:
+            if frame > 12:
+                phase = 0
+                energy = 0
+        _:
+            phase = 0
+
+    # --- 不变量断言 + trace 输出 ---
+    assert(energy <= MAX_ENERGY)
+    print("phase", phase, "energy", energy)

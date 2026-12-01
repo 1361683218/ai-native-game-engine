@@ -1,0 +1,27 @@
+# FPS · 后坐力扩散锥 / 霰弹弹丸散布（CS:GO / Valorant / Doom）
+# L2：编译期用整数采样算出圆形散布点阵。语言没有 sin/cos，用半径 5 的
+# 毕达哥拉斯整数三元组 (±3,±4)/(±4,±3) 加轴向点 (±5,0)/(0,±5) 生成完整圆
+# （半径 5 的圆上恰好 12 个整点，全部覆盖）。
+# 累积随机后坐（逐帧状态 + RNG）是 L3，这里只做确定性散布采样。
+scene "fps-spread-cone":
+    subject eiffel-tower
+    mood night
+    quality draft
+
+func _ready():
+    var radius = 5
+    var pellets = 8
+    # 轴向 4 点
+    for s in range(2):
+        var sign = 1 - 2 * s
+        add_particles("pellet", Vector3(sign * radius, 0, 0), count=4, kind=0, spread=6, intensity=pellets)
+        add_particles("pellet", Vector3(0, 0, sign * radius), count=4, kind=0, spread=6, intensity=pellets)
+    # (+-3,+-4) 与 (+-4,+-3) 共 8 点，加上轴向 4 点 = 12 个整点
+    for a in range(2):
+        for b in range(2):
+            var sx = 1 - 2 * a
+            var sz = 1 - 2 * b
+            add_particles("pellet", Vector3(sx * 3, 0, sz * 4), count=4, kind=0, spread=6, intensity=pellets - a - b)
+            add_particles("pellet", Vector3(sx * 4, 0, sz * 3), count=4, kind=0, spread=6, intensity=pellets - a - b)
+    camera.fov = 70
+    post.motion_blur_enabled = true

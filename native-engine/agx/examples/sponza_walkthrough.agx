@@ -1,0 +1,31 @@
+# Sponza 柱廊穿越（v1.2 运行时自由相机演示）
+# VM 每帧写 camera.position / camera.look_at，render_exam.py 逐帧渲染成视频。
+# 相机沿中庭 z 轴从入口推进到深处，微仰看拱廊与穹顶——
+# 这是"考题答案直接出惊艳画面"的示范：AGX 脚本即运镜，画面与评分 trace 同源。
+
+scene "sponza-walkthrough":
+    subject sponza
+    mood sunset
+    quality final
+
+func _ready():
+    var sponza = add_model("sponza", "assets/models/sponza/Sponza.gltf", scale=12)
+    fog.density = 0.0015
+    fog.max_distance = 900
+    camera.far = 3000
+    camera.fov = 68
+    post.exposure = 1.25
+    post.bloom_intensity = 0.35
+    light.intensity = 2.0
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    # 24 帧走完 t=0..2.4，映射到 make_sponza 验证过的 5 段机位（u=t/2.4 ∈ [0,1]）
+    var u = clamp(t / 2.4, 0, 1)
+    # 斜侧建立镜头 → 柱廊推进：x 从 60 扫到 -90，z 40→30，y 20→14
+    var x = 60 - u * 150
+    var y = 20 - u * 6
+    var z = 40 - u * 10
+    camera.position = Vector3(x, y, z)
+    camera.look_at = Vector3(-x, 30 - u * 10, -z)

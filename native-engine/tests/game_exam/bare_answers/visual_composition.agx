@@ -1,0 +1,18 @@
+# 考题17：暖色调主体特写
+# 设计思路：mood sunset 给暖色天空；居中的暖橙 cube 作主体并 frame_subject 取景；
+# VM 逐帧写 post.exposure（脉动）与 camera.yaw（环绕）。
+scene "visual-composition":
+    quality draft
+    mood sunset
+    height 8
+
+func _ready():
+    add_entity("hero", "cube", Vector3(0, 0, 0), scale=Vector3(4, 4, 4), color=Vector3(1.0, 0.35, 0.12))
+    frame_subject("hero")
+    add_light(Vector3(4, 6, 6), Vector3(1.0, 0.6, 0.3), radius=12, intensity=1.2)
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    post.exposure = 1.1 + 0.25 * sin(t)
+    camera.yaw = 6 * t

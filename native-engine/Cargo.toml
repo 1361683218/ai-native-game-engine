@@ -11,6 +11,19 @@ pollster = "0.4"
 serde_json = "1"
 winit = "0.30"
 image = "0.25"
+# 高模资产格式支持：Draco 几何压缩（Sketchfab/Khronos 高模普遍使用）
+draco-core = { version = "2.5", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+# KTX2/Basis Universal 纹理：glTF 高模普遍用 KTX2 压缩贴图
+ktx2-rw = "0.2"
+# AI Game Studio 桌面端：egui 工具 UI + HTTP 调 LLM（API key 只存内存）
+eframe = "0.36.2"
+egui = "0.36.2"
+egui_dock = "0.21.0"  # UE/VSCode 式可拖动停靠面板
+reqwest = { version = "0.11", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[[bin]]
+name = "studio"
+path = "src/bin/studio/main.rs"
 
 [profile.release]
 opt-level = 3

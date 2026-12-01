@@ -1,0 +1,23 @@
+# 考题 18：动态画面验证 —— 往复运动的红色方块
+# 设计思路：
+#   - _ready() 静态搭景：一个高饱和红色立方体（R 远大于 G/B），scale 2 放大，
+#     用 frame_subject("mover")（传字符串 id）让相机对准它。
+#   - _update(dt)：persist t 跨帧累加；直接改实体本身的位置——
+#     mover.position.x = 6 * sin(t) 做大振幅水平往复，
+#     mover.position.y = 2 + 1.5 * sin(t * 2) 叠加垂直周期运动，
+#     两者都由 VM 逐帧写入，指纹差异足够大。
+#   - 不碰相机绕转、不碰曝光（自动曝光会抵消脉动），确保画面"真的在动"。
+
+scene "motion-capture":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("mover", "cube", Vector3(0, 0, 0), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.2, 0.3))
+    frame_subject("mover")
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    mover.position.x = 6 * sin(t)
+    mover.position.y = 2 + 1.5 * sin(t * 2)

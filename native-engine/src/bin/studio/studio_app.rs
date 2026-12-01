@@ -1,0 +1,392 @@
+//! AI Game Studio 应用逻辑（egui_dock 可拖动停靠布局 + 后台任务）。
+
+use eframe::egui;
+use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+/// 可拖动面板标签（UE/VSCode 式 docking）
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Explorer,   // 工程树（左）
+    Agent,      // AI 对话（右）
+    Preview,    // 游戏预览
+    Source,     // .agx 源码
+    Wizard,     // 步骤向导
+}
+
+/// 对话消息
+#[derive(Clone)]
+pub struct ChatMsg {
+    pub role: Role,
+    pub text: String,
+}
+#[derive(Clone, PartialEq)]
+pub enum Role { User, Ai, System }
+
+/// 后台任务结果
+pub enum TaskResult {
+    Log(String),
+    Generated(String),
+    Compiled(Result<serde_json::Value, String>),
+    VmDone(Result<serde_json::Value, String>),
+    Preview(Result<std::path::PathBuf, String>),
+    Done,
+}
+
+pub struct StudioApp {
+    // AI 配置（API key 只存内存）
+    provider: String,
+    base_url: String,
+    model: String,
+    api_key: String,
+    game_name: String,
+    // 状态
+    source: String,
+    chat: Vec<ChatMsg>,
+    chat_input: String,
+    step: usize,
+    step_error: Option<usize>,
+    busy: bool,
+    auto_chain: bool,
+    preview: Option<egui::TextureHandle>,
+    // 工程树缓存
+    explorer_cache: Vec<(String, std::path::PathBuf)>,
+    // docking
+    dock: DockState<Tab>,
+    // 后台通信
+    tx: Sender<TaskResult>,
+    rx: Receiver<TaskResult>,
+}
+
+impl StudioApp {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        // 默认布局：左 Explorer / 中 Preview+Source+Wizard / 右 Agent
+        let mut dock = DockState::new(vec![Tab::Preview, Tab::Source, Tab::Wizard]);
+        let root = NodeIndex(0);  // DockState::new 的初始根节点
+        // fraction 是新节点占的比例：左 Explorer 22%，右 Agent 28%，中间预览 50%
+        let [center, _explorer] = dock.main_surface_mut().split_left(root, 0.22, vec![Tab::Explorer]);
+        let [_center, _agent] = dock.main_surface_mut().split_right(center, 0.28, vec![Tab::Agent]);
+
+        Self {
+            provider: "mock".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini".into(),
+            api_key: String::new(),
+            game_name: "my-game".into(),
+            source: String::new(),
+            chat: vec![ChatMsg { role: Role::System,
+                text: "欢迎使用 AI Game Studio。描述你想做的游戏，我来写 .agx 代码。".into() }],
+            chat_input: String::new(),
+            step: 0,
+            step_error: None,
+            busy: false,
+            auto_chain: false,
+            preview: None,
+            explorer_cache: Vec::new(),
+            dock,
+            tx,
+            rx,
+        }
+    }
+
+    fn log(&mut self, msg: impl Into<String>) {
+        self.chat.push(ChatMsg { role: Role::System, text: msg.into() });
+        if self.chat.len() > 200 { self.chat.remove(1); }
+    }
+
+    /// 扫描工程里的 .agx 文件
+    fn refresh_explorer(&mut self) {
+        let mut files = Vec::new();
+        for dir in ["games", "studio/work", "tests/game_exam/answers"] {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                for e in rd.flatten() {
+                    let path = e.path();
+                    if path.extension().and_then(|s| s.to_str()) == Some("agx") {
+                        files.push((format!("{}/{}", dir, e.file_name().to_string_lossy()), path));
+                    }
+                }
+            }
+        }
+        files.sort();
+        self.explorer_cache = files;
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(r) = self.rx.try_recv() {
+            match r {
+                TaskResult::Log(s) => self.log(s),
+                TaskResult::Generated(src) => {
+                    self.source = src.clone();
+                    self.step = 2;
+                    self.busy = false;
+                    self.chat.push(ChatMsg { role: Role::Ai,
+                        text: format!("已生成游戏代码（{} 字符）。「源码」面板可查看，下一步点「编译检查」。", src.len()) });
+                }
+                TaskResult::Compiled(Ok(v)) => {
+                    self.step = 3;
+                    self.busy = false;
+                    let n = v.pointer("/scene/entities").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                    self.log(format!("[编译] ✓ 通过，{} 个实体", n));
+                    if self.auto_chain { self.vm(); }
+                }
+                TaskResult::Compiled(Err(e)) => {
+                    self.step_error = Some(3);
+                    self.busy = false;
+                    self.auto_chain = false;
+                    self.log(format!("[编译] ✗ {}", e));
+                }
+                TaskResult::VmDone(Ok(v)) => {
+                    self.step = 4;
+                    self.busy = false;
+                    let frames = v.get("frames").and_then(|x| x.as_u64()).unwrap_or(0);
+                    self.log(format!("[VM] ✓ 跑通 {} 帧", frames));
+                    if self.auto_chain {
+                        self.auto_chain = false;
+                        self.preview();
+                        self.log("[向导] 全部检查通过，点击「启动游戏」开始");
+                    }
+                }
+                TaskResult::VmDone(Err(e)) => {
+                    self.step_error = Some(4);
+                    self.busy = false;
+                    self.auto_chain = false;
+                    self.log(format!("[VM] ✗ {}", e));
+                }
+                TaskResult::Preview(Ok(path)) => {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        if let Ok(img) = image::load_from_memory(&bytes) {
+                            let rgba = img.to_rgba8();
+                            let (w, h) = rgba.dimensions();
+                            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                                [w as usize, h as usize], rgba.as_raw());
+                            self.preview = Some(ctx.load_texture("game-preview", pixels,
+                                egui::TextureOptions::LINEAR));
+                            self.log("[预览] ✓ 画面已更新");
+                        }
+                    }
+                    self.busy = false;
+                }
+                TaskResult::Preview(Err(e)) => {
+                    self.busy = false;
+                    self.log(format!("[预览] ✗ {}", e));
+                }
+                TaskResult::Done => { self.busy = false; }
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    // ---- 各面板 UI ----
+    fn ui_explorer(&mut self, ui: &mut egui::Ui) {
+        ui.heading("工程");
+        ui.separator();
+        if ui.button("刷新").clicked() { self.refresh_explorer(); }
+        if self.explorer_cache.is_empty() { self.refresh_explorer(); }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut clicked = None;
+            for (name, path) in &self.explorer_cache {
+                let icon = if name.starts_with("games/") { "◈" } else { "▤" };
+                if ui.selectable_label(false, format!("{} {}", icon, name)).clicked() {
+                    clicked = Some(path.clone());
+                }
+            }
+            if let Some(p) = clicked {
+                if let Ok(s) = std::fs::read_to_string(&p) {
+                    self.source = s;
+                    self.log(format!("[工程] 加载 {}", p.display()));
+                }
+            }
+        });
+    }
+
+    fn ui_agent(&mut self, ui: &mut egui::Ui) {
+        // 顶部：连接设置（折叠，不占对话空间）
+        ui.collapsing("⚙ AI 连接", |ui| {
+            egui::ComboBox::from_label("服务商")
+                .selected_text(&self.provider).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.provider, "mock".into(), "演示模式（无需 API）");
+                    ui.selectable_value(&mut self.provider, "openai".into(), "OpenAI 兼容");
+                    ui.selectable_value(&mut self.provider, "anthropic".into(), "Anthropic");
+                });
+            if self.provider == "openai" {
+                ui.label("接口地址"); ui.text_edit_singleline(&mut self.base_url);
+                ui.label("模型"); ui.text_edit_singleline(&mut self.model);
+            }
+            ui.label("API Key（只存内存）");
+            ui.add(egui::TextEdit::singleline(&mut self.api_key).password(true));
+            ui.label("游戏名"); ui.text_edit_singleline(&mut self.game_name);
+        });
+        ui.separator();
+
+        // 对话区
+        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+            for msg in &self.chat {
+                let (color, prefix) = match msg.role {
+                    Role::User => (egui::Color32::from_rgb(56,189,248), "你"),
+                    Role::Ai => (egui::Color32::GREEN, "AI"),
+                    Role::System => (egui::Color32::GRAY, "系统"),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(color, format!("[{}]", prefix));
+                    ui.label(&msg.text);
+                });
+            }
+        });
+        ui.separator();
+
+        // 输入框
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.chat_input)
+                .hint_text("描述游戏，回车发送…").desired_width(ui.available_width() - 70.0));
+            if ui.add_enabled(!self.busy, egui::Button::new("发送")).clicked() {
+                self.send_chat();
+            }
+        });
+        if ui.add_enabled(self.step >= 2 && !self.busy, egui::Button::new("一键：编译→验证→预览")).clicked() {
+            self.auto_chain = true;
+            self.compile();
+        }
+        if self.busy { ui.label(egui::RichText::new("● 处理中…").color(egui::Color32::from_rgb(56,189,248))); }
+    }
+
+    fn ui_preview(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("刷新预览").clicked() { self.preview(); }
+            if ui.add_enabled(self.step >= 3, egui::Button::new("▶ 试玩")).clicked() { self.play(); }
+        });
+        ui.separator();
+        if let Some(tex) = &self.preview {
+            let avail = ui.available_size();
+            let scale = (avail.x / tex.size_vec2().x).min(avail.y / tex.size_vec2().y).min(1.0);
+            ui.image(egui::load::SizedTexture::new(tex.id(), tex.size_vec2() * scale));
+        } else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(60.0);
+                ui.label(egui::RichText::new("▧").size(48.0).weak());
+                ui.label("游戏画面会显示在这里");
+                ui.label(egui::RichText::new("在右侧 Agent 描述游戏 → 生成 → 验证").small().weak());
+            });
+        }
+        ui.label(egui::RichText::new("试玩：WASD 移动 · 空格 动作 · ESC 退出").small().weak());
+    }
+
+    fn ui_source(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading(".agx 源码");
+            if !self.source.is_empty() { ui.label(egui::RichText::new(format!("{} 行", self.source.lines().count())).small().weak()); }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| { ui.monospace(&self.source); });
+    }
+
+    fn ui_wizard(&mut self, ui: &mut egui::Ui) {
+        ui.heading("制作步骤");
+        ui.label(egui::RichText::new("一步步完成，面板可拖动停靠").small().weak());
+        ui.separator();
+        let steps = ["描述游戏", "AI 生成代码", "编译检查", "试玩验证", "启动游戏"];
+        for (i, name) in steps.iter().enumerate() {
+            let n = i + 1;
+            ui.horizontal(|ui| {
+                let (color, mark) = if self.step_error == Some(n) { (egui::Color32::RED, "✗") }
+                    else if self.step >= n { (egui::Color32::GREEN, "✓") }
+                    else if self.step == n - 1 { (egui::Color32::from_rgb(56,189,248), "●") }
+                    else { (egui::Color32::GRAY, "○") };
+                ui.colored_label(color, format!("{} {}", mark, name));
+            });
+            ui.indent(format!("step-{}", n), |ui| {
+                match n {
+                    3 => { if ui.add_enabled(self.step >= 2 && !self.busy, egui::Button::new("检查")).clicked() { self.compile(); } }
+                    4 => { if ui.add_enabled(self.step >= 3 && !self.busy, egui::Button::new("验证")).clicked() { self.vm(); } }
+                    5 => { if ui.add_enabled(self.step >= 4 && !self.busy, egui::Button::new("启动")).clicked() { self.play(); } }
+                    _ => {}
+                }
+            });
+        }
+    }
+
+    // ---- 后台任务 ----
+    fn send_chat(&mut self) {
+        let text = self.chat_input.trim().to_string();
+        if text.is_empty() { return; }
+        self.chat.push(ChatMsg { role: Role::User, text: text.clone() });
+        self.chat_input.clear();
+        self.step = 1;
+        self.generate(text);
+    }
+
+    fn generate(&mut self, prompt: String) {
+        self.busy = true;
+        let (tx, provider, base, model, key, name) = (
+            self.tx.clone(), self.provider.clone(), self.base_url.clone(),
+            self.model.clone(), self.api_key.clone(), self.game_name.clone(),
+        );
+        std::thread::spawn(move || {
+            crate::studio_tasks::generate(tx, provider, base, model, key, name, prompt);
+        });
+    }
+    fn compile(&mut self) {
+        self.busy = true;
+        let (tx, src) = (self.tx.clone(), self.source.clone());
+        std::thread::spawn(move || crate::studio_tasks::compile(tx, src));
+    }
+    fn vm(&mut self) {
+        self.busy = true;
+        let (tx, src) = (self.tx.clone(), self.source.clone());
+        std::thread::spawn(move || crate::studio_tasks::vm(tx, src, 30));
+    }
+    fn preview(&mut self) {
+        self.busy = true;
+        let (tx, src) = (self.tx.clone(), self.source.clone());
+        std::thread::spawn(move || crate::studio_tasks::preview(tx, src, 10));
+    }
+    fn play(&mut self) {
+        match crate::studio_tasks::play(&self.game_name) {
+            Ok(_) => { self.step = 5; self.log("[试玩] ✓ 游戏窗口已启动"); }
+            Err(e) => { self.step_error = Some(5); self.log(format!("[试玩] ✗ {}", e)); }
+        }
+    }
+}
+
+/// egui_dock 的 TabViewer：把每个标签映射到 StudioApp 的面板绘制
+struct AppTabViewer<'a>(&'a mut StudioApp);
+
+impl<'a> TabViewer for AppTabViewer<'a> {
+    type Tab = Tab;
+    fn id(&mut self, tab: &mut Tab) -> egui::Id { egui::Id::new(format!("{:?}", tab)) }
+    fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
+        match tab {
+            Tab::Explorer => "📁 工程".into(),
+            Tab::Agent => "✦ AI 对话".into(),
+            Tab::Preview => "▧ 游戏预览".into(),
+            Tab::Source => "⌘ .agx 源码".into(),
+            Tab::Wizard => "✓ 制作步骤".into(),
+        }
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        match tab {
+            Tab::Explorer => self.0.ui_explorer(ui),
+            Tab::Agent => self.0.ui_agent(ui),
+            Tab::Preview => self.0.ui_preview(ui),
+            Tab::Source => self.0.ui_source(ui),
+            Tab::Wizard => self.0.ui_wizard(ui),
+        }
+    }
+}
+
+impl eframe::App for StudioApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 临时移出 dock，避免 self.dock 与 self 同时可变借用
+        let mut dock = std::mem::replace(&mut self.dock, DockState::new(vec![]));
+        let style = Style::from_egui(ui.style().as_ref());
+        DockArea::new(&mut dock)
+            .style(style)
+            .show_inside(ui, &mut AppTabViewer(self));
+        self.dock = dock;
+    }
+}

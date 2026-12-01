@@ -1,0 +1,81 @@
+# ============================================================
+# 考题 15：事件驱动技能系统（v0.9 综合）
+#
+# 设计思路：
+#   - flags 用 persist 做跨帧位掩码：每帧 |1|2|4|8 置满 4 个槽（=15），
+#     触发帧再 &= ~8 清掉 bit3（=7）。
+#   - fired 用 persist 做「是否已触发」闩锁，保证 emit 只发生一次（hits=1）。
+#   - after(1.0) 到点后 emit("cast", 3)，payload=3 即技能槽编号；
+#     pending("cast") 在本帧为真时启动 0.5 秒命名定时器 cooldown。
+#   - slot 用类型注解 var 声明为 0，fired 后改写成 3，使 when 守卫命中的
+#     分支 damage(3,2) = 3**2+2 = 11。
+#   - hi = scores.sorted().max() 取 [3,1,4,1] 排序后最大值 4。
+#   - damage 是纯表达式用户函数（含默认参数 + 幂运算），可在 _update 内联。
+# ============================================================
+
+scene "event-ability":
+    subject eiffel-tower
+    mood studio
+    quality draft
+
+# UE 事件：顶层必须先声明，才能在 _update 里 emit
+signal cast
+
+# 默认参数（bonus=1）+ 幂运算（base ** 2）的纯表达式函数
+func damage(base, bonus=1):
+    return base ** 2 + bonus
+
+func _ready():
+    # player：青色 cube
+    add_entity("player", "cube", Vector3(0, 0.6, 0), color=Vector3(0.0, 1.0, 1.0))
+    # enemy0：红色 cube
+    add_entity("enemy0", "cube", Vector3(3, 0.6, 0), color=Vector3(1.0, 0.0, 0.0))
+    camera.distance = 12
+    camera.height = 8
+    camera.target_y = 0.6
+
+func _update(dt):
+    # 类型注解风格变量（弱类型，注解被忽略）
+    var slot: int = 0
+    # 跨帧位掩码与触发闩锁
+    persist flags = 0
+    persist fired = false
+
+    # 4 个技能槽全部置为就绪（bit0-3 全 1 -> 15）
+    flags |= 1
+    flags |= 2
+    flags |= 4
+    flags |= 8
+
+    # 技能触发：1 秒后且从未触发过
+    if after(1.0) and not fired:
+        emit("cast", 3)      # payload = 技能槽编号 3
+        fired = true
+        flags &= ~8          # 清 bit3：15 -> 7
+
+    # 触发后 slot 定为 3，使 when 守卫分支命中
+    if fired:
+        slot = 3
+
+    # 冷却定时器：本帧触发则启动 0.5 秒定时器
+    if pending("cast"):
+        timer("cooldown", 0.5)
+
+    # when 守卫分发：energy=8 >= 5，命中 damage(3,2)=11
+    var energy = 8
+    var dmg = 0
+    match slot:
+        3 when energy >= 5:
+            dmg = damage(3, 2)
+        3:
+            dmg = damage(3)
+        _:
+            dmg = 0
+
+    # 数组链路：sorted 后取最大值
+    var scores = [3, 1, 4, 1]
+    var hi = scores.sorted().max()
+
+    # 事件/定时器查询（暴露给评分器）
+    var hits = emit_count("cast")
+    var cooling = timer_done("cooldown")

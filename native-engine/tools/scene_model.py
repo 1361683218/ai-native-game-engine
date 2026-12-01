@@ -41,6 +41,30 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.bloom_threshold": 0.7,
     "post.bloom_intensity": 0.9,
     "post.exposure": 1.0,
+    "post.fxaa_enabled": False,
+    "post.tone_mapper": "aces",
+    "post.agx_look": "default",
+    "post.contact_shadow_enabled": False,
+    "post.contact_shadow_length": 0.5,
+    "post.contact_shadow_steps": 12,
+    "post.contact_shadow_strength": 0.8,
+    "post.lut_file": None,
+    "post.lut_intensity": 1.0,
+    "post.hzb_debug": False,
+    "post.rt_shadow_debug": False,      # v4.0 硬件 RT 阴影（需 GPU 支持 ray query；默认关，零开销）
+    "post.frustum_culling": True,
+    "post.gpu_driven": True,
+    "post.gpu_skinning": True,
+    "post.merge_submeshes": True,
+    "post.occlusion_culling": True,
+    "post.soft_shadow": False,
+    "post.csm_enabled": False,
+    "post.color_slope": [1.0, 1.0, 1.0],
+    "post.color_offset": [0.0, 0.0, 0.0],
+    "post.color_power": [1.0, 1.0, 1.0],
+    "post.color_saturation": 1.0,
+    "post.color_contrast": 1.0,
+    "post.color_temperature": 0.0,
     "post.ao_intensity": 1.0,
     "post.ao_radius": 3.5,
     "post.ao_fade": 0.01,
@@ -85,6 +109,80 @@ SCENE_FIELDS: dict[str, Any] = {
     "sky.star_intensity": 1.0,
     "sky.turbidity": 1.0,
 }
+
+# 字段元数据：只有"合法值/范围"这类约束才需要显式登记——
+# SCENE_FIELDS 只存当前默认值，AI 看不到 tone_mapper 还能填 agx。
+# 求解逻辑在 src/scene.rs 的 match/f32_val，这里保持同步（test_scene_model 校验）。
+FIELD_META: dict[str, dict[str, Any]] = {
+    "post.tone_mapper": {
+        "type": "enum", "allowed": ["aces", "agx", "AgX", "agx2"],
+        "note": "aces=电影色调映射（默认）；agx=UE5 AgX 宽动态；AgX/agx2 是 agx 别名",
+        "source": "src/scene.rs: tone_mapper match",
+    },
+    "post.agx_look": {
+        "type": "enum", "allowed": ["default", "golden", "punchy"],
+        "note": "仅 tone_mapper=agx 时生效；punchy 是高对比电影感",
+        "source": "src/scene.rs: agx_look match",
+    },
+    "post.ssgi_denoise": {
+        "type": "int", "min": 0, "max": 4,
+        "note": "À-Trous 降噪迭代次数；0=不降噪（有噪点）、2=默认、4=更平滑但更糊",
+    },
+    "fog.steps": {
+        "type": "int", "min": 4, "max": 64,
+        "note": "体积雾步进数，越高越平滑越慢",
+    },
+    "sky.time_of_day": {
+        "type": "float", "min": 0.0, "max": 24.0,
+        "note": "仅 sky.procedural=true 时生效；12=正午、18=日落、22=夜晚",
+    },
+    "camera.fov": {
+        "type": "float", "min": 10.0, "max": 120.0,
+        "note": "垂直视角（度）；越小越长焦",
+    },
+    "post.csm_enabled": {
+        "type": "bool",
+        "note": "两级 CSM 阴影（texture_2d_array）；开启后近景阴影更锐利，默认关闭保基线",
+    },
+    "post.soft_shadow": {
+        "type": "bool",
+        "note": "PCSS 软阴影（自适应半影）；与 csm_enabled 可独立开启",
+    },
+    "post.lut_file": {
+        "type": "path",
+        "note": "3D LUT 路径（.cube）；先用 generate_lut 生成，再填这里",
+    },
+}
+
+
+def field_info(key: str) -> dict[str, Any]:
+    """查单个字段的元数据：类型、合法值/范围、默认值、说明。未知字段返回建议。"""
+    if key not in SCENE_FIELDS:
+        import difflib
+        near = difflib.get_close_matches(key, list(SCENE_FIELDS), n=3, cutoff=0.4)
+        return {"ok": False, "error": f"未知字段 {key}",
+                "suggest": near, "next": "调 list_capabilities() 看 scene_fields 全部字段" if not near
+                else f"是不是想用 {near[0]}？"}
+    default = SCENE_FIELDS[key]
+    meta = FIELD_META.get(key, {})
+    kind = meta.get("type")
+    if not kind:
+        kind = ("bool" if isinstance(default, bool) else "int" if isinstance(default, int)
+                else "float" if isinstance(default, float) else "string" if isinstance(default, str)
+                else "null" if default is None else "array" if isinstance(default, list) else "object")
+    out = {"ok": True, "field": key, "type": kind, "default": default}
+    if "allowed" in meta:
+        out["allowed"] = meta["allowed"]
+    if "min" in meta:
+        out["min"] = meta["min"]
+    if "max" in meta:
+        out["max"] = meta["max"]
+    if "note" in meta:
+        out["note"] = meta["note"]
+    if "source" in meta:
+        out["source"] = meta["source"]
+    out["next"] = "用 patch_scene({set: { FIELD: value }}) 或 set_scene(key, value) 改"
+    return out
 
 # 预设：AI 用名字选视觉基调，不用记参数
 PRESETS: dict[str, dict[str, Any]] = {
@@ -228,6 +326,17 @@ MODELS: dict[str, str] = {
     "avocado": "assets/models/Avocado/Avocado.gltf",
     "fort-module": "assets/models/FortModule/FortModule.gltf",  # 22 个建筑模块（45 primitive）
     "eiffel-tower": "assets/models/EiffelTower/eiffel-light.glb",  # CC0 原始 GLB，19k 三角形（引擎原生支持）
+    # Poly Haven CC0 雕塑（2026-11-29 导入，2K PBR 贴图）
+    "gothic-statue": "assets/models/gothic_statue/gothic_statue_2k.gltf",
+    "porcelain-horse": "assets/models/horse_statue_01/horse_statue_01_2k.gltf",
+    "bronze-ray": "assets/models/bronze_ray_statue/bronze_ray_statue_2k.gltf",
+    "chandelier": "assets/models/Chandelier_01/Chandelier_01_1k.gltf",
+    # 程序化石拱：矩形截面沿半圆扫掠，避免方块拼拱的台阶感（tools/make_stone_arch.py）
+    "stone-arch": "assets/models/stone_arch/stone_arch.gltf",
+    # Khronos 官方 Draco 压缩城市：135 mesh / 167 submesh，含建筑、道路、天际线（CC0）
+    "virtual-city": "assets/models/virtual-city/VirtualCity.gltf",
+    # Khronos Sponza：经典石构柱廊庭院，103 primitive / 25 材质 / 69 张 PBR 贴图（CC-BY 3.0）
+    "sponza": "assets/models/sponza/Sponza.gltf",
 }
 
 # 模型坐标补偿预设（glTF 常为 Z-up / 面朝 +Y，需要转正）
@@ -240,7 +349,14 @@ MODEL_ROTATIONS: dict[str, list[float]] = {
     "boombox": [0.0, 0.0, 0.0],
     "avocado": [0.0, 0.0, 0.0],
     "fort-module": [0.0, 0.0, 0.0],
+    "virtual-city": [0.0, 0.0, 0.0],
+    "sponza": [0.0, 0.0, 0.0],
     "eiffel-tower": [0.0, 0.0, 0.0],
+    "gothic-statue": [0.0, 0.0, 0.0],
+    "porcelain-horse": [0.0, 0.0, 0.0],
+    "bronze-ray": [0.0, 0.0, 0.0],
+    "chandelier": [0.0, 0.0, 0.0],
+    "stone-arch": [0.0, 0.0, 0.0],
 }
 
 # 原始 glTF 单位差异极大（Corset 高 0.058，SciFiHelmet 高 2.9），
@@ -253,7 +369,14 @@ MODEL_SCALES: dict[str, float] = {
     "boombox": 60.0,
     "avocado": 13.0,
     "fort-module": 1.0,
+    "virtual-city": 1.0,  # 根节点已含 0.0254 英寸换算，场景内约 40 单位
+    "sponza": 1.0,  # 根节点 scale=0.008，场景内约 30×11×18 单位
     "eiffel-tower": 0.1,  # 模型真实高 330m，1:10 落到场景 33 单位
+    "gothic-statue": 1.5,    # 原始高 1.74m
+    "porcelain-horse": 7.0,  # 原始高仅 0.22m，放大到 1.5m
+    "bronze-ray": 3.0,       # 原始高 0.59m，放大到 1.8m
+    "chandelier": 1.0,
+    "stone-arch": 1.0,
 }
 
 

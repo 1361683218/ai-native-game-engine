@@ -1,0 +1,66 @@
+# 打砖块：persist 存球速 vx/vz 与分数 score。球位置由速度积分累加，
+# 墙用坐标夹回+速度取反；砖块用 x/z 的 AABB 近似判定，命中后把砖移到 x=100 视为消失。
+scene "breakout":
+    quality draft
+    height 20
+
+func _ready():
+    add_entity("paddle", "cube", Vector3(0, 0.5, -7), color=Vector3(0.2, 0.6, 1.0), scale=Vector3(3, 0.5, 0.5))
+    add_entity("ball", "sphere", Vector3(0, 0.5, 2.5), color=Vector3(1.0, 1.0, 1.0), scale=Vector3(0.6, 0.6, 0.6))
+    add_entity("brick0", "cube", Vector3(-3, 0.5, 5), color=Vector3(1.0, 0.3, 0.3), scale=Vector3(0.9, 0.5, 0.5))
+    add_entity("brick1", "cube", Vector3(-1, 0.5, 5), color=Vector3(1.0, 0.5, 0.2), scale=Vector3(0.9, 0.5, 0.5))
+    add_entity("brick2", "cube", Vector3(1, 0.5, 5), color=Vector3(1.0, 0.7, 0.2), scale=Vector3(0.9, 0.5, 0.5))
+    add_entity("brick3", "cube", Vector3(3, 0.5, 5), color=Vector3(0.9, 0.9, 0.2), scale=Vector3(0.9, 0.5, 0.5))
+    camera.height = 18
+
+func _update(dt):
+    persist vx = 3.0
+    persist vz = 2.5
+    persist score = 0
+
+    # A/D 移动挡板，限制在 [-6,6]
+    if input_a == 1:
+        paddle.position.x = max(-6, paddle.position.x - 8 * dt)
+    if input_d == 1:
+        paddle.position.x = min(6, paddle.position.x + 8 * dt)
+
+    # 球积分
+    ball.position.x = ball.position.x + vx * dt
+    ball.position.z = ball.position.z + vz * dt
+
+    # 左右墙反弹
+    if ball.position.x > 8 or ball.position.x < -8:
+        vx = -vx
+        ball.position.x = clamp(ball.position.x, -8, 8)
+    # 顶部反弹
+    if ball.position.z > 8:
+        vz = -vz
+        ball.position.z = 8
+
+    # 砖块碰撞：命中后移出场地并得分、球反弹
+    if abs(ball.position.x - brick0.position.x) < 1.2 and abs(ball.position.z - brick0.position.z) < 1.2:
+        brick0.position.x = 100
+        score += 1
+        vz = -vz
+    if abs(ball.position.x - brick1.position.x) < 1.2 and abs(ball.position.z - brick1.position.z) < 1.2:
+        brick1.position.x = 100
+        score += 1
+        vz = -vz
+    if abs(ball.position.x - brick2.position.x) < 1.2 and abs(ball.position.z - brick2.position.z) < 1.2:
+        brick2.position.x = 100
+        score += 1
+        vz = -vz
+    if abs(ball.position.x - brick3.position.x) < 1.2 and abs(ball.position.z - brick3.position.z) < 1.2:
+        brick3.position.x = 100
+        score += 1
+        vz = -vz
+
+    # 球落到底部：重置并清零
+    if ball.position.z < -8:
+        score = 0
+        ball.position.x = 0
+        ball.position.z = 2.5
+        vx = 3.0
+        vz = 2.5
+
+    camera.height = 18 + score * 2

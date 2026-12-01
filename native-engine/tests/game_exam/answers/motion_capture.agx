@@ -1,0 +1,13 @@
+scene "motion-capture":
+    quality draft
+    mood day
+
+func _ready():
+    add_entity("mover", "cube", Vector3(0, 0, 0), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.2, 0.3))
+    frame_subject("mover")
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    mover.position.x = 6 * sin(t)
+    mover.position.y = 2 + 1.5 * sin(t * 2)

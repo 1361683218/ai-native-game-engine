@@ -1,0 +1,14 @@
+# RTS · 编队阵型槽位（StarCraft 控制组 / Total War 方阵）
+# L1：5x4 槽位用嵌套 for 摆成确定网格。
+# 运行时跟随槽位与互相避让是 L3。
+scene "rts-formation-slots":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    for row in range(4):
+        for col in range(5):
+            add_particles("slot", Vector3(col * 2 - 4, 0, row * 2 - 3), count=1, kind=0)
+    camera.distance = 22
+    camera.height = 14

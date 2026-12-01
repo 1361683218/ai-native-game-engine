@@ -14,9 +14,6 @@ struct LightUniforms {
     fog_params: vec4<f32>,        // rgb=fog color, a=density
     sun_params: vec4<f32>,        // xyz=sun dir, w=disc intensity
     post_params: vec4<f32>,       // x=exposure, y=ambient, z=reflect, w=point_light_count
-    // 点光源：xyz=位置, w=半径；颜色 rgb + 强度 a
-    point_lights: array<vec4<f32>, 4>,
-    point_colors: array<vec4<f32>, 4>,
     sky_horizon: vec4<f32>,      // rgb=地平线天空色
     sky_zenith: vec4<f32>,       // rgb=天顶天空色
     ambient_sky: vec4<f32>,      // rgb=上方环境光
@@ -25,6 +22,11 @@ struct LightUniforms {
     sky_params: vec4<f32>,       // x=程序化启用, y=time_of_day, z=云量, w=云速
     sky_params2: vec4<f32>,      // x=星光, y=太阳高度sin, z=time, w=day_factor（CPU 求解）
     sky_sun: vec4<f32>,          // xyz=指向太阳, w=sunset（与方向光分离：夜晚光来自月亮）
+    view_proj: mat4x4<f32>,      // Contact Shadows：世界点投回屏幕
+    contact_params: vec4<f32>,   // x=ray length, y=strength, z=steps, w=enabled
+    soft_shadow_params: vec4<f32>, // x=PCSS开关, y=最大半影半径(texel), z=blocker搜索半径(texel), w=保留
+    csm_params: vec4<f32>, // x=CSM开关, y=近景级联切换距离, z=层数, w=保留
+    csm_vp_near: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: LightUniforms;
@@ -37,6 +39,20 @@ struct LightUniforms {
 @group(0) @binding(7) var linear_sampler: sampler;
 @group(0) @binding(8) var ao_texture: texture_2d<f32>;
 @group(0) @binding(9) var env_texture: texture_2d<f32>; // equirectangular HDRI（LDR tonemapped）
+// Clustered Lighting：光源 storage buffer（解除 4 上限）+ 3D 簇索引纹理
+@group(0) @binding(10) var<storage, read> lights: array<vec4<f32>>; // 每光源 2 个 vec4: pos+radius, color+intensity
+@group(0) @binding(11) var cluster_table: texture_3d<u32>; // x=cluster_x*32+slot, y=cluster_y, z=cluster_z
+@group(0) @binding(12) var csm_shadow_array: texture_depth_2d_array;
+// v4.0 硬件 RT 阴影：ray query 输出的逐像素 visibility（R8Unorm）。
+// u.csm_params.w 作为开关（0=关闭，走传统 shadow map；1=用 RT visibility）。
+@group(0) @binding(13) var rt_shadow_tex: texture_2d<f32>;
+
+const CLUSTER_X: u32 = 16u;
+const CLUSTER_Y: u32 = 9u;
+const CLUSTER_Z: u32 = 16u;
+const MAX_PER_CLUSTER: u32 = 32u;
+
+// Contact Shadows：屏幕空间 ray march（对标 UE ScreenSpaceShadows.usf 的随机抖动版）
 
 // 方向 → equirectangular UV：atan2 映射经度，asin 映射纬度
 fn dir_to_equirect(dir: vec3<f32>) -> vec2<f32> {
@@ -93,11 +109,75 @@ fn F_Schlick(f0: vec3<f32>, VoH: f32) -> vec3<f32> {
     return f + f0 * (1.0 - f);
 }
 
+// CSM 阴影：每层一个级联，按到相机距离选层。texture_2d_array 各层独立，
+// 无 atlas 半边映射问题；PCF 偏移用该层 2048² 的 texel。
+fn shadow_visibility_csm(world_pos: vec3<f32>, NoL: f32) -> f32 {
+    let dist = length(world_pos - u.camera_pos.xyz);
+    let near = dist < u.csm_params.y;
+    var vp = u.light_view_proj;
+    if (near) { vp = u.csm_vp_near; }
+    let layer = select(1, 0, near); // layer0=近景, layer1=远景
+    let light_clip = vp * vec4<f32>(world_pos, 1.0);
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) { return 1.0; }
+    let bias = max(0.0015 * (1.0 - NoL), 0.0004);
+    let texel = 1.0 / 2048.0;
+    var vis = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            vis += textureSampleCompare(csm_shadow_array, shadow_sampler,
+                uv + vec2<f32>(f32(dx), f32(dy)) * texel, layer, ndc.z - bias);
+        }
+    }
+    return vis / 9.0;
+}
+
+// PCSS（Percentage Closer Soft Shadows）：按遮挡物到接收面的距离自适应半影。
+// 参考 UE5 的 ShadowFiltering / PCSS 实现：blocker search → penumbra 估计 → 变半径 PCF。
+fn pcss_visibility(uv: vec2<f32>, z: f32, NoL: f32) -> f32 {
+    let texel = 1.0 / 2048.0;
+    let bias = max(0.0015 * (1.0 - NoL), 0.0004);
+    let search_r = u.soft_shadow_params.z; // texel
+    // 1. blocker search：5×5 邻域用 textureLoad 读真实深度，收集比接收面更近的遮挡物
+    let dims = vec2<i32>(textureDimensions(shadow_map));
+    let center = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+    var blocker_sum = 0.0;
+    var blocker_count = 0.0;
+    for (var dy = -2; dy <= 2; dy++) {
+        for (var dx = -2; dx <= 2; dx++) {
+            let o = vec2<i32>(dx, dy) * i32(search_r) / 2;
+            let p = clamp(center + o, vec2<i32>(0), dims - vec2<i32>(1));
+            let d = textureLoad(shadow_map, p, 0);
+            if (d < z - bias) {
+                blocker_sum += d;
+                blocker_count += 1.0;
+            }
+        }
+    }
+    if (blocker_count < 0.5) { return 1.0; } // 无遮挡，完全受光
+    // 2. penumbra 估计：遮挡物平均深度越接近接收面，半影越小（标准 PCSS 公式）
+    let avg_blocker = blocker_sum / blocker_count;
+    let max_pen = u.soft_shadow_params.y; // texel
+    let penumbra = clamp((z - avg_blocker) / max(avg_blocker, 0.01) * max_pen, 0.75, max_pen);
+    let radius = penumbra;
+    // 3. 变半径 PCF：12 点泊松盘
+    var vis = 0.0;
+    for (var i = 0; i < 12; i++) {
+        let a = f32(i) * 2.39996; // 黄金角
+        let r = radius * sqrt((f32(i) + 0.5) / 12.0) * texel;
+        let o = vec2<f32>(cos(a), sin(a)) * r;
+        vis += textureSampleCompare(shadow_map, shadow_sampler, uv + o, z - bias);
+    }
+    return vis / 12.0;
+}
+
 fn shadow_visibility(world_pos: vec3<f32>, NoL: f32) -> f32 {
     let light_clip = u.light_view_proj * vec4<f32>(world_pos, 1.0);
     let ndc = light_clip.xyz / light_clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z > 1.0) { return 1.0; }
+    if (u.soft_shadow_params.x > 0.5) { return pcss_visibility(uv, ndc.z, NoL); }
     let bias = max(0.0015 * (1.0 - NoL), 0.0004);
     let texel = 1.0 / 2048.0;
     var vis = 0.0;
@@ -107,6 +187,50 @@ fn shadow_visibility(world_pos: vec3<f32>, NoL: f32) -> f32 {
         }
     }
     return vis / 9.0;
+}
+
+// Contact Shadows（UE5 ScreenSpaceShadows.usf 随机抖动版的简化移植）：
+// 从 shading point 沿光方向在世界空间步进，每步投回屏幕采样深度，
+// 比较"射线点"与"深度重建的场景点"沿光方向的投影距离来判定遮挡。
+// 抖动起点 + TAA 平滑，用低步数换高质量软阴影。
+fn contact_shadow(world_pos: vec3<f32>, normal: vec3<f32>, light_dir: vec3<f32>, dither: f32) -> f32 {
+    if (u.contact_params.w < 0.5) { return 1.0; }
+    // 距离衰减：远景 depth 精度差，屏幕空间 ray march 会产生地平线伪影（UE 也限制在近处）
+    let cam_dist = length(world_pos - u.camera_pos.xyz);
+    if (cam_dist > 30.0) { return 1.0; }
+    let ray_len = u.contact_params.x;
+    let strength = u.contact_params.y;
+    let steps = i32(u.contact_params.z);
+    let origin = world_pos + normal * 0.02; // normal bias 防自遮挡
+    let screen_size = vec2<f32>(textureDimensions(scene_depth));
+    let step_len = ray_len / f32(steps);
+    // CompareTolerance（UE）：假定的 depth buffer 厚度，随步长缩放
+    let tol = step_len * 2.0 + 0.01;
+    var shadow = 0.0;
+    var t = step_len * (0.5 + dither) * 0.5; // 抖动起点，减弱 banding
+    for (var i = 0; i < steps; i++) {
+        let ray_pt = origin + light_dir * t;
+        let clip = u.view_proj * vec4<f32>(ray_pt, 1.0);
+        if (clip.w <= 0.0) { return 1.0; }
+        let ndc = clip.xyz / clip.w;
+        let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+        // 出屏幕直接放弃整条射线，避免屏幕边缘的地平线伪影带
+        if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 1.0; }
+        let pixel = vec2<i32>(uv * screen_size);
+        let scene_z = textureLoad(scene_depth, pixel, 0);
+        // 远平面附近 depth 精度极差，重建世界坐标会跳变 → 带状伪影，跳过
+        if (scene_z >= 0.999) { t += step_len; continue; }
+        let scene_world = reconstruct_world(uv, scene_z);
+        // 沿光方向的投影距离：>0 表示场景点在射线点前方（潜在遮挡），<tol 视为同一表面
+        let diff = dot(scene_world - ray_pt, light_dir);
+        // 下界排除掠射角贴面时的浮点抖动（否则远处平地会出现横向条纹）
+        if (diff > 0.4 * tol && diff < tol) {
+            // 命中：距离越近遮蔽越强（UE 的 fade）
+            shadow = max(shadow, 1.0 - t / ray_len);
+        }
+        t += step_len;
+    }
+    return 1.0 - shadow * strength;
 }
 
 // ============ 程序化天空：大气渐变 + 晨昏 + 太阳/月亮 + 星空 + FBM 云层 ============
@@ -249,14 +373,35 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     let specular = D_GGX(roughness, NoH) * V_SmithGGXCorrelated(roughness, NoV, NoL) * F_Schlick(f0, VoH);
     let diffuse = (1.0 - metallic) * (1.0 / PI) * albedo;
 
-    let visibility = shadow_visibility(world_pos, NoL);
+    // Contact Shadow：与 shadow map 取更暗者（UE 的合成方式）。
+    // 抖动用像素坐标 hash 打散 step banding，TAA 会在时域平滑。
+    let dither = fract(sin(dot(vec2<f32>(in.pos.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    // 远景/天空像素不做接触阴影（depth 精度不足，会产生伪影）
+    let depth_here = textureLoad(scene_depth, vec2<i32>(in.pos.xy), 0);
+    let cs = select(contact_shadow(world_pos, N, L, dither), 1.0, depth_here >= 0.999 || NoL < 0.15);
+    var shadow_vis = shadow_visibility(world_pos, NoL);
+    if (u.csm_params.x > 0.5) { shadow_vis = shadow_visibility_csm(world_pos, NoL); }
+    // v4.1：RT visibility 与传统阴影取更暗者（UE 合成方式，与 Contact Shadow 一致）。
+    // 不能整个替换：ray query 只判"该点能否看到光源"，不含投射到地面的阴影，
+    // 直接替换会丢掉投影（实测画面验证过）。开关 csm_params.w 默认 0 零回归。
+    if (u.csm_params.w > 0.5) {
+        let rt_v = textureLoad(rt_shadow_tex, vec2<i32>(in.pos.xy), 0).r;
+        shadow_vis = min(shadow_vis, select(1.0, rt_v, depth_here < 0.999));
+    }
+    let visibility = shadow_vis * cs;
     let radiance = u.light_color.rgb * u.light_color.a;
     var color = (diffuse + specular) * radiance * NoL * visibility;
 
-    // 点光源：延迟渲染的核心收益——加光源不重画几何体，只在这里多算一次
-    let point_count = min(u32(u.post_params.w), 4u);
-    for (var i = 0u; i < point_count; i++) {
-        let light = u.point_lights[i];
+    // Clustered 点光源：只遍历该像素所属簇的光源列表（解除 4 光源上限）
+    let cx = clamp(u32(in.uv.x * f32(CLUSTER_X)), 0u, CLUSTER_X - 1u);
+    let cy = clamp(u32(in.uv.y * f32(CLUSTER_Y)), 0u, CLUSTER_Y - 1u);
+    let cz = clamp(u32(depth * f32(CLUSTER_Z)), 0u, CLUSTER_Z - 1u);
+    let cluster_base = vec3<i32>(i32(cx * MAX_PER_CLUSTER), i32(cy), i32(cz));
+    let point_count = min(textureLoad(cluster_table, cluster_base, 0).r, MAX_PER_CLUSTER - 1u);
+    for (var s = 0u; s < point_count; s++) {
+        let li = textureLoad(cluster_table, cluster_base + vec3<i32>(i32(s + 1u), 0, 0), 0).r;
+        let light = lights[li * 2u];
+        let lc = lights[li * 2u + 1u];
         let to_light = light.xyz - world_pos;
         let dist = length(to_light);
         if (dist < light.w && dist > 1e-3) {
@@ -269,7 +414,6 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
             let atten = pow(clamp(1.0 - dist / light.w, 0.0, 1.0), 2.0) / (1.0 + dist * dist * 0.1);
             let spec_p = D_GGX(roughness, NoHp) * V_SmithGGXCorrelated(roughness, NoV, NoLp) * F_Schlick(f0, VoHp);
             let diff_p = (1.0 - metallic) * (1.0 / PI) * albedo;
-            let lc = u.point_colors[i];
             color += (diff_p + spec_p) * lc.rgb * lc.a * atten * NoLp;
         }
     }

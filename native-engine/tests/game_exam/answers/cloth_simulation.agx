@@ -1,0 +1,92 @@
+# 考题 19 参考答案：Verlet 布料模拟
+# 16 质点 / 4×4 网格 / Verlet 积分 / 4 轮结构约束松弛 / 球碰撞 + 摩擦 / 地面钳制
+# 关键：prev 藏速度；钉住点不参与积分与约束移动；能量靠 prev 向 pos 拉近耗散。
+
+scene "cloth-sim":
+    quality draft
+    mood studio
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), color=Vector3(0.2, 0.2, 0.22))
+    add_entity("obstacle", "sphere", Vector3(0, 2.2, 0), radius=1.2, color=Vector3(0.9, 0.3, 0.3))
+    for i in range(16):
+        add_entity("node" + str(i), "cube", Vector3(0, 5, 0), scale=Vector3(0.25,0.25,0.25), color=Vector3(0.2, 0.85, 0.95))
+
+func _update(dt):
+    persist pos = [Vector3(-0.75,5,-0.75), Vector3(-0.25,5,-0.75), Vector3(0.25,5,-0.75), Vector3(0.75,5,-0.75), Vector3(-0.75,5,-0.25), Vector3(-0.25,5,-0.25), Vector3(0.25,5,-0.25), Vector3(0.75,5,-0.25), Vector3(-0.75,5,0.25), Vector3(-0.25,5,0.25), Vector3(0.25,5,0.25), Vector3(0.75,5,0.25), Vector3(-0.75,5,0.75), Vector3(-0.25,5,0.75), Vector3(0.25,5,0.75), Vector3(0.75,5,0.75)]
+    persist prev = [Vector3(-0.75,5,-0.75), Vector3(-0.25,5,-0.75), Vector3(0.25,5,-0.75), Vector3(0.75,5,-0.75), Vector3(-0.75,5,-0.25), Vector3(-0.25,5,-0.25), Vector3(0.25,5,-0.25), Vector3(0.75,5,-0.25), Vector3(-0.75,5,0.25), Vector3(-0.25,5,0.25), Vector3(0.25,5,0.25), Vector3(0.75,5,0.25), Vector3(-0.75,5,0.75), Vector3(-0.25,5,0.75), Vector3(0.25,5,0.75), Vector3(0.75,5,0.75)]
+    persist steps = 0
+    steps += 1
+
+    var center = Vector3(0, 2.2, 0)
+
+    # --- 1. Verlet 积分（钉住 row0 的 i=0..3） ---
+    for i in range(4, 16):
+        var next = pos[i] * 2 - prev[i] + Vector3(0, 0 - 9.8 * dt * dt, 0)
+        prev[i] = pos[i]
+        pos[i] = next
+
+    # --- 3. 球碰撞 + 摩擦，地面钳制 ---
+    for i in range(4, 16):
+        var d = pos[i] - center
+        var dist = length(d)
+        if dist < 1.3 and dist > 0.0001:
+            var n = d * (1 / dist)
+            pos[i] = center + n * 1.3
+            prev[i] = prev[i] * 0.3 + pos[i] * 0.7
+        var q = pos[i]
+        if q[1] < 0.1:
+            q[1] = 0.1
+            pos[i] = q
+            prev[i] = q
+
+    # --- 3b. 碰撞后再松弛 2 轮，修回被推出拉长的边 ---
+    for k in range(2):
+        for row in range(4):
+            for col in range(3):
+                var i = row * 4 + col
+                var dd = pos[i + 1] - pos[i]
+                var ll = length(dd)
+                if ll > 0.0001:
+                    var df = (ll - 0.5) / ll * 0.5
+                    if row > 0:
+                        pos[i] = pos[i] + dd * df
+                        pos[i + 1] = pos[i + 1] - dd * df
+                    else:
+                        pos[i + 1] = pos[i + 1] - dd * df * 2
+        for row in range(3):
+            for col in range(4):
+                var i = row * 4 + col
+                var dd2 = pos[i + 4] - pos[i]
+                var ll2 = length(dd2)
+                if ll2 > 0.0001:
+                    var df2 = (ll2 - 0.5) / ll2 * 0.5
+                    if row > 0:
+                        pos[i] = pos[i] + dd2 * df2
+                    pos[i + 4] = pos[i + 4] - dd2 * df2
+
+    # --- 4. 写实体 + 暴露 vars ---
+    var cloth_energy = 0
+    var lowest_y = 999
+    var max_stretch = 0
+    var pin = pos[0]
+    var pinned_y = pin[1]
+    for i in range(16):
+        var v = pos[i]
+        node[i].position = Vector3(v[0], v[1], v[2])
+        if i >= 4:
+            cloth_energy += length(pos[i] - prev[i])
+        if v[1] < lowest_y:
+            lowest_y = v[1]
+    for row in range(4):
+        for col in range(3):
+            var i = row * 4 + col
+            var s = length(pos[i + 1] - pos[i])
+            if s > max_stretch:
+                max_stretch = s
+    for row in range(3):
+        for col in range(4):
+            var i = row * 4 + col
+            var s2 = length(pos[i + 4] - pos[i])
+            if s2 > max_stretch:
+                max_stretch = s2

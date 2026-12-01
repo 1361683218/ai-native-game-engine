@@ -1,0 +1,30 @@
+# 考题 16 参考答案：健壮数据解析（v1.0 类型系统 + 错误恢复）
+# 设计说明：
+#   - var clean: int = raw 用类型注解守正确性（字符串会触发类型错误）
+#   - try/except as e 捕获坏数据，不终止整帧
+#   - persist 统计跨帧累积；processed/skipped 每帧各 +3/+2
+#   - 错误进 trace.errors，errmsg/errline 自动可读
+
+scene "robust-parser":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func _update(dt):
+    persist processed = 0
+    persist skipped = 0
+    var records = [10, "bad", 30, "oops", 50]
+    var last_error = "none"
+    var recovered = "none"
+
+    for raw in records:
+        try:
+            var clean: int = raw
+            processed += 1
+        except as e:
+            skipped += 1
+            last_error = e
+
+    recovered = errmsg

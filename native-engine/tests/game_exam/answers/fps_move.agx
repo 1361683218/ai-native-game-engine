@@ -1,0 +1,77 @@
+# ============================================================
+# 考题 7：FPS 移动 + 重力跳跃 + AABB 碰撞 —— AGX 实现
+# 输出：tests/game_exam/answers/fps_move.agx
+#
+# 设计思路
+# ------------------------------------------------------------
+# 1) 场景：地面 + 青色玩家方块(0,0.6,0) + 红色障碍方块(5,0.6,0)。
+# 2) 水平移动：persist 速度向量 vx/vz 由 WASD 每帧算出，位置 += v*dt。
+# 3) 重力跳跃：persist vy（垂直速度）、grounded（是否落地）。
+#    每帧 vy -= 18*dt；y += vy*dt；y<=0.6 时钳制并 vy=0、grounded=1。
+#    空格且 grounded 时 vy=7、grounded=0（起跳）。
+# 4) AABB 碰撞：玩家半宽0.5 + 障碍半宽1.0 = 1.5。
+#    若移动后 |px-5|<1.5 且 |pz-0|<1.5 → 回退水平位置、blocked=1。
+# 5) vars 暴露 vy/grounded/speed/blocked 供评分器验证运动学。
+#
+# 诚实边界
+# ------------------------------------------------------------
+# - 单障碍、单轴滑动（撞墙直接停，不做沿墙滑行），是 AABB 的最小正确实现。
+# - 重力是显式 Euler 积分（g=18, jump=7），FPS 常用近似。
+# ============================================================
+
+scene "fps_move":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(30, 1, 30), color=Vector3(0.25, 0.3, 0.28))
+    add_entity("player", "cube", Vector3(0, 0.6, 0), scale=Vector3(1, 1, 1), color=Vector3(0.15, 0.85, 0.9))
+    # 障碍：红墙在 x=5
+    add_entity("wall", "cube", Vector3(5, 0.6, 0), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.2, 0.2))
+    camera.distance = 20
+    camera.height = 12
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    persist vy = 0
+    persist grounded = 1
+
+    # --- 水平移动 ---
+    var mx = input_d - input_a
+    var mz = input_s - input_w
+    var speed = 4.0
+    var old_x = player.position.x
+    var old_z = player.position.z
+    var new_x = old_x + mx * speed * dt
+    var new_z = old_z + mz * speed * dt
+
+    # --- AABB 碰撞：玩家半宽0.5 + 障碍半宽1.0 = 1.5 ---
+    var blocked = 0
+    var wx = wall.position.x
+    var wz = wall.position.z
+    if abs(new_x - wx) < 1.5 and abs(new_z - wz) < 1.5:
+        blocked = 1
+        new_x = old_x   # 撞墙：回退本帧水平移动
+        new_z = old_z
+
+    player.position.x = new_x
+    player.position.z = new_z
+
+    # --- 重力 + 跳跃 ---
+    if input_space == 1 and grounded == 1:
+        vy = 7.0
+        grounded = 0
+    vy = vy - 18.0 * dt
+    var y = player.position.y + vy * dt
+    if y <= 0.6:
+        y = 0.6
+        vy = 0
+        grounded = 1
+    player.position.y = y
+
+    # 暴露给评分器
+    var vy_out = vy
+    var grounded_out = grounded
+    var speed_out = speed
+    var blocked_out = blocked

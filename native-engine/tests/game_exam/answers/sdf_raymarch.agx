@@ -1,0 +1,85 @@
+# 考题 20 参考答案：SDF 光线步进
+# 两球 + 地面的 SDF 并集；自适应步长；中心差分法线；软阴影比值。
+# AGX 没有运行时函数，SDF 表达式按点内联重复写——考的是算法不是代码整洁。
+
+scene "sdf-raymarch":
+    quality draft
+    mood studio
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), color=Vector3(0.2, 0.2, 0.22))
+    add_entity("viewer", "cube", Vector3(0, 1.5, 0), color=Vector3(0.2, 0.8, 1.0))
+    add_entity("hit_marker", "sphere", Vector3(0, -100, 0), color=Vector3(1.0, 0.5, 0.2))
+
+func _update(dt):
+    persist t = 0
+    persist ray_origin = Vector3(0, 1.5, 0)
+    persist ray_dir = Vector3(1, 0, 0)
+    t += dt
+    viewer.position = ray_origin
+
+    var ca = Vector3(2.5, 1.5, 0)
+    var cb = Vector3(5.0, 1.5, 0)
+
+    # 起点 SDF：min(sphereA, sphereB, plane) = min(2.5-1, 5-0.8, 1.5) = 1.5
+    var sdf_at_start = min(min(length(ray_origin - ca) - 1.0, length(ray_origin - cb) - 0.8), ray_origin.y)
+
+    # --- 1. 光线步进（最多 64 步） ---
+    var p = Vector3(ray_origin.x, ray_origin.y, ray_origin.z)
+    var travel = 0
+    var steps_used = 0
+    var hit = 0
+    var hit_dist = 0
+    while steps_used < 64:
+        var d = min(min(length(p - ca) - 1.0, length(p - cb) - 0.8), p.y)
+        if d < 0.01:
+            hit = 1
+            hit_dist = travel
+            break
+        if travel + d > 20:
+            break
+        p = p + ray_dir * d
+        travel += d
+        steps_used += 1
+
+    # --- 2. 中心差分法线（6 次 SDF 求值，eps=0.001） ---
+    var eps = 0.001
+    var ex = Vector3(eps, 0, 0)
+    var ey = Vector3(0, eps, 0)
+    var ez = Vector3(0, 0, eps)
+    var px1 = p + ex
+    var px0 = p - ex
+    var py1 = p + ey
+    var py0 = p - ey
+    var pz1 = p + ez
+    var pz0 = p - ez
+    var dx = min(min(length(px1 - ca) - 1.0, length(px1 - cb) - 0.8), px1.y) - min(min(length(px0 - ca) - 1.0, length(px0 - cb) - 0.8), px0.y)
+    var dy = min(min(length(py1 - ca) - 1.0, length(py1 - cb) - 0.8), py1.y) - min(min(length(py0 - ca) - 1.0, length(py0 - cb) - 0.8), py0.y)
+    var dz = min(min(length(pz1 - ca) - 1.0, length(pz1 - cb) - 0.8), pz1.y) - min(min(length(pz0 - ca) - 1.0, length(pz0 - cb) - 0.8), pz0.y)
+    var n = normalize(Vector3(dx, dy, dz))
+    var nx = n[0]
+    var ny = n[1]
+    var nz = n[2]
+
+    # --- 3. 软阴影：从命中点朝光方向步进，记录最小 sdf/h ---
+    var ldir = normalize(Vector3(0.3, 1, 0))
+    var sp = Vector3(p.x, p.y, p.z)
+    var sh = 0
+    var h = 0.05
+    var shadow = 1
+    while sh < 16:
+        var sd = min(min(length(sp - ca) - 1.0, length(sp - cb) - 0.8), sp.y)
+        var ratio = clamp(sd * (1 / h), 0, 1)
+        if ratio < shadow:
+            shadow = ratio
+        sp = sp + ldir * 0.1
+        h += 0.1
+        sh += 1
+        if shadow < 0.01:
+            break
+
+    # --- 4. 写回实体 + 暴露 vars ---
+    if hit == 1:
+        hit_marker.position = Vector3(p.x, p.y, p.z)
+    else:
+        hit_marker.position = Vector3(0, -100, 0)

@@ -1,0 +1,2733 @@
+{
+  "name": "titan",
+  "description": "通天塔：2000 米巨构 + 微城 + 人形列阵，自由相机从塔基攀升穿越而非环绕",
+  "camera": {
+    "distance": 600.0,
+    "height": 20.0,
+    "target_y": 800.0,
+    "fov": 60.0,
+    "far": 12000.0,
+    "near": 1.0,
+    "shadow_extent": 500.0,
+    "path_duration": 7.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "position": [
+          260,
+          18,
+          420
+        ],
+        "look_at": [
+          0,
+          900,
+          0
+        ],
+        "fov": 62,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.22,
+        "position": [
+          1500,
+          520,
+          2100
+        ],
+        "look_at": [
+          0,
+          620,
+          0
+        ],
+        "fov": 52,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.45,
+        "position": [
+          120,
+          420,
+          260
+        ],
+        "look_at": [
+          0,
+          1100,
+          0
+        ],
+        "fov": 60,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.68,
+        "position": [
+          90,
+          1650,
+          180
+        ],
+        "look_at": [
+          0,
+          1950,
+          0
+        ],
+        "fov": 55,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "position": [
+          -2100,
+          780,
+          2600
+        ],
+        "look_at": [
+          0,
+          700,
+          0
+        ],
+        "fov": 50,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.5,
+      0.42,
+      -0.38
+    ],
+    "color": [
+      1.0,
+      0.74,
+      0.52
+    ],
+    "intensity": 4.5,
+    "sun_disc": 3.0
+  },
+  "fog": {
+    "color": [
+      0.34,
+      0.3,
+      0.3
+    ],
+    "density": 0.00032,
+    "height_falloff": 0.012,
+    "scatter_g": 0.82,
+    "inscatter": 1.3,
+    "start": 60.0,
+    "max_distance": 9000.0,
+    "steps": 20
+  },
+  "sky": {
+    "procedural": true,
+    "time_of_day": 18.2,
+    "cycle_speed": 0.0,
+    "cloud_cover": 0.38,
+    "cloud_speed": 0.3,
+    "star_intensity": 0.3,
+    "turbidity": 1.5
+  },
+  "post": {
+    "tone_mapper": "agx",
+    "agx_look": "punchy",
+    "auto_exposure": false,
+    "exposure": 1.5,
+    "bloom_threshold": 2.0,
+    "bloom_intensity": 0.38,
+    "ambient_sky": [
+      0.14,
+      0.18,
+      0.3
+    ],
+    "ambient_ground": [
+      0.04,
+      0.04,
+      0.05
+    ],
+    "sky_horizon": [
+      0.85,
+      0.46,
+      0.27
+    ],
+    "sky_zenith": [
+      0.03,
+      0.05,
+      0.13
+    ],
+    "color_saturation": 1.1,
+    "color_contrast": 1.2,
+    "ssr_intensity": 0.4,
+    "ssr_max_roughness": 0.35,
+    "ssr_max_distance": 500.0,
+    "ssgi_intensity": 0.4,
+    "ssgi_distance": 80.0,
+    "ssgi_denoise": 2,
+    "ao_intensity": 0.75,
+    "ao_radius": 8.0,
+    "soft_shadow": false,
+    "csm_enabled": false,
+    "contact_shadow_enabled": false,
+    "dof_enabled": false,
+    "taa_enabled": true,
+    "particle_intensity": 0.5,
+    "fog_density": 0.00032,
+    "fog_max_distance": 9000.0
+  },
+  "lights": [
+    {
+      "position": [
+        -180.0,
+        120.0,
+        140.0
+      ],
+      "radius": 600.0,
+      "color": [
+        1.0,
+        0.6,
+        0.3
+      ],
+      "intensity": 140.0
+    },
+    {
+      "position": [
+        200.0,
+        90.0,
+        180.0
+      ],
+      "radius": 500.0,
+      "color": [
+        0.35,
+        0.58,
+        1.0
+      ],
+      "intensity": 100.0
+    },
+    {
+      "position": [
+        0.0,
+        1500.0,
+        0.0
+      ],
+      "radius": 800.0,
+      "color": [
+        1.0,
+        0.8,
+        0.5
+      ],
+      "intensity": 160.0
+    },
+    {
+      "position": [
+        0.0,
+        2600.0,
+        0.0
+      ],
+      "radius": 900.0,
+      "color": [
+        0.55,
+        0.72,
+        1.0
+      ],
+      "intensity": 120.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "position": [
+        0.0,
+        -3.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.13,
+        0.12,
+        0.11
+      ],
+      "metallic": 0.15,
+      "roughness": 0.76,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": 6000.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "TITAN",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        6.0,
+        6.0,
+        6.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/EiffelTower/eiffel-light.glb"
+    },
+    {
+      "id": "plinth-0",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        10.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.05,
+      "roughness": 0.85,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 220.0,
+      "height": 20.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "plinth-1",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        26.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.05,
+      "roughness": 0.85,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 180.0,
+      "height": 20.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "plinth-2",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        42.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.27,
+        0.24
+      ],
+      "metallic": 0.05,
+      "roughness": 0.85,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 140.0,
+      "height": 20.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "city-0",
+      "shape": "cube",
+      "position": [
+        351.1205708427069,
+        8.852930244024128,
+        45.95815178183952
+      ],
+      "scale": [
+        11.544206515314105,
+        23.705860488048256,
+        11.180570216192997
+      ],
+      "color": [
+        0.3204823601014173,
+        0.3672699760685838,
+        0.26267168245107675
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-1",
+      "shape": "cube",
+      "position": [
+        295.2317225736894,
+        4.069923150136583,
+        108.88296776485454
+      ],
+      "scale": [
+        12.66310701581256,
+        14.139846300273167,
+        13.035728776602943
+      ],
+      "color": [
+        0.29483957969463426,
+        0.3766585509541115,
+        0.29401142786816026
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-2",
+      "shape": "cube",
+      "position": [
+        425.82547299048844,
+        7.042700808039564,
+        275.61937558198133
+      ],
+      "scale": [
+        15.392975868050236,
+        20.085401616079128,
+        15.985941725314117
+      ],
+      "color": [
+        0.3322581975702798,
+        0.29514851427291255,
+        0.28253210841969867
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-3",
+      "shape": "cube",
+      "position": [
+        192.58670605121029,
+        11.940750215887267,
+        193.47764120931586
+      ],
+      "scale": [
+        9.08167531319933,
+        29.881500431774533,
+        14.432324478503393
+      ],
+      "color": [
+        0.34687483327623336,
+        0.2913280466062315,
+        0.2959142737430321
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-4",
+      "shape": "cube",
+      "position": [
+        112.8547782685129,
+        1.8571423536299596,
+        237.26944200618186
+      ],
+      "scale": [
+        15.708659396904673,
+        9.71428470725992,
+        11.111685813663454
+      ],
+      "color": [
+        0.32269793254851786,
+        0.3636071058394404,
+        0.2801160613377849
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-5",
+      "shape": "cube",
+      "position": [
+        97.08007471753203,
+        2.363219695483153,
+        394.47420394618405
+      ],
+      "scale": [
+        6.0959114497750795,
+        10.726439390966306,
+        7.838715367447286
+      ],
+      "color": [
+        0.30950620481034424,
+        0.2945143021513974,
+        0.26425600911356883
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-6",
+      "shape": "cube",
+      "position": [
+        52.89664734621923,
+        12.813283693933228,
+        494.85711815415027
+      ],
+      "scale": [
+        14.868881614149753,
+        31.626567387866455,
+        11.998171137179753
+      ],
+      "color": [
+        0.287497060640598,
+        0.30249377316620524,
+        0.3217458678809334
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-7",
+      "shape": "cube",
+      "position": [
+        -41.30570593920741,
+        7.399282279982996,
+        274.3100423209251
+      ],
+      "scale": [
+        10.167424313763021,
+        20.798564559965993,
+        10.787066974860398
+      ],
+      "color": [
+        0.32068504930955477,
+        0.35120205879239413,
+        0.2876734137855641
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-8",
+      "shape": "cube",
+      "position": [
+        -145.29513669472337,
+        5.955497379637206,
+        273.82396366016803
+      ],
+      "scale": [
+        10.106735780860003,
+        17.910994759274413,
+        9.206860096009184
+      ],
+      "color": [
+        0.2990502962188447,
+        0.2763049762524443,
+        0.3324352609418415
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-9",
+      "shape": "cube",
+      "position": [
+        -191.1615792641613,
+        10.513232399130526,
+        202.44447054229428
+      ],
+      "scale": [
+        13.9882915401804,
+        27.026464798261053,
+        11.805638575415509
+      ],
+      "color": [
+        0.3894369405064353,
+        0.369774495218828,
+        0.2916196737768174
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-10",
+      "shape": "cube",
+      "position": [
+        -316.45184818235333,
+        11.605499726395472,
+        268.070066077159
+      ],
+      "scale": [
+        12.260783911277722,
+        29.210999452790944,
+        8.170308843760358
+      ],
+      "color": [
+        0.3752015723928813,
+        0.3816856125815971,
+        0.252139379666685
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-11",
+      "shape": "cube",
+      "position": [
+        -327.3917342939712,
+        4.321708234800424,
+        113.68964115197844
+      ],
+      "scale": [
+        15.231059515204063,
+        14.643416469600847,
+        10.16878319628741
+      ],
+      "color": [
+        0.4046116708555752,
+        0.2995132276298276,
+        0.29461438137679696
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-12",
+      "shape": "cube",
+      "position": [
+        -299.20184387983164,
+        2.1123507863637876,
+        26.44604435076038
+      ],
+      "scale": [
+        16.525056766002685,
+        10.224701572727575,
+        8.94216728278952
+      ],
+      "color": [
+        0.3479940409790711,
+        0.38492901706018695,
+        0.2920047695147816
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-13",
+      "shape": "cube",
+      "position": [
+        -500.3761284970803,
+        12.343691726062374,
+        -12.579212775820048
+      ],
+      "scale": [
+        11.298743374948097,
+        30.68738345212475,
+        7.646947615232074
+      ],
+      "color": [
+        0.28363325156821717,
+        0.34809830978468487,
+        0.2644935351131702
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-14",
+      "shape": "cube",
+      "position": [
+        -300.324747633203,
+        9.602454375615915,
+        -124.12871109369313
+      ],
+      "scale": [
+        9.199053853563743,
+        25.20490875123183,
+        9.947179065073648
+      ],
+      "color": [
+        0.2924200726003433,
+        0.2994769621522811,
+        0.2906193821087059
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-15",
+      "shape": "cube",
+      "position": [
+        -298.04584527979745,
+        2.7505085490994405,
+        -156.8795997549363
+      ],
+      "scale": [
+        6.074827007035451,
+        11.501017098198881,
+        12.25667236145974
+      ],
+      "color": [
+        0.40124991271208277,
+        0.3591082328579175,
+        0.27465953978818364
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-16",
+      "shape": "cube",
+      "position": [
+        -297.2188700912796,
+        3.729558045680066,
+        -314.1653308681258
+      ],
+      "scale": [
+        10.437743440372344,
+        13.459116091360132,
+        11.731181593083587
+      ],
+      "color": [
+        0.39517125665563424,
+        0.3634196578742517,
+        0.27026257536380144
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-17",
+      "shape": "cube",
+      "position": [
+        -144.3303006608577,
+        6.115828144623858,
+        -314.3401197734206
+      ],
+      "scale": [
+        16.673263052169528,
+        18.231656289247717,
+        6.01059170812615
+      ],
+      "color": [
+        0.33828410292004335,
+        0.38951992557372894,
+        0.2603312064219106
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-18",
+      "shape": "cube",
+      "position": [
+        -90.49625915960587,
+        9.424753110954713,
+        -419.3395917808362
+      ],
+      "scale": [
+        9.00156253553032,
+        24.849506221909426,
+        8.71110601786317
+      ],
+      "color": [
+        0.4033884011915393,
+        0.2969957516218992,
+        0.2931551134547114
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-19",
+      "shape": "cube",
+      "position": [
+        20.918844594946357,
+        5.165663692207463,
+        -367.91891094354224
+      ],
+      "scale": [
+        8.188472888941988,
+        16.331327384414926,
+        8.667433687175492
+      ],
+      "color": [
+        0.2903824897181202,
+        0.3272087541169507,
+        0.2747937523119137
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-20",
+      "shape": "cube",
+      "position": [
+        107.75704340265384,
+        8.646474625832976,
+        -507.65761186766775
+      ],
+      "scale": [
+        17.006416903577374,
+        23.292949251665952,
+        16.924977245490293
+      ],
+      "color": [
+        0.33341153306733157,
+        0.36009232841667077,
+        0.3177091667819091
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-21",
+      "shape": "cube",
+      "position": [
+        156.70104002644322,
+        4.528372126521629,
+        -359.23233147535234
+      ],
+      "scale": [
+        8.445346660550065,
+        15.056744253043258,
+        9.482020073449709
+      ],
+      "color": [
+        0.37676595936454044,
+        0.34844852223956224,
+        0.34564880099977574
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-22",
+      "shape": "cube",
+      "position": [
+        179.6722804188037,
+        10.130501400942565,
+        -216.69637135043422
+      ],
+      "scale": [
+        16.673681052092853,
+        26.26100280188513,
+        17.781913923980184
+      ],
+      "color": [
+        0.3395298979244032,
+        0.36974491067690424,
+        0.2547783119847947
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-23",
+      "shape": "cube",
+      "position": [
+        245.8537536940651,
+        4.484654131225462,
+        -182.3848449666913
+      ],
+      "scale": [
+        6.749243251222476,
+        14.969308262450925,
+        6.955266393943519
+      ],
+      "color": [
+        0.3689796167865814,
+        0.2954114711157539,
+        0.3310643822376301
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-24",
+      "shape": "cube",
+      "position": [
+        455.12378582178263,
+        11.139955994239997,
+        -222.37174283092162
+      ],
+      "scale": [
+        15.08019824444321,
+        28.279911988479995,
+        9.812128455334372
+      ],
+      "color": [
+        0.30273196009051334,
+        0.27763745835228765,
+        0.3239075320246414
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-25",
+      "shape": "cube",
+      "position": [
+        436.66875456553,
+        10.717554141235901,
+        -54.87767050189602
+      ],
+      "scale": [
+        8.635990298966874,
+        27.435108282471802,
+        12.584181928677527
+      ],
+      "color": [
+        0.39964278574558976,
+        0.37366827950432624,
+        0.27602493207110673
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-26",
+      "shape": "cube",
+      "position": [
+        675.710810272095,
+        7.215304713280709,
+        324.1622623992908
+      ],
+      "scale": [
+        14.908280492971716,
+        20.430609426561418,
+        12.416926996413833
+      ],
+      "color": [
+        0.3994554027122109,
+        0.38760236897449996,
+        0.3095832160114272
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-27",
+      "shape": "cube",
+      "position": [
+        465.91801801023814,
+        8.062460336615903,
+        374.3331412150929
+      ],
+      "scale": [
+        6.621884188759579,
+        22.124920673231806,
+        6.611869700395472
+      ],
+      "color": [
+        0.4111990087086333,
+        0.2896880635478739,
+        0.2685812928058629
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-28",
+      "shape": "cube",
+      "position": [
+        666.5428219534369,
+        1.9243576174891457,
+        756.9343064699628
+      ],
+      "scale": [
+        9.195708557776108,
+        9.848715234978291,
+        9.618709445842242
+      ],
+      "color": [
+        0.4103371275938901,
+        0.373120477428455,
+        0.3174831593799133
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-29",
+      "shape": "cube",
+      "position": [
+        325.62452726330196,
+        6.2571046532264685,
+        544.8252443018555
+      ],
+      "scale": [
+        10.9536900597051,
+        18.514209306452937,
+        13.777526492201147
+      ],
+      "color": [
+        0.3046660468831347,
+        0.3083383770190036,
+        0.29610071297411356
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-30",
+      "shape": "cube",
+      "position": [
+        332.8354248327876,
+        4.612268517634893,
+        918.9493206023116
+      ],
+      "scale": [
+        12.085731953868114,
+        15.224537035269787,
+        13.81096945884893
+      ],
+      "color": [
+        0.2889632553302132,
+        0.33482105619851993,
+        0.33072656378632564
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-31",
+      "shape": "cube",
+      "position": [
+        118.83440946199538,
+        1.6915627738208423,
+        878.3578801422844
+      ],
+      "scale": [
+        8.358641795431879,
+        9.383125547641685,
+        11.066442826079774
+      ],
+      "color": [
+        0.3683858803166975,
+        0.2703852110915783,
+        0.3015168473477282
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-32",
+      "shape": "cube",
+      "position": [
+        -67.80817505509314,
+        4.151534969720881,
+        810.7989440130809
+      ],
+      "scale": [
+        17.577068941569202,
+        14.303069939441762,
+        9.50829443417217
+      ],
+      "color": [
+        0.31061912534074376,
+        0.29798181525151757,
+        0.2661240371214515
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-33",
+      "shape": "cube",
+      "position": [
+        -282.6717259811706,
+        11.158254135902565,
+        552.3943847713495
+      ],
+      "scale": [
+        16.79444203683977,
+        28.31650827180513,
+        15.460002983328886
+      ],
+      "color": [
+        0.3067747076709696,
+        0.2899929945031165,
+        0.33957975697461046
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-34",
+      "shape": "cube",
+      "position": [
+        -404.721005061851,
+        2.691998282841407,
+        519.865383206582
+      ],
+      "scale": [
+        6.273906528082189,
+        11.383996565682814,
+        17.096365528902123
+      ],
+      "color": [
+        0.38103929570900263,
+        0.3100289020594277,
+        0.3304275935935852
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-35",
+      "shape": "cube",
+      "position": [
+        -557.6139752126259,
+        9.601941917231759,
+        464.35254826924717
+      ],
+      "scale": [
+        8.199262164113872,
+        25.203883834463518,
+        15.68568498866765
+      ],
+      "color": [
+        0.3690729464844505,
+        0.37222459346573444,
+        0.33310590912194593
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-36",
+      "shape": "cube",
+      "position": [
+        -612.439836917478,
+        1.410843515864304,
+        276.2111715419335
+      ],
+      "scale": [
+        12.135900483032664,
+        8.821687031728608,
+        12.581957639796183
+      ],
+      "color": [
+        0.3251575432496978,
+        0.29803690156620855,
+        0.27658065355536077
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-37",
+      "shape": "cube",
+      "position": [
+        -1023.3724905259236,
+        11.869733054859037,
+        208.81939102958933
+      ],
+      "scale": [
+        11.24174232064787,
+        29.739466109718073,
+        11.967060619491864
+      ],
+      "color": [
+        0.3780952329463547,
+        0.27054131163296785,
+        0.3292281773358649
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-38",
+      "shape": "cube",
+      "position": [
+        -1052.604903208328,
+        10.262599479701045,
+        146.067216723058
+      ],
+      "scale": [
+        9.228175312100952,
+        26.52519895940209,
+        15.342939423709861
+      ],
+      "color": [
+        0.31585686360855053,
+        0.28622883623843753,
+        0.25996804370311277
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-39",
+      "shape": "cube",
+      "position": [
+        -920.856157713811,
+        10.461078230631788,
+        -224.07681491811388
+      ],
+      "scale": [
+        10.07099138946994,
+        26.922156461263576,
+        7.7737954039531285
+      ],
+      "color": [
+        0.29898042202903435,
+        0.30430289029011104,
+        0.25564584138468976
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-40",
+      "shape": "cube",
+      "position": [
+        -948.6475150347753,
+        9.729138728400958,
+        -441.36715668469503
+      ],
+      "scale": [
+        14.471324280945426,
+        25.458277456801916,
+        7.878273278912127
+      ],
+      "color": [
+        0.3227194711339473,
+        0.3734761660600724,
+        0.2946659969502748
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-41",
+      "shape": "cube",
+      "position": [
+        -750.0631437768978,
+        9.277771879052224,
+        -643.0407255467911
+      ],
+      "scale": [
+        11.066587008784197,
+        24.55554375810445,
+        13.57164862183194
+      ],
+      "color": [
+        0.3879415875226124,
+        0.3762675081254606,
+        0.27687458734188103
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-42",
+      "shape": "cube",
+      "position": [
+        -690.8927223749774,
+        8.56967757259721,
+        -772.3071454114295
+      ],
+      "scale": [
+        10.391409397216377,
+        23.13935514519442,
+        11.558015362722337
+      ],
+      "color": [
+        0.4007767989441699,
+        0.35079878844339374,
+        0.30969215244047626
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-43",
+      "shape": "cube",
+      "position": [
+        -430.4391904407254,
+        9.373952183959528,
+        -642.3884002621337
+      ],
+      "scale": [
+        13.588575565160387,
+        24.747904367919055,
+        14.572473297028912
+      ],
+      "color": [
+        0.3610160218414422,
+        0.31009178130889586,
+        0.25049650745943575
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-44",
+      "shape": "cube",
+      "position": [
+        -239.0738959328107,
+        5.570776070601022,
+        -1031.1451934790814
+      ],
+      "scale": [
+        11.869961426097426,
+        17.141552141202045,
+        6.373315572825566
+      ],
+      "color": [
+        0.41925949886423997,
+        0.27886503836346443,
+        0.3052555555839221
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-45",
+      "shape": "cube",
+      "position": [
+        3.5321571306028545,
+        6.706101078005997,
+        -620.9259019725016
+      ],
+      "scale": [
+        16.727472195105506,
+        19.412202156011993,
+        10.4842162068198
+      ],
+      "color": [
+        0.3828152362543194,
+        0.30783076359839895,
+        0.2834101002973993
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-46",
+      "shape": "cube",
+      "position": [
+        169.1958242254924,
+        11.296338033465746,
+        -766.7587430630965
+      ],
+      "scale": [
+        12.893979877907313,
+        28.592676066931492,
+        6.6864175649095365
+      ],
+      "color": [
+        0.35034744149314884,
+        0.34549168832495153,
+        0.3090066580472064
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-47",
+      "shape": "cube",
+      "position": [
+        468.7594477368478,
+        1.8830442449271318,
+        -941.0633251735555
+      ],
+      "scale": [
+        14.054260783841428,
+        9.766088489854264,
+        7.260917879934636
+      ],
+      "color": [
+        0.37527496072353683,
+        0.3274379461951177,
+        0.2880802706205473
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-48",
+      "shape": "cube",
+      "position": [
+        415.9657159949701,
+        9.83761101608109,
+        -497.38174612833376
+      ],
+      "scale": [
+        17.305933015259434,
+        25.67522203216218,
+        16.980658742361854
+      ],
+      "color": [
+        0.4179197162384912,
+        0.36314394824512863,
+        0.33228731774312614
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-49",
+      "shape": "cube",
+      "position": [
+        470.5077273050347,
+        9.915951121811743,
+        -465.1897694825945
+      ],
+      "scale": [
+        12.370393969670495,
+        25.831902243623485,
+        8.852712594636882
+      ],
+      "color": [
+        0.30640514397211494,
+        0.3002652577940061,
+        0.33878832948133075
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-50",
+      "shape": "cube",
+      "position": [
+        671.5871731282922,
+        4.563186327825111,
+        -423.1060719733529
+      ],
+      "scale": [
+        9.55375784625154,
+        15.126372655650222,
+        11.6104702515552
+      ],
+      "color": [
+        0.40630463115552085,
+        0.34643546558833577,
+        0.32638079882049487
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-51",
+      "shape": "cube",
+      "position": [
+        993.1809502710785,
+        9.96833488740221,
+        -230.17056260519283
+      ],
+      "scale": [
+        14.457793139959172,
+        25.93666977480442,
+        8.955828376802575
+      ],
+      "color": [
+        0.3390399535184354,
+        0.3485630646344654,
+        0.3278819941398413
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-52",
+      "shape": "cube",
+      "position": [
+        573.6849520387526,
+        3.8689990292463916,
+        -28.16441399091514
+      ],
+      "scale": [
+        9.440860137213221,
+        13.737998058492783,
+        10.55137699948423
+      ],
+      "color": [
+        0.36902971311216937,
+        0.36962832533280093,
+        0.33876177170052235
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "city-53",
+      "shape": "cube",
+      "position": [
+        753.1668303421666,
+        3.1060524755404453,
+        74.67492889912177
+      ],
+      "scale": [
+        13.828848429915691,
+        12.21210495108089,
+        6.7625870035874165
+      ],
+      "color": [
+        0.4195877755804891,
+        0.28298017038334633,
+        0.3220253881467565
+      ],
+      "metallic": 0.04,
+      "roughness": 0.9,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "human-0",
+      "shape": "sphere",
+      "position": [
+        0.0,
+        -1.0,
+        160.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-1",
+      "shape": "sphere",
+      "position": [
+        2.2585698935801415,
+        -1.0,
+        176.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-2",
+      "shape": "sphere",
+      "position": [
+        3.728156343868905,
+        -1.0,
+        192.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-3",
+      "shape": "sphere",
+      "position": [
+        3.895390523512781,
+        -1.0,
+        208.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-4",
+      "shape": "sphere",
+      "position": [
+        2.7018527222046043,
+        -1.0,
+        224.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-5",
+      "shape": "sphere",
+      "position": [
+        0.5644800322394689,
+        -1.0,
+        240.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-6",
+      "shape": "sphere",
+      "position": [
+        -1.7700817731794083,
+        -1.0,
+        256.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-7",
+      "shape": "sphere",
+      "position": [
+        -3.4863030896543528,
+        -1.0,
+        272.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-8",
+      "shape": "sphere",
+      "position": [
+        -3.9846584353433627,
+        -1.0,
+        288.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-9",
+      "shape": "sphere",
+      "position": [
+        -3.091057950223951,
+        -1.0,
+        304.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-10",
+      "shape": "sphere",
+      "position": [
+        -1.1176619927957034,
+        -1.0,
+        320.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-11",
+      "shape": "sphere",
+      "position": [
+        1.2461654540535114,
+        -1.0,
+        336.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-12",
+      "shape": "sphere",
+      "position": [
+        3.1746714553966107,
+        -1.0,
+        352.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-13",
+      "shape": "sphere",
+      "position": [
+        3.99417338149842,
+        -1.0,
+        368.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-14",
+      "shape": "sphere",
+      "position": [
+        3.4183956323531217,
+        -1.0,
+        384.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-15",
+      "shape": "sphere",
+      "position": [
+        1.6484739409670264,
+        -1.0,
+        400.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-16",
+      "shape": "sphere",
+      "position": [
+        -0.6973071248919186,
+        -1.0,
+        416.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-17",
+      "shape": "sphere",
+      "position": [
+        -2.7994987503741693,
+        -1.0,
+        432.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-18",
+      "shape": "sphere",
+      "position": [
+        -3.923744920265965,
+        -1.0,
+        448.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-19",
+      "shape": "sphere",
+      "position": [
+        -3.677314102658703,
+        -1.0,
+        464.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-20",
+      "shape": "sphere",
+      "position": [
+        -2.1462916720017398,
+        -1.0,
+        480.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-21",
+      "shape": "sphere",
+      "position": [
+        0.13449218888454678,
+        -1.0,
+        496.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-22",
+      "shape": "sphere",
+      "position": [
+        2.368294058828892,
+        -1.0,
+        512.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    },
+    {
+      "id": "human-23",
+      "shape": "sphere",
+      "position": [
+        3.774782677776417,
+        -1.0,
+        528.0
+      ],
+      "scale": [
+        1.0,
+        1.6,
+        1.0
+      ],
+      "color": [
+        0.9,
+        0.6,
+        0.32
+      ],
+      "metallic": 0.0,
+      "roughness": 0.6,
+      "emissive": 0.32,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5
+    }
+  ],
+  "particles": []
+}

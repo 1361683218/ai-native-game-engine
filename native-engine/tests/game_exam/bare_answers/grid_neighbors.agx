@@ -1,0 +1,38 @@
+# 考题11：网格邻域流式加载（模块化）
+# 设计：把 id 拼接与 LOD 公式抽成两个纯表达式用户函数，在 _update 的 3x3 邻域里复用；
+# persist gx/gy 存玩家网格坐标，每帧沿 x 前进；预算 4 块，近格加载、远格自然被预算拒绝。
+scene "grid-neighbors":
+    quality draft
+    height 8
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), scale=Vector3(2, 2, 2), color=Vector3(0.0, 1.0, 1.0))
+
+# 纯表达式用户函数（v0.5 运行时可内联调用）
+func cell_id(x, y):
+    return "c" + str(x) + "_" + str(y)
+
+func lod_for(d):
+    return clamp(floor(log2(max(d, 1) / 4)), 0, 5)
+
+func _update(dt):
+    persist gx = 0
+    persist gy = 0
+    gx = gx + 1
+    stream_capacity(4 * 4096)
+
+    var max_lod = 0
+    for dx in range(3):
+        for dy in range(3):
+            var nx = gx + dx - 1
+            var ny = gy + dy - 1
+            var d = hypot(nx - gx, ny - gy)
+            var id = cell_id(nx, ny)
+            var lod = lod_for(d * 16)
+            if lod > max_lod:
+                max_lod = lod
+            if d < 1.5:
+                stream_load(id, lod, 4096)
+
+    var center_id = cell_id(gx, gy)
+    var loaded = stream_resident()

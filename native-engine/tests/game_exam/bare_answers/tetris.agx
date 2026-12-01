@@ -1,0 +1,48 @@
+scene "tetris":
+    quality draft
+
+# 简化俄罗斯方块：4 个 cube 组成 L 形，编译期建好 4 个实体，运行时只改坐标
+# persist: score=分数, bx/by=方块基点坐标, rot=旋转形态(0..3), space_prev=空格边沿检测
+# 旋转用两张 16 元素表（4 形态 × 4 子块）存相对 (dx,dy)，无需动态建实体
+func _ready():
+    for k in range(4):
+        add_entity("block" + str(k), "cube", Vector3(k, 8, 0), scale=Vector3(0.9, 0.9, 0.9), color=Vector3(0.2, 0.5, 0.9))
+    camera.height = 10
+
+func _update(dt):
+    persist score = 0
+    persist bx = 0
+    persist by = 8
+    persist rot = 0
+    persist space_prev = 0
+
+    var shape_x = [0, 0, 0, 1,  0, 1, 2, 2,  0, 1, 1, 1,  0, 0, 1, 2]
+    var shape_y = [0, 1, 2, 2,  1, 1, 1, 0,  0, 0, 1, 2,  1, 0, 0, 0]
+
+    # A/D 左右移动，限制 x ∈ [-4,4]
+    if input_a == 1:
+        bx = bx - 5 * dt
+    if input_d == 1:
+        bx = bx + 5 * dt
+    bx = clamp(bx, -4, 4)
+
+    # 空格按下沿：旋转 90°（切换形态索引）
+    if input_space == 1 and space_prev == 0:
+        rot = (rot + 1) % 4
+    space_prev = input_space
+
+    # 持续下落
+    by = by - 4 * dt
+    if by < 0.5:
+        score += 1
+        by = 8
+        bx = 0
+        rot = 0
+
+    # 把 4 个子方块摆到当前形态的相对坐标
+    for k in range(4):
+        var idx = rot * 4 + k
+        block[k].position.x = bx + shape_x[idx]
+        block[k].position.y = by + shape_y[idx]
+
+    camera.height = 10 + score

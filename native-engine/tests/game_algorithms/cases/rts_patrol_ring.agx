@@ -1,0 +1,21 @@
+# RTS · 巡逻路径点环（RTS 单位巡逻 / 塔防怪物绕圈）
+# L2：编译期用半径 5 的 12 个整数格点生成闭环路径点（无三角函数）。
+# 逐点移动的运行时部分是 L3。
+scene "rts-patrol-ring":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    for s in range(2):
+        var sign = 1 - 2 * s
+        add_particles("waypoint", Vector3(sign * 5, 0, 0), count=1, kind=0)
+        add_particles("waypoint", Vector3(0, 0, sign * 5), count=1, kind=0)
+    for a in range(2):
+        for b in range(2):
+            var sx = 1 - 2 * a
+            var sz = 1 - 2 * b
+            add_particles("waypoint", Vector3(sx * 3, 0, sz * 4), count=1, kind=0)
+            add_particles("waypoint", Vector3(sx * 4, 0, sz * 3), count=1, kind=0)
+    camera.distance = 26
+    camera.height = 12

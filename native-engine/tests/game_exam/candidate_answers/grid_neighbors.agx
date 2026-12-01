@@ -1,0 +1,53 @@
+# 考题 11：网格邻域流式加载（模块化：v0.5 用户函数复用）
+#
+# 设计思路：
+#   - 玩家网格坐标 gx/gy 用 persist 跨帧保存，每帧 gx+1 模拟沿 x 前进；
+#   - 两个纯表达式用户函数 cell_id / lod_for 在 _update 里被调用，消除 9 个邻格
+#     上重复的 id 拼接与 LOD 公式；
+#   - 3x3 邻域用 hypot 求网格距离 d（题目要求 hypot，不用 sqrt）；
+#   - d < 1.5 的格子请求 stream_load（成本 4096），预算 4*4096 只够 4 块常驻，
+#     其余请求被 stream_load 拒绝，因此 resident 恒 <= 4；
+#   - max_lod 用 var 在循环里累积当帧 9 格的最大 LOD（d*16 让非中心格跨到 LOD 2）；
+#   - center_id / loaded / max_lod / gx 均作为运行时变量暴露给 trace 评分。
+
+scene "grid-neighbors":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0.0, 1.0, 1.0))
+
+# 纯表达式用户函数：网格坐标 -> tile id，例如 cell_id(2, -3) -> "c2_-3"
+func cell_id(x, y):
+    return "c" + str(x) + "_" + str(y)
+
+# 纯表达式用户函数：距离 -> LOD 层级，clamp(floor(log2(max(d,1)/4)), 0, 5)
+func lod_for(d):
+    return clamp(floor(log2(max(d, 1) / 4)), 0, 5)
+
+func _update(dt):
+    # 玩家在网格上移动（persist 跨帧持久）
+    persist gx = 0
+    persist gy = 0
+    gx = gx + 1
+
+    # 虚拟流送预算：4 块 * 4096 字节
+    stream_capacity(4 * 4096)
+
+    # 本帧 9 格最大 LOD（var 每帧重算，循环内累积）
+    var max_lod = 0
+    for dx in range(3):
+        for dy in range(3):
+            var nx = gx + dx - 1
+            var ny = gy + dy - 1
+            var d = hypot(nx - gx, ny - gy)
+            var id = cell_id(nx, ny)
+            var lod = lod_for(d * 16)
+            max_lod = max(max_lod, lod)
+            if d < 1.5:
+                stream_load(id, lod, 4096)
+
+    # 暴露给评分器的中间量
+    var center_id = cell_id(gx, gy)
+    var loaded = stream_resident()

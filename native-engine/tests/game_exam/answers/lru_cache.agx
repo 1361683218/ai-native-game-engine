@@ -1,0 +1,41 @@
+# 考题 12 参考答案：LRU 缓存淘汰（v0.6 语法综合）
+# 设计说明：
+#   - recent 数组按访问顺序存放，最近用的在尾部（LRU 语义）
+#   - 命中时用 break 提前退出查找循环（v0.6）；hits 用复合赋值累加（v0.6）
+#   - 未命中 append 到尾部；超容量 erase(0) 淘汰最旧（v0.6 容器方法）
+#   - stream_* 账本与 recent 同步 load/unload
+
+scene "lru-cache":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func _update(dt):
+    persist recent = []
+    persist hits = 0
+    persist gx = 0
+    gx += 1
+    var id = (gx * gx) % 7
+    var before = hits
+
+    stream_capacity(3 * 1024)
+
+    # --- 查找：命中就 break 提前退出 ---
+    for i in range(len(recent)):
+        if recent[i] == id:
+            hits += 1
+            break
+
+    # --- 未命中：append + 超容量淘汰最旧 ---
+    var last_evicted = -1
+    if hits == before:
+        recent.append(id)
+        stream_load("t" + str(id), 0, 1024)
+        if len(recent) > 3:
+            last_evicted = recent[0]
+            recent.erase(0)
+            stream_unload("t" + str(last_evicted))
+
+    var recent_len = len(recent)

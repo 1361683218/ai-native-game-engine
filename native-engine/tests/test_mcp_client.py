@@ -39,26 +39,26 @@ class TestRealMCPClient(unittest.TestCase):
                     self.assertEqual(init.protocol_version, "2024-11-05")
 
                     tools = await session.list_tools()
-                    self.assertGreaterEqual(len(tools.tools), 44)
+                    self.assertGreaterEqual(len(tools.tools), 50)  # 含 6 个 AGX 代码工具
                     tool_names = {t.name for t in tools.tools}
                     self.assertIn("produce", tool_names, "任务级编排工具必须暴露给真实客户端")
                     self.assertIn("render_video", tool_names, "出片工具必须暴露给真实客户端")
                     self.assertIn("scene_doctor", tool_names, "场景体检工具必须暴露给真实客户端")
                     self.assertIn("search", tool_names, "检索工具必须暴露给真实客户端")
                     self.assertIn("compile_scene", tool_names, "编译器必须暴露给真实客户端")
-                    self.assertIn("save_spec", tool_names, ".spec 落盘工具必须暴露给真实客户端")
+                    self.assertIn("save_agix", tool_names, ".agix 落盘工具必须暴露给真实客户端")
 
-                    # .spec 存取走真实客户端验一次
-                    saved = await session.call_tool("save_spec", {
+                    # .agix 存取走真实客户端验一次
+                    saved = await session.call_tool("save_agix", {
                         "name": "client-spec", "spec": {
                             "subject": "eiffel-tower",
                             "intent": {"mood": "夜景", "shot": "特写", "height": 33},
                         }})
                     sb = json.loads(saved.content[0].text)
                     self.assertTrue(sb["ok"])
-                    self.assertEqual(sb["suffix"], ".spec")
+                    self.assertEqual(sb["suffix"], ".agix")
                     compiled = await session.call_tool("compile_scene", {
-                        "spec_file": "client-spec", "include_image": False})
+                        "agix_file": "client-spec", "include_image": False})
                     cb = json.loads(compiled.content[0].text)
                     self.assertTrue(cb["ok"])
                     self.assertEqual(cb["resolved"]["mood"], "night")
@@ -115,7 +115,12 @@ class TestRealMCPClient(unittest.TestCase):
                     body = json.loads(err.content[0].text)
                     self.assertIn("next", body)
 
-        asyncio.run(run())
+        # 真实 MCP 是子进程，没法在父进程覆盖 AGIX_DIR；跑完清掉落盘产物，别污染仓库
+        artefact = ROOT / "agix" / "client-spec.agix"
+        try:
+            asyncio.run(run())
+        finally:
+            artefact.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

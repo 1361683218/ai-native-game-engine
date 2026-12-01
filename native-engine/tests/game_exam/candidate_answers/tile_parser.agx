@@ -1,0 +1,49 @@
+# 考题 13：Tile 数据解析与安全查表（AGX v0.7 表达式层）
+# 设计思路：
+#   - _ready 搭场景，只有一个青色 player cube（实体数 >= 1）。
+#   - _update 每帧用 var 重建 records / lod_table（每帧相同）。
+#   - persist idx / hits / miss_sum 跨帧持久：idx 每帧 +1 驱动 4 条记录循环两轮；
+#     hits 统计 valid==1 的帧；miss_sum 累加 valid==0 时的 lod（tile9 -> -1）。
+#   - 字符串解析：find(":") 找冒号，substr(pos+1, 8) 取 id，"tile" in rec 用 v0.7 in。
+#   - 安全查表：lod_table.get(tid, -1) 避免 tile9 直接 d[tid] 崩溃；
+#     has(...) and lod_table[tid] > 0 用 v0.7 短路守卫，tile9 时右侧不求值。
+#   - 三元 tag = "HIT" if valid == 1 else "MISS" 与 valid 保持一致。
+
+scene "tile-parser":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    # player：青色 cube
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0.0, 0.85, 0.85))
+
+func _update(dt):
+    # --- 预置数据（每帧同样） ---
+    var records = ["tile:1", "tile:2", "tile:1", "tile:9"]
+    var lod_table = {"1": 2, "2": 4}
+
+    # --- 游标：每帧 +1，循环取记录 ---
+    persist idx = 0
+    idx += 1
+    var rec = records[(idx - 1) % 4]
+
+    # --- 字符串解析（v0.7） ---
+    var pos = rec.find(":")
+    var tid = rec.substr(pos + 1, 8)
+    var is_tile = "tile" in rec
+
+    # --- 安全查表（v0.7 短路 + get） ---
+    var lod = lod_table.get(tid, -1)
+    var valid = has(lod_table, tid) and lod_table[tid] > 0
+
+    # --- 累计 ---
+    persist hits = 0
+    if valid == 1:
+        hits += 1
+    persist miss_sum = 0
+    if valid == 0:
+        miss_sum += lod
+
+    # --- 三元（v0.7） ---
+    var tag = "HIT" if valid == 1 else "MISS"

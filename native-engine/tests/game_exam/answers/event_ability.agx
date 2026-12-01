@@ -1,0 +1,58 @@
+signal cast
+
+scene "event-ability":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+    add_entity("enemy0", "cube", Vector3(3, 0.5, 0), color=Vector3(1.0, 0.3, 0.3))
+
+# v0.9 默认参数 + 幂运算
+func damage(base, bonus=1):
+    return base ** 2 + bonus
+
+func _update(dt):
+    # v0.9 类型注解（弱类型，被忽略）
+    var slot: int = 0
+    var flags: int = 0
+    persist bits = 0
+    persist fired = 0
+    slot = 3
+
+    # 4 个技能槽逐位置 1（v0.9 复合位赋值）
+    bits |= 1
+    bits |= 2
+    bits |= 4
+    bits |= 8
+    flags = bits
+
+    # after 1 秒后触发一次施法事件
+    if after(1.0) and fired == 0:
+        emit("cast", 3)
+        fired = 1
+        bits &= ~8
+        flags = bits
+
+    # 本帧触发事件 → 启动冷却定时器
+    if pending("cast"):
+        timer("cooldown", 0.5)
+
+    # v0.9 when 守卫分发
+    var energy = 8
+    var dmg = 0
+    match slot:
+        3 when energy >= 5:
+            dmg = damage(3, 2)
+        3:
+            dmg = damage(3)
+        _:
+            dmg = 0
+
+    # v0.9 数组方法链路：sorted() 返回新数组，max() 取最大
+    var scores = [3, 1, 4, 1]
+    var hi = scores.sorted().max()
+
+    # v0.9 查询
+    var hits = emit_count("cast")
+    var cooling = timer_done("cooldown")

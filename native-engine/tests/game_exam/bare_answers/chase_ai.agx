@@ -1,0 +1,38 @@
+# 3D 追逐 AI（Seek + Arrival）
+# 设计：玩家固定 (6,0.6,0)，敌人从 (-6,0.6,0) 出发；
+# 每帧算 dx/dz 与 dist，归一化得 nx/nz；用 Arrival 距离衰减限速；
+# dist<1.0 时 persist caught=1（跨帧不复位）。dx/dz/nx/nz/speed/dist/caught 均为 var 暴露到 trace。
+scene "chase-ai":
+    quality draft
+    height 6
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(20, 20, 20), color=Vector3(0.3, 0.3, 0.3))
+    add_entity("player", "cube", Vector3(6, 0.6, 0), scale=Vector3(1, 1, 1), color=Vector3(0.1, 0.3, 0.9))
+    add_entity("enemy", "cube", Vector3(-6, 0.6, 0), scale=Vector3(1, 1, 1), color=Vector3(0.9, 0.1, 0.1))
+
+func _update(dt):
+    persist caught = 0
+
+    var dx = 6.0 - enemy.position.x
+    var dz = 0.0 - enemy.position.z
+    var dist = sqrt(dx * dx + dz * dz)
+
+    var nx = 0.0
+    var nz = 0.0
+    if dist > 0.01:
+        nx = dx / dist
+        nz = dz / dist
+
+    # Arrival：进入 slowRadius 后按距离比例降速
+    var maxSpeed = 4.0
+    var slowRadius = 3.0
+    var speed = maxSpeed
+    if dist < slowRadius:
+        speed = maxSpeed * dist / slowRadius
+
+    enemy.position.x = enemy.position.x + nx * speed * dt
+    enemy.position.z = enemy.position.z + nz * speed * dt
+
+    if dist < 1.0:
+        caught = 1

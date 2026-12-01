@@ -1,0 +1,999 @@
+{
+  "name": "kenney-fantasy-town",
+  "description": "Kenney CC0 Fantasy Town 风格化小镇：B 站自研引擎封面同类效果验证。全部模块化 GLB + 共享 11KB atlas。",
+  "camera": {
+    "distance": 14,
+    "height": 4.5,
+    "target_y": 1.8,
+    "fov": 45,
+    "orbit_speed": 0,
+    "yaw": -25
+  },
+  "light": {
+    "direction": [
+      -0.5,
+      0.85,
+      0.35
+    ],
+    "color": [
+      1.0,
+      0.88,
+      0.7
+    ],
+    "intensity": 3.6,
+    "sun_disc": 2.5
+  },
+  "fog": {
+    "color": [
+      0.62,
+      0.74,
+      0.86
+    ],
+    "density": 0.006
+  },
+  "post": {
+    "exposure": 1.25,
+    "bloom_intensity": 0.35,
+    "bloom_threshold": 1.05,
+    "fog_density": 0.006,
+    "fog_color": [
+      0.62,
+      0.74,
+      0.86
+    ],
+    "fog_start": 12.0,
+    "fog_max_distance": 80.0,
+    "ambient_sky": [
+      0.28,
+      0.34,
+      0.45
+    ],
+    "ambient_ground": [
+      0.12,
+      0.13,
+      0.15
+    ],
+    "sky_horizon": [
+      0.5,
+      0.68,
+      0.88
+    ],
+    "sky_zenith": [
+      0.18,
+      0.38,
+      0.72
+    ],
+    "ssr_intensity": 0.3,
+    "auto_exposure": false,
+    "dof_enabled": false
+  },
+  "lights": [
+    {
+      "position": [
+        -4,
+        3,
+        2
+      ],
+      "radius": 10,
+      "color": [
+        1.0,
+        0.7,
+        0.4
+      ],
+      "intensity": 2.5
+    },
+    {
+      "position": [
+        5,
+        3,
+        -2
+      ],
+      "radius": 10,
+      "color": [
+        0.5,
+        0.8,
+        1.0
+      ],
+      "intensity": 2.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "size": 60,
+      "position": [
+        0,
+        -0.05,
+        0
+      ],
+      "color": [
+        0.42,
+        0.48,
+        0.4
+      ],
+      "metallic": 0,
+      "roughness": 0.9
+    },
+    {
+      "id": "fountain",
+      "shape": "cube",
+      "position": [
+        0,
+        1.0,
+        0
+      ],
+      "scale": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fountain-round.glb"
+    },
+    {
+      "id": "h-5_-3_w0",
+      "shape": "cube",
+      "position": [
+        -5.0,
+        1.0,
+        -2.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_-3_w1",
+      "shape": "cube",
+      "position": [
+        -5.0,
+        1.0,
+        -4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_-3_w2",
+      "shape": "cube",
+      "position": [
+        -4.0,
+        1.0,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_-3_w3",
+      "shape": "cube",
+      "position": [
+        -6.0,
+        1.0,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_-3_roof",
+      "shape": "cube",
+      "position": [
+        -5,
+        3.0,
+        -3
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/roof-high.glb"
+    },
+    {
+      "id": "h5_-3_w0",
+      "shape": "cube",
+      "position": [
+        5.0,
+        1.0,
+        -4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_-3_w1",
+      "shape": "cube",
+      "position": [
+        5.0,
+        1.0,
+        -2.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        360,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_-3_w2",
+      "shape": "cube",
+      "position": [
+        4.0,
+        1.0,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        270,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_-3_w3",
+      "shape": "cube",
+      "position": [
+        6.0,
+        1.0,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_-3_roof",
+      "shape": "cube",
+      "position": [
+        5,
+        3.0,
+        -3
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/roof.glb"
+    },
+    {
+      "id": "h-5_5_w0",
+      "shape": "cube",
+      "position": [
+        -5.0,
+        1.0,
+        6.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_5_w1",
+      "shape": "cube",
+      "position": [
+        -5.0,
+        1.0,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_5_w2",
+      "shape": "cube",
+      "position": [
+        -4.0,
+        1.0,
+        5.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_5_w3",
+      "shape": "cube",
+      "position": [
+        -6.0,
+        1.0,
+        5.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h-5_5_roof",
+      "shape": "cube",
+      "position": [
+        -5,
+        3.0,
+        5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/roof.glb"
+    },
+    {
+      "id": "h5_5_w0",
+      "shape": "cube",
+      "position": [
+        5.0,
+        1.0,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_5_w1",
+      "shape": "cube",
+      "position": [
+        5.0,
+        1.0,
+        6.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        360,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_5_w2",
+      "shape": "cube",
+      "position": [
+        4.0,
+        1.0,
+        5.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        270,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_5_w3",
+      "shape": "cube",
+      "position": [
+        6.0,
+        1.0,
+        5.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h5_5_roof",
+      "shape": "cube",
+      "position": [
+        5,
+        3.0,
+        5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/roof-high.glb"
+    },
+    {
+      "id": "h0_-8_w0",
+      "shape": "cube",
+      "position": [
+        0.0,
+        1.0,
+        -7.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h0_-8_w1",
+      "shape": "cube",
+      "position": [
+        0.0,
+        1.0,
+        -9.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h0_-8_w2",
+      "shape": "cube",
+      "position": [
+        1.0,
+        1.0,
+        -8.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h0_-8_w3",
+      "shape": "cube",
+      "position": [
+        -1.0,
+        1.0,
+        -8.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "model": "assets/models/kenney-town/wall.glb"
+    },
+    {
+      "id": "h0_-8_roof",
+      "shape": "cube",
+      "position": [
+        0,
+        3.0,
+        -8
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/roof-high.glb"
+    },
+    {
+      "id": "tree0",
+      "shape": "cube",
+      "position": [
+        -3,
+        2.38,
+        3
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        1.4
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "tree1",
+      "shape": "cube",
+      "position": [
+        4,
+        2.72,
+        3
+      ],
+      "scale": [
+        1.6,
+        1.6,
+        1.6
+      ],
+      "rotation": [
+        0,
+        47,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "tree2",
+      "shape": "cube",
+      "position": [
+        -9,
+        2.21,
+        -1
+      ],
+      "scale": [
+        1.3,
+        1.3,
+        1.3
+      ],
+      "rotation": [
+        0,
+        94,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "tree3",
+      "shape": "cube",
+      "position": [
+        9,
+        2.55,
+        1
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "rotation": [
+        0,
+        141,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "tree4",
+      "shape": "cube",
+      "position": [
+        -2,
+        2.04,
+        -6
+      ],
+      "scale": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "rotation": [
+        0,
+        188,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "tree5",
+      "shape": "cube",
+      "position": [
+        3,
+        2.38,
+        -7
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        1.4
+      ],
+      "rotation": [
+        0,
+        235,
+        0
+      ],
+      "model": "assets/models/kenney-town/tree.glb"
+    },
+    {
+      "id": "stall1",
+      "shape": "cube",
+      "position": [
+        -3.2,
+        1.0,
+        3.2
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "model": "assets/models/kenney-town/stall-red.glb"
+    },
+    {
+      "id": "stall2",
+      "shape": "cube",
+      "position": [
+        3.5,
+        1.0,
+        3.5
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        -25,
+        0
+      ],
+      "model": "assets/models/kenney-town/stall.glb"
+    },
+    {
+      "id": "cart",
+      "shape": "cube",
+      "position": [
+        -4,
+        1.0,
+        -1
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "rotation": [
+        0,
+        35,
+        0
+      ],
+      "model": "assets/models/kenney-town/cart.glb"
+    },
+    {
+      "id": "windmill",
+      "shape": "cube",
+      "position": [
+        10,
+        1.55,
+        -9
+      ],
+      "scale": [
+        1.2,
+        1.2,
+        1.2
+      ],
+      "rotation": [
+        0,
+        15,
+        0
+      ],
+      "model": "assets/models/kenney-town/windmill.glb"
+    },
+    {
+      "id": "fence0",
+      "shape": "cube",
+      "position": [
+        -7.0,
+        1.0,
+        7
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fence.glb"
+    },
+    {
+      "id": "fence1",
+      "shape": "cube",
+      "position": [
+        -5.8,
+        1.0,
+        7
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fence.glb"
+    },
+    {
+      "id": "fence2",
+      "shape": "cube",
+      "position": [
+        -4.6,
+        1.0,
+        7
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fence.glb"
+    },
+    {
+      "id": "fence3",
+      "shape": "cube",
+      "position": [
+        -3.4000000000000004,
+        1.0,
+        7
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fence.glb"
+    },
+    {
+      "id": "fence4",
+      "shape": "cube",
+      "position": [
+        -2.2,
+        1.0,
+        7
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/fence.glb"
+    },
+    {
+      "id": "lantern1",
+      "shape": "cube",
+      "position": [
+        -1.5,
+        1.0,
+        2
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/lantern.glb"
+    },
+    {
+      "id": "lantern2",
+      "shape": "cube",
+      "position": [
+        1.5,
+        1.0,
+        2
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/lantern.glb"
+    },
+    {
+      "id": "rock1",
+      "shape": "cube",
+      "position": [
+        -7,
+        1.0,
+        -7
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "model": "assets/models/kenney-town/rock-large.glb"
+    }
+  ]
+}

@@ -1,0 +1,292 @@
+{
+  "name": "polyhaven-gallery-dark",
+  "description": "Poly Haven CC0 雕塑展厅·深色画廊版：降雾+压bloom+强SSR地面反射，验证真实资产的最终观感",
+  "camera": {
+    "distance": 9.0,
+    "height": 2.6,
+    "target_y": 1.5,
+    "fov": 42.0,
+    "orbit_speed": 0.0,
+    "yaw": -18.0
+  },
+  "light": {
+    "direction": [
+      -0.5,
+      0.75,
+      0.4
+    ],
+    "color": [
+      1.0,
+      0.85,
+      0.68
+    ],
+    "intensity": 4.0,
+    "sun_disc": 2.0
+  },
+  "fog": {
+    "color": [
+      0.06,
+      0.07,
+      0.1
+    ],
+    "density": 0.004
+  },
+  "post": {
+    "bloom_threshold": 1.1,
+    "bloom_intensity": 0.35,
+    "exposure": 1.3,
+    "fog_density": 0.004,
+    "fog_height_falloff": 0.15,
+    "fog_color": [
+      0.06,
+      0.07,
+      0.1
+    ],
+    "fog_scatter_g": 0.75,
+    "fog_inscatter": 2.2,
+    "fog_start": 8.0,
+    "fog_max_distance": 60.0,
+    "fog_steps": 20,
+    "dof_enabled": true,
+    "dof_focus_distance": 8.5,
+    "dof_aperture": 4.5,
+    "dof_max_coc": 10.0,
+    "auto_exposure": false,
+    "sky_horizon": [
+      0.05,
+      0.06,
+      0.09
+    ],
+    "sky_zenith": [
+      0.01,
+      0.01,
+      0.02
+    ],
+    "ambient_sky": [
+      0.1,
+      0.12,
+      0.18
+    ],
+    "ambient_ground": [
+      0.03,
+      0.03,
+      0.04
+    ],
+    "ssr_intensity": 0.75,
+    "ssr_max_roughness": 0.45
+  },
+  "lights": [
+    {
+      "position": [
+        -3.0,
+        3.2,
+        1.5
+      ],
+      "radius": 6.75,
+      "color": [
+        0.35,
+        0.62,
+        1.0
+      ],
+      "intensity": 6.3
+    },
+    {
+      "position": [
+        3.0,
+        3.0,
+        1.0
+      ],
+      "radius": 6.75,
+      "color": [
+        1.0,
+        0.72,
+        0.4
+      ],
+      "intensity": 6.3
+    },
+    {
+      "position": [
+        0.0,
+        2.4,
+        -3.5
+      ],
+      "radius": 5.25,
+      "color": [
+        0.6,
+        0.8,
+        1.0
+      ],
+      "intensity": 4.199999999999999
+    },
+    {
+      "position": [
+        -1.8,
+        1.4,
+        2.5
+      ],
+      "radius": 3.75,
+      "color": [
+        1.0,
+        0.85,
+        0.6
+      ],
+      "intensity": 3.5
+    },
+    {
+      "position": [
+        2.2,
+        1.6,
+        -1.5
+      ],
+      "radius": 3.75,
+      "color": [
+        0.5,
+        0.9,
+        0.85
+      ],
+      "intensity": 2.8
+    }
+  ],
+  "entities": [
+    {
+      "id": "floor",
+      "shape": "plane",
+      "size": 40.0,
+      "position": [
+        0,
+        -0.02,
+        0
+      ],
+      "color": [
+        0.05,
+        0.055,
+        0.065
+      ],
+      "metallic": 0.35,
+      "roughness": 0.18
+    },
+    {
+      "id": "pedestal0",
+      "shape": "cylinder",
+      "position": [
+        -2.6,
+        0.35,
+        0.0
+      ],
+      "scale": [
+        0.72,
+        0.7,
+        0.72
+      ],
+      "color": [
+        0.16,
+        0.17,
+        0.19
+      ],
+      "metallic": 0.2,
+      "roughness": 0.35
+    },
+    {
+      "id": "pedestal1",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.35,
+        -0.4
+      ],
+      "scale": [
+        0.72,
+        0.7,
+        0.72
+      ],
+      "color": [
+        0.16,
+        0.17,
+        0.19
+      ],
+      "metallic": 0.2,
+      "roughness": 0.35
+    },
+    {
+      "id": "pedestal2",
+      "shape": "cylinder",
+      "position": [
+        2.6,
+        0.35,
+        0.2
+      ],
+      "scale": [
+        0.72,
+        0.7,
+        0.72
+      ],
+      "color": [
+        0.16,
+        0.17,
+        0.19
+      ],
+      "metallic": 0.2,
+      "roughness": 0.35
+    },
+    {
+      "id": "gothic",
+      "shape": "cube",
+      "position": [
+        0,
+        0.7,
+        -0.4
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "model": "assets/models/gothic_statue/gothic_statue_2k.gltf"
+    },
+    {
+      "id": "horse",
+      "shape": "cube",
+      "position": [
+        -2.6,
+        0.72,
+        0.0
+      ],
+      "scale": [
+        4.8,
+        4.8,
+        4.8
+      ],
+      "rotation": [
+        0,
+        25,
+        0
+      ],
+      "model": "assets/models/horse_statue_01/horse_statue_01_2k.gltf"
+    },
+    {
+      "id": "ray",
+      "shape": "cube",
+      "position": [
+        2.6,
+        1.15,
+        0.2
+      ],
+      "scale": [
+        1.8,
+        1.8,
+        1.8
+      ],
+      "rotation": [
+        0,
+        -30,
+        0
+      ],
+      "model": "assets/models/bronze_ray_statue/bronze_ray_statue_2k.gltf"
+    }
+  ]
+}

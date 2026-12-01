@@ -1,0 +1,118 @@
+# ============================================================
+# 贪吃蛇 (Snake) —— AGX / 运行时 VM 实现
+# 输出：tests/game_exam/answers/snake.agx
+#
+# 设计思路
+# ------------------------------------------------------------
+# 1) 场景在 _ready() 编译期搭好：地面 plane + 蛇头 + 两节身体 +
+#    红色食物球，共 5 个实体（满足 >=4），俯视相机固定。
+# 2) 跨帧状态全部用 persist（只在首帧初始化，之后可继续赋值）：
+#      score      —— 分数
+#      dirx/dirz  —— 当前移动方向（WASD 每次按键改写）
+#      step_timer —— 步长计时器，累计 dt 到 0.25 秒走一格
+#    var 只做每帧重算的临时量（差值、食物下标、trace 快照）。
+# 3) 移动：XZ 平面整数网格，每步 1 格。身体跟随用
+#    "后一段往前一段的位置靠拢"：body2 <- body1 <- head <- head+dir。
+# 4) 吃食物：蛇头与食物在 XZ 上距离 < 0.5 即命中，score+1，
+#    食物按确定性的 spots 查找表瞬移到新格（语言没有随机函数）。
+# 5) 撞墙：|x|>9 或 |z|>9 时重置 score=0、方向归右、蛇回到
+#    起点 (-6,0)、食物回到 (-3,0)。
+# 6) 反馈：camera.height = 18 + score*0.5，分数变化相机随之升降。
+#
+# 语言边界（诚实说明，未伪造）
+# ------------------------------------------------------------
+# - VM 不能运行时增删实体，所以蛇长度固定 3 段，无法真正"增长"；
+#   按考题提示接受固定长度，不做假增长。
+# - AGX 无随机数函数，食物瞬移用确定性坐标表，不是真随机。
+# - 未实现"撞到自己身体死亡"（需求未要求，且固定长度下意义有限）。
+# ============================================================
+
+scene "snake":
+    mood day
+    quality draft
+
+func _ready():
+    # 场地：20x20 地面，边界 |x|>9 / |z|>9 之外即撞墙
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(20, 1, 20), color=Vector3(0.16, 0.2, 0.18))
+
+    # 蛇：绿色系，头最亮、尾最暗；初始朝 +X 排成一列
+    add_entity("head", "cube", Vector3(-6, 0.6, 0), color=Vector3(0.1, 0.95, 0.3))
+    add_entity("body1", "cube", Vector3(-7, 0.6, 0), color=Vector3(0.1, 0.7, 0.25))
+    add_entity("body2", "cube", Vector3(-8, 0.6, 0), color=Vector3(0.1, 0.45, 0.2))
+
+    # 食物：红色球，放在蛇前方 3 格，便于短时间验证吃食物
+    add_entity("food", "sphere", Vector3(-3, 0.6, 0), color=Vector3(0.95, 0.2, 0.15))
+
+    # 固定俯视机位
+    camera.distance = 24
+    camera.height = 18
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    # --- 跨帧持久状态 ---
+    persist score = 0
+    persist dirx = 1
+    persist dirz = 0
+    persist step_timer = 0.25   # 首帧即走第一步，保证短时间 trace 也能看到位移
+
+    step_timer = step_timer + dt
+
+    if step_timer >= 0.25:
+        step_timer = step_timer - 0.25
+
+        # --- WASD 改方向（按住=1）；允许直接反向，映射最直接 ---
+        if input_w == 1:
+            dirx = 0
+            dirz = -1
+        if input_s == 1:
+            dirx = 0
+            dirz = 1
+        if input_a == 1:
+            dirx = -1
+            dirz = 0
+        if input_d == 1:
+            dirx = 1
+            dirz = 0
+
+        # --- 身体跟随：尾 <- 中 <- 头 <- 头+方向 ---
+        body2.position.x = body1.position.x
+        body2.position.z = body1.position.z
+        body1.position.x = head.position.x
+        body1.position.z = head.position.z
+        head.position.x = head.position.x + dirx
+        head.position.z = head.position.z + dirz
+
+        # --- 撞墙：分数归零、蛇回起点、食物复位 ---
+        if abs(head.position.x) > 9 or abs(head.position.z) > 9:
+            score = 0
+            dirx = 1
+            dirz = 0
+            step_timer = 0
+            head.position.x = -6
+            head.position.z = 0
+            body1.position.x = -7
+            body1.position.z = 0
+            body2.position.x = -8
+            body2.position.z = 0
+            food.position.x = -3
+            food.position.z = 0
+
+        # --- 吃食物 ---
+        var dx = head.position.x - food.position.x
+        var dz = head.position.z - food.position.z
+        if abs(dx) < 0.5 and abs(dz) < 0.5:
+            score = score + 1
+            var spots = [-3, 0, 5, -4, -6, 3, 4, 6, -3, -6, 7, -2, -5, 5, 2, 7, -2, -7, 6, 2]
+            var idx = (score * 2) % 20
+            food.position.x = spots[idx]
+            food.position.z = spots[idx + 1]
+
+    # --- 反馈：分数驱动相机高度 ---
+    camera.height = 18 + score * 0.5
+
+    # --- trace 快照：方便在 vars 里直接读头/食物位置 ---
+    var head_x = head.position.x
+    var head_z = head.position.z
+    var food_x = food.position.x
+    var food_z = food.position.z

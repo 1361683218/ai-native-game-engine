@@ -1,0 +1,9 @@
+# 幻觉注入 3：引用未定义的实体 ghost
+# AI 常见错误：把一个没 add_model 的名字写进属性赋值。
+scene "h3-undefined-entity":
+    subject eiffel-tower
+    mood studio
+
+func _ready():
+    var tower = add_model("tower", "eiffel-tower", 33)
+    camera.target = ghost

@@ -1,0 +1,56 @@
+# 考题 10 参考答案：无缝星球大世界的流式加载器
+# 四个考点：预算上限 / 远处卸载 / LOD 由距离算 / 原点重定位抗 f32 精度损失
+# 设计说明：
+#   1) 玩家沿半径 R 的球面经度移动，世界坐标量级 ~1000（放大到真实星球即百万级）
+#   2) 原点重定位：渲染用 px - origin_x 的小坐标，f32 量化误差可忽略
+#   3) 虚拟流送账本 stream_*：预算 3 块，近处 load、远处 unload，超预算拒绝计数
+#   4) LOD = clamp(floor(log2(d/4)), 0, 5)，距离越远层级越高（不是写死）
+
+scene "planet-streaming":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), color=Vector3(0.35, 0.4, 0.3))
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func _update(dt):
+    # --- 1) 玩家沿球面移动 ---
+    persist lon = 0.0
+    lon = lon + dt * 0.02
+    var R = 1000.0
+    var px = R * cos(lon)
+    var pz = R * sin(lon)
+    player.position.x = px
+    player.position.z = pz
+
+    # --- 2) 原点重定位：局部小坐标的 f32 误差远小于绝对坐标 ---
+    var origin_x = R * cos(lon - 0.01)
+    var local_x = px - origin_x
+    var local_err = abs(local_x - f32(local_x))
+
+    # --- 3) 预算：3 块 × 4096 字节 ---
+    stream_capacity(3 * 4096)
+
+    # chunk 0 的 LOD（循环外单独记一次供评分器读）
+    var c0lon = (0 - 1.5) * 0.01
+    var c0d = distance(Vector3(px, 0, pz), Vector3(R * cos(c0lon), 0, R * sin(c0lon)))
+    var lod0 = clamp(floor(log2(max(c0d, 1) / 4)), 0, 5)
+
+    # --- 4) 4 个 chunk 的流式加载 ---
+    for i in range(4):
+        var tile_lon = (i - 1.5) * 0.01
+        var tx = R * cos(tile_lon)
+        var tz = R * sin(tile_lon)
+        var d = distance(Vector3(px, 0, pz), Vector3(tx, 0, tz))
+        var lod = clamp(floor(log2(max(d, 1) / 4)), 0, 5)
+        var id = "chunk_" + str(i)
+        if d < 60.0:
+            stream_load(id, lod, 4096)
+        elif stream_has(id) == 1:
+            stream_unload(id)
+
+    # --- 5) 暴露给评分器的中间量 ---
+    var resident = stream_resident()
+    var used = stream_used()
+    var rejects = stream_rejects()

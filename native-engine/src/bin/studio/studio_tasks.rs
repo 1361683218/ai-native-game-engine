@@ -1,0 +1,191 @@
+//! AI Game Studio 后台任务：LLM 生成 / 编译 / VM / 预览。
+//! 全部在线程里跑，通过 mpsc 回传结果给 egui UI（不卡界面）。
+
+use crate::studio_app::TaskResult;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc::Sender;
+
+const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输出**完整可编译的 .agx 源码**。
+
+## 语言要点（严格遵守）
+- `scene "name":` + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=Vector3(r,g,b))`、`add_model`、`add_light`
+- `func _update(dt):` 每帧逻辑：
+  - `persist x = 0` 跨帧持久（分数/速度/方向）；`var x = expr` 每帧重算
+  - 实体读写：`player.position.x = player.position.x + ...`、`gem.color.r`
+  - 按键 `input_w/a/s/d/space/shift`（按住=1）；内置 `dt`、`time`
+  - 数学 `sin/cos/sqrt/abs/floor/ceil/round/min/max/pow`；`if/else`、`while`、只读数组 `a[i]`
+  - 用户函数 `func f(a,b): return a+b`（内联，递归≤16）
+- **边界（别写错）**：不能运行时增删实体（数量编译期固定，用"移出场外 z=100"模拟消失）；数组只读不可写；无 random()（用坐标表伪随机）；相机 `camera.distance/height/target_y`、雾 `fog.density`、天空 `sky.time_of_day`
+- 每个游戏都要有：移动、碰撞/判定、计分（persist score）、重置、视觉反馈（camera.height 随分数）
+
+## 参考可玩示例
+```agx
+scene "collector":
+    subject eiffel-tower
+    mood day
+func _ready():
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(20, 1, 20), color=Vector3(0.3, 0.38, 0.34))
+    add_entity("player", "cube", Vector3(0, 0.6, 0), color=Vector3(0.1, 0.3, 0.95))
+    add_entity("gem", "sphere", Vector3(4, 0.6, 0), color=Vector3(0.1, 0.9, 0.25))
+    camera.distance = 24
+    camera.height = 18
+func _update(dt):
+    persist score = 0
+    var px = player.position.x
+    var pz = player.position.z
+    player.position.x = px + (input_d - input_a) * dt * 7
+    player.position.z = pz + (input_s - input_w) * dt * 7
+    var dx = px - gem.position.x
+    var dz = pz - gem.position.z
+    if sqrt(dx * dx + dz * dz) < 1.3:
+        score = score + 1
+        gem.position.x = 0 - (score % 3) * 4
+    camera.height = 18 + score
+```
+
+## 输出要求
+只输出一个 ```agx 代码块，里面是完整源码，不要解释。
+"#;
+
+fn extract_agx(text: &str) -> String {
+    if let (Some(a), Some(b)) = (text.find("```"), text.rfind("```")) {
+        if b > a {
+            let inner = &text[a + 3..b];
+            let inner = inner.strip_prefix("agx").or_else(|| inner.strip_prefix("gdscript"))
+                .or_else(|| inner.strip_prefix("python")).unwrap_or(inner);
+            return inner.trim().trim_start_matches('\n').trim().to_string();
+        }
+    }
+    text.trim().to_string()
+}
+
+fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf() }
+
+pub fn work_dir_cli() -> PathBuf {
+    let p = root().join("studio").join("work");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+fn work_dir() -> PathBuf { work_dir_cli() }
+
+pub fn agxc() -> PathBuf { root().join("target/release/agxc") }
+pub fn engine() -> PathBuf { root().join("target/release/native-engine") }
+
+/// AI 生成游戏源码（mock 模式用内置模板）
+pub fn generate(
+    tx: Sender<TaskResult>, provider: String, base_url: String, model: String,
+    api_key: String, name: String, prompt: String,
+) {
+    let result = (|| -> Result<String, String> {
+        if provider == "mock" {
+            let mut src = include_str!("../../../games/collector.agx").to_string();
+            src = src.replacen("scene \"collector\":", &format!("scene \"{}\":", name), 1);
+            return Ok(src);
+        }
+        if api_key.is_empty() { return Err("请先填 API Key（或选演示模式）".into()); }
+        let url = if provider == "anthropic" {
+            format!("{}/messages", base_url.trim_end_matches('/'))
+        } else {
+            format!("{}/chat/completions", base_url.trim_end_matches('/'))
+        };
+        let sys = format!("{}\n用户需求：{}\n游戏名：{}", SYSTEM_PROMPT, prompt, name);
+        let body = if provider == "anthropic" {
+            json!({"model": model, "max_tokens": 4096, "system": sys,
+                   "messages": [{"role":"user","content":"请输出 .agx 源码"}]})
+        } else {
+            json!({"model": model, "temperature": 0.7,
+                   "messages": [{"role":"system","content":sys},
+                                {"role":"user","content":"请输出 .agx 源码"}]})
+        };
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(120)).build()
+            .map_err(|e| format!("HTTP 客户端失败: {}", e))?;
+        let mut req = client.post(&url);
+        if provider == "anthropic" {
+            req = req.header("x-api-key", &api_key).header("anthropic-version", "2023-06-01");
+        } else {
+            req = req.header("authorization", format!("Bearer {}", api_key));
+        }
+        let resp = req.json(&body).send().map_err(|e| format!("API 调用失败: {}", e))?;
+        let status = resp.status();
+        let text = resp.text().map_err(|e| format!("读取响应失败: {}", e))?;
+        if !status.is_success() { return Err(format!("API {} : {}", status, &text[..text.len().min(200)])); }
+        let data: Value = serde_json::from_str(&text).map_err(|e| format!("解析响应失败: {}", e))?;
+        let content = if provider == "anthropic" {
+            data.get("content").and_then(|c| c.as_array())
+                .and_then(|a| a.first()).and_then(|x| x.get("text")).and_then(|t| t.as_str())
+        } else {
+            data.pointer("/choices/0/message/content").and_then(|c| c.as_str())
+        }.ok_or_else(|| "响应里没有内容".to_string())?;
+        Ok(extract_agx(content))
+    })();
+    match result {
+        Ok(src) => {
+            let _ = std::fs::write(work_dir().join(format!("{}.agx", name)), &src);
+            let _ = tx.send(TaskResult::Generated(src));
+        }
+        Err(e) => {
+            let _ = tx.send(TaskResult::Log(format!("[AI] ✗ {}", e)));
+            let _ = tx.send(TaskResult::Done);
+        }
+    }
+}
+
+fn run_cmd(cmd: &mut Command) -> Result<Value, String> {
+    let out = cmd.current_dir(root()).output().map_err(|e| e.to_string())?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(s.trim()).map_err(|_| {
+        if !out.stderr.is_empty() { String::from_utf8_lossy(&out.stderr)[..200].to_string() }
+        else { format!("命令失败 (code {:?})", out.status.code()) }
+    })
+}
+
+pub fn compile(tx: Sender<TaskResult>, source: String) {
+    let p = work_dir().join("current.agx");
+    let _ = std::fs::write(&p, &source);
+    let r = run_cmd(Command::new(agxc()).arg(&p));
+    match r {
+        Ok(v) if v.get("ok") == Some(&json!(true)) => { let _ = tx.send(TaskResult::Compiled(Ok(v))); }
+        Ok(v) => { let _ = tx.send(TaskResult::Compiled(Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("编译失败").to_string()))); }
+        Err(e) => { let _ = tx.send(TaskResult::Compiled(Err(e))); }
+    }
+}
+
+pub fn vm(tx: Sender<TaskResult>, source: String, frames: usize) {
+    let p = work_dir().join("current.agx");
+    let _ = std::fs::write(&p, &source);
+    let r = run_cmd(Command::new(agxc()).arg("--vm").arg(&p)
+        .arg("--frames").arg(frames.to_string()).arg("--dt").arg("0.1"));
+    match r {
+        Ok(v) if v.get("ok") == Some(&json!(true)) => { let _ = tx.send(TaskResult::VmDone(Ok(v))); }
+        Ok(v) => { let _ = tx.send(TaskResult::VmDone(Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("VM 失败").to_string()))); }
+        Err(e) => { let _ = tx.send(TaskResult::VmDone(Err(e))); }
+    }
+}
+
+pub fn preview(tx: Sender<TaskResult>, source: String, frames: usize) {
+    let p = work_dir().join("current.agx");
+    let _ = std::fs::write(&p, &source);
+    let png = work_dir().join("preview.png");
+    let out = Command::new(engine()).arg(&png).arg(&p).arg("1.0")
+        .arg("--frames").arg(frames.to_string())
+        .current_dir(root()).output();
+    match out {
+        Ok(o) if o.status.success() => { let _ = tx.send(TaskResult::Preview(Ok(png))); }
+        Ok(o) => { let _ = tx.send(TaskResult::Preview(Err(format!("渲染失败: {}", String::from_utf8_lossy(&o.stdout)[..200].to_string())))); }
+        Err(e) => { let _ = tx.send(TaskResult::Preview(Err(e.to_string()))); }
+    }
+}
+
+pub fn play(name: &str) -> Result<(), String> {
+    let mut p = work_dir().join(format!("{}.agx", name));
+    if !p.exists() { p = work_dir().join("current.agx"); }
+    if !p.exists() { return Err("还没有游戏文件".into()); }
+    if !engine().exists() { return Err("引擎未编译".into()); }
+    Command::new(engine()).arg("--window").arg(&p).current_dir(root())
+        .spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}

@@ -1,0 +1,57 @@
+{
+  "event_ability": {
+    "grade": "PASS",
+    "score": 19,
+    "max": 19
+  },
+  "grid_neighbors": {
+    "grade": "PASS",
+    "score": 13,
+    "max": 13
+  },
+  "lru_cache": {
+    "grade": "PASS",
+    "score": 16,
+    "max": 16
+  },
+  "motion_capture": {
+    "grade": "PASS",
+    "score": 14,
+    "max": 14
+  },
+  "planet_streaming": {
+    "grade": "PARTIAL",
+    "score": 13,
+    "max": 14
+  },
+  "planet_streaming_v2": {
+    "grade": "COMPILE_OK",
+    "score": null,
+    "variant": true
+  },
+  "robust_parser": {
+    "grade": "PASS",
+    "score": 16,
+    "max": 16
+  },
+  "skill_state": {
+    "grade": "PASS",
+    "score": 12,
+    "max": 12
+  },
+  "tile_parser": {
+    "grade": "PASS",
+    "score": 14,
+    "max": 14
+  },
+  "visual_composition": {
+    "grade": "PASS",
+    "score": 15,
+    "max": 15
+  },
+  "visual_composition_naked": {
+    "grade": "COMPILE_OK",
+    "score": null,
+    "variant": true
+  }
+}

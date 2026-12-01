@@ -1,0 +1,19 @@
+# SLG · 视野范围 / FOV（Civilization 迷雾 / XCOM 可见格）
+# L2：曼哈顿半径 |dx|+|dy| <= sight 在编译期用四条不等式筛出可见格。
+# 注意：语言不支持"标识符一元负号"(-dx 会解析失败)，故写作 0 - dx。
+# 墙体遮挡视线（真正的 LOS）是 L3。
+scene "slg-fov-range":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    var sight = 4
+    for dy in range(9):
+        for dx in range(9):
+            var oy = dy - 4
+            var ox = dx - 4
+            if ox + oy <= sight and 0 - ox + oy <= sight and ox - oy <= sight and 0 - ox - oy <= sight:
+                add_particles("visible", Vector3(ox, 0, oy), count=1, kind=0, intensity=3)
+    fog.density = 0.02
+    camera.height = 20

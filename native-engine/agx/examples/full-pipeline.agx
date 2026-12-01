@@ -1,0 +1,26 @@
+# 完整管线示例：模型 + 灯 + 粒子 + 条件 + 循环 + 时间轴
+scene "full-pipeline":
+    subject eiffel-tower
+    mood night
+    quality draft
+
+func _ready():
+    var tower = add_model("tower", "eiffel-tower", target_height=33)
+    frame_subject(tower)
+
+    # for 循环摆 4 盏灯（引擎上限）
+    for i in range(4):
+        add_light(Vector3(i * 3 - 4, 6, 0), Vector3(1.0, 0.7, 0.4), 10.0, 2.0)
+
+    # 条件分支：夜景加星空粒子
+    if mood == night:
+        add_particles("stars", Vector3(0, 12, 0), count=128, kind=3)
+        fog.density = 0.008
+    else:
+        fog.density = 0.02
+
+    camera.distance = 2 * 4 + 1
+    sky.time_of_day = 22.0
+
+    at 0.0:
+        call "scripts/reveal.py"::on_start

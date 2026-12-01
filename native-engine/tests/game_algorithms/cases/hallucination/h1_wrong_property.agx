@@ -1,0 +1,10 @@
+# 幻觉注入 1：把 fog.density 写成 fog.densit
+# AI 常见错误：属性名少写一个字母。期望编译器拦截并给出拼写建议。
+scene "h1-wrong-property":
+    subject eiffel-tower
+    mood night
+
+func _ready():
+    var tower = add_model("tower", "eiffel-tower", 33)
+    frame_subject(tower)
+    fog.densit = 0.012

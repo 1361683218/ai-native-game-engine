@@ -1,0 +1,48 @@
+# ============================================================
+# 考题 9：波次围城（长测试）—— AGX 参考答案
+# 设计：for + "enemy"+str(i) 生成 12 敌唯一 id（v0.2）
+#       + enemy[i].position.y 运行时索引批量驱动（v0.3）
+#       + 嵌套 else 状态机 + sin(time+i*0.5) 相位差波浪
+# ============================================================
+
+scene "siege":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(40, 1, 40), color=Vector3(0.2,0.22,0.2))
+    add_entity("core", "sphere", Vector3(0, 1.5, 0), scale=Vector3(2,2,2), color=Vector3(0.15,0.4,0.95))
+    for i in range(12):
+        add_entity("enemy" + str(i), "cube", Vector3((i - 5.5) * 1.5, 0.6, 4), color=Vector3(0.2,0.85,0.3))
+    camera.distance = 30
+    camera.height = 20
+    camera.target_y = 1
+
+func _update(dt):
+    persist wave = 0
+    persist phase_timer = 0
+    persist total_kills = 0
+
+    phase_timer = phase_timer + dt
+
+    # 3 波状态机：AGX 无 elif，用嵌套 else + if
+    if wave < 3:
+        core.color.g = 0.3 + sin(phase_timer * 3) * 0.2
+        if phase_timer >= 3.2:
+            total_kills = total_kills + 4
+            wave = wave + 1
+            phase_timer = 0
+    else:
+        core.color.r = 0.95
+
+    # 大场面：12 敌各自相位波浪
+    var time_now = time
+    for i in range(12):
+        enemy[i].position.y = 0.6 + sin(time_now + i * 0.5) * 1.2
+
+    # 暴露给评分器
+    var wave_out = wave
+    var kills_out = total_kills
+    var timer_out = phase_timer
+    var enemy0_y = enemy0.position.y
+    var enemy11_y = enemy11.position.y

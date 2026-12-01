@@ -1,0 +1,27 @@
+# 惊艳画面演示：Sponza 巨构穿行（v1.1 渲染同源）
+# 用 AGX VM 逐帧驱动相机：距离从远到近、高度抬升、视角旋转——
+# render_exam.py 会把每一帧的 VM 最终状态渲染成画面，与评分 trace 100% 同源。
+
+scene "sponza-flythrough":
+    subject sponza
+    mood sunset
+    quality final
+
+func _ready():
+    var sponza = add_model("sponza", "assets/models/sponza/Sponza.gltf", target_height=24)
+    fog.density = 0.004
+    post.exposure = 1.35
+    camera.fov = 62
+    camera.distance = 38
+    camera.height = 14
+    camera.target_y = 10
+
+func _update(dt):
+    # 相机穿行：距离递减推进、高度缓升、yaw 缓慢旋转
+    # 这些字段以前 apply_runtime 不同步（画面与 VM 不符），v1.1 起完整重建 Scene 后生效
+    persist t = 0
+    t += dt
+    camera.distance = 38 - t * 1.1
+    camera.height = 14 + t * 0.35
+    camera.yaw = t * 6
+    camera.target_y = 10 + t * 0.2

@@ -1,0 +1,107 @@
+# 考题20：SDF 光线步进（第一次接触 AGX 的考生作答）
+# 设计：_ready 搭 ground/viewer/hit_marker；_update 用 persist 存 t/ray_origin/ray_dir，
+# 每帧内联 SDF 做最多 64 步自适应步进，中心差分求法线，再做 16 步软阴影。
+scene "sdf-raymarch":
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(20, 1, 20), color=Vector3(0.3, 0.4, 0.3))
+    add_entity("viewer", "cube", Vector3(0, 1.5, 0), scale=Vector3(0.2, 0.2, 0.2), color=Vector3(0.9, 0.2, 0.2))
+    add_entity("hit_marker", "sphere", Vector3(0, 0 - 100, 0), scale=Vector3(0.2, 0.2, 0.2), color=Vector3(0.2, 0.9, 0.2))
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    persist ray_origin = Vector3(0, 1.5, 0)
+    persist ray_dir = Vector3(1, 0, 0)
+    viewer.position = ray_origin
+
+    var cA = Vector3(2.5, 1.5, 0)
+    var cB = Vector3(5.0, 1.5, 0)
+
+    var p = ray_origin
+    var travel = 0.0
+    var steps = 0
+    var hit = 0
+    var hit_dist = 0.0
+    var steps_used = 0
+
+    var marching = 1
+    while marching == 1 and steps < 64:
+        var sA = length(p - cA) - 1.0
+        var sB = length(p - cB) - 0.8
+        var sP = p[1]
+        var d = min(min(sA, sB), sP)
+        if d < 0.01:
+            hit = 1
+            hit_dist = travel
+            steps_used = steps
+            marching = 0
+            break
+        if travel > 20:
+            hit = 0
+            marching = 0
+            break
+        p = p + ray_dir * d
+        travel += d
+        steps += 1
+
+    var eps = 0.001
+    var ex = Vector3(eps, 0, 0)
+    var ey = Vector3(0, eps, 0)
+    var ez = Vector3(0, 0, eps)
+
+    var q = p + ex
+    var ax = length(q - cA) - 1.0
+    var bx = length(q - cB) - 0.8
+    var sdf_px = min(min(ax, bx), q[1])
+    q = p - ex
+    ax = length(q - cA) - 1.0
+    bx = length(q - cB) - 0.8
+    var sdf_mx = min(min(ax, bx), q[1])
+    q = p + ey
+    ax = length(q - cA) - 1.0
+    bx = length(q - cB) - 0.8
+    var sdf_py = min(min(ax, bx), q[1])
+    q = p - ey
+    ax = length(q - cA) - 1.0
+    bx = length(q - cB) - 0.8
+    var sdf_my = min(min(ax, bx), q[1])
+    q = p + ez
+    ax = length(q - cA) - 1.0
+    bx = length(q - cB) - 0.8
+    var sdf_pz = min(min(ax, bx), q[1])
+    q = p - ez
+    ax = length(q - cA) - 1.0
+    bx = length(q - cB) - 0.8
+    var sdf_mz = min(min(ax, bx), q[1])
+
+    var nvec = normalize(Vector3(sdf_px - sdf_mx, sdf_py - sdf_my, sdf_pz - sdf_mz))
+    var nx = nvec[0]
+    var ny = nvec[1]
+    var nz = nvec[2]
+
+    var shadow = 1.0
+    var shadow_t = 0.01
+    var ld = normalize(Vector3(0.3, 1, 0))
+    var si = 0
+    while si < 16:
+        var sq = p + ld * shadow_t
+        var sa = length(sq - cA) - 1.0
+        var sb = length(sq - cB) - 0.8
+        var sh = min(min(sa, sb), sq[1])
+        var ratio = sh * (1.0 / shadow_t)
+        if ratio < shadow:
+            shadow = ratio
+        shadow_t += 0.1
+        si += 1
+    shadow = clamp(shadow, 0, 1)
+
+    if hit == 1:
+        hit_marker.position = p
+    else:
+        hit_marker.position = Vector3(0, 0 - 100, 0)
+
+    var s0a = length(ray_origin - cA) - 1.0
+    var s0b = length(ray_origin - cB) - 0.8
+    var sdf_at_start = min(min(s0a, s0b), ray_origin[1])

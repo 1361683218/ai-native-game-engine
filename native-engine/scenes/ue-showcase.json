@@ -1,0 +1,1248 @@
+{
+  "name": "ue-showcase",
+  "description": "黄昏废墟：低角度金色逆光 + 冷蓝补光 + 湿地反射 + 远景巨像，电影感非光污染",
+  "camera": {
+    "distance": 14.0,
+    "height": 1.5,
+    "target_y": 2.6,
+    "fov": 50.0,
+    "yaw": -24.0,
+    "orbit_speed": 0.0,
+    "path_duration": 6.0,
+    "path_loop": false,
+    "path": [
+      {
+        "t": 0.0,
+        "yaw": -24.0,
+        "distance": 15.0,
+        "height": 1.25,
+        "target_y": 2.7,
+        "fov": 52.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.45,
+        "yaw": -10.0,
+        "distance": 12.5,
+        "height": 1.55,
+        "target_y": 2.6,
+        "fov": 47.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 0.75,
+        "yaw": 4.0,
+        "distance": 10.5,
+        "height": 1.8,
+        "target_y": 2.5,
+        "fov": 44.0,
+        "easing": "cubic"
+      },
+      {
+        "t": 1.0,
+        "yaw": 14.0,
+        "distance": 9.2,
+        "height": 2.0,
+        "target_y": 2.45,
+        "fov": 42.0,
+        "easing": "smooth"
+      }
+    ]
+  },
+  "light": {
+    "direction": [
+      -0.55,
+      0.18,
+      -0.55
+    ],
+    "color": [
+      1.0,
+      0.55,
+      0.25
+    ],
+    "intensity": 9.0,
+    "sun_disc": 5.0
+  },
+  "fog": {
+    "color": [
+      0.35,
+      0.24,
+      0.22
+    ],
+    "density": 0.011,
+    "height_falloff": 0.12,
+    "scatter_g": 0.85,
+    "inscatter": 1.1,
+    "start": 3.0,
+    "max_distance": 120.0,
+    "steps": 24
+  },
+  "sky": {
+    "procedural": true,
+    "time_of_day": 19.3,
+    "cycle_speed": 0.0,
+    "cloud_cover": 0.28,
+    "cloud_speed": 0.25,
+    "star_intensity": 1.0,
+    "turbidity": 1.1
+  },
+  "post": {
+    "tone_mapper": "agx",
+    "agx_look": "punchy",
+    "auto_exposure": false,
+    "exposure": 1.25,
+    "bloom_threshold": 1.8,
+    "bloom_intensity": 0.45,
+    "ambient_sky": [
+      0.16,
+      0.22,
+      0.36
+    ],
+    "ambient_ground": [
+      0.05,
+      0.045,
+      0.04
+    ],
+    "sky_horizon": [
+      0.55,
+      0.28,
+      0.16
+    ],
+    "sky_zenith": [
+      0.03,
+      0.06,
+      0.14
+    ],
+    "color_saturation": 1.15,
+    "color_contrast": 1.22,
+    "color_temperature": 0.02,
+    "ssr_intensity": 0.85,
+    "ssr_max_roughness": 0.32,
+    "ssr_max_distance": 42.0,
+    "ssgi_intensity": 1.0,
+    "ssgi_distance": 16.0,
+    "ssgi_denoise": 2,
+    "ao_intensity": 1.0,
+    "ao_radius": 2.2,
+    "soft_shadow": true,
+    "csm_enabled": true,
+    "contact_shadow_enabled": true,
+    "contact_shadow_length": 0.8,
+    "contact_shadow_strength": 0.9,
+    "dof_enabled": true,
+    "dof_focus_distance": 10.0,
+    "dof_aperture": 4.5,
+    "dof_max_coc": 7.0,
+    "taa_enabled": true,
+    "motion_blur_enabled": true,
+    "motion_blur_intensity": 0.35,
+    "motion_blur_samples": 12,
+    "particle_intensity": 0.8,
+    "fog_density": 0.011,
+    "fog_max_distance": 120.0
+  },
+  "lights": [
+    {
+      "position": [
+        -4.5,
+        4.5,
+        4.0
+      ],
+      "radius": 10.0,
+      "color": [
+        1.0,
+        0.52,
+        0.24
+      ],
+      "intensity": 10.0
+    },
+    {
+      "position": [
+        5.0,
+        3.0,
+        3.0
+      ],
+      "radius": 11.0,
+      "color": [
+        0.22,
+        0.52,
+        1.0
+      ],
+      "intensity": 7.0
+    },
+    {
+      "position": [
+        0.0,
+        5.0,
+        -9.0
+      ],
+      "radius": 14.0,
+      "color": [
+        1.0,
+        0.78,
+        0.38
+      ],
+      "intensity": 14.0
+    },
+    {
+      "position": [
+        0.0,
+        1.0,
+        5.0
+      ],
+      "radius": 7.0,
+      "color": [
+        1.0,
+        0.35,
+        0.12
+      ],
+      "intensity": 3.0
+    }
+  ],
+  "entities": [
+    {
+      "id": "ground",
+      "shape": "plane",
+      "position": [
+        0.0,
+        -0.62,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.07,
+        0.065,
+        0.06
+      ],
+      "metallic": 0.45,
+      "roughness": 0.16,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "size": 80.0,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "puddle-0",
+      "shape": "cube",
+      "position": [
+        -3.2,
+        -0.58,
+        2.5
+      ],
+      "scale": [
+        4.0,
+        0.02,
+        1.8
+      ],
+      "color": [
+        0.045,
+        0.055,
+        0.07
+      ],
+      "metallic": 0.65,
+      "roughness": 0.08,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "puddle-1",
+      "shape": "cube",
+      "position": [
+        3.6,
+        -0.58,
+        1.0
+      ],
+      "scale": [
+        3.2,
+        0.02,
+        2.2
+      ],
+      "color": [
+        0.045,
+        0.055,
+        0.07
+      ],
+      "metallic": 0.65,
+      "roughness": 0.08,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "puddle-2",
+      "shape": "cube",
+      "position": [
+        0.0,
+        -0.58,
+        -4.0
+      ],
+      "scale": [
+        5.0,
+        0.02,
+        1.4
+      ],
+      "color": [
+        0.045,
+        0.055,
+        0.07
+      ],
+      "metallic": 0.65,
+      "roughness": 0.08,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "dais-0",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        -0.55,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.12,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 4.4,
+      "height": 0.42,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "dais-1",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        -0.2,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.12,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 3.5,
+      "height": 0.42,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "dais-2",
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.15,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.12,
+      "roughness": 0.55,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 2.6,
+      "height": 0.42,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "rim-strip",
+      "shape": "cube",
+      "position": [
+        0.0,
+        0.72,
+        -1.7
+      ],
+      "scale": [
+        2.4,
+        0.05,
+        0.08
+      ],
+      "color": [
+        1.0,
+        0.58,
+        0.25
+      ],
+      "metallic": 0.2,
+      "roughness": 0.35,
+      "emissive": 0.45,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "col--1-0",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        3.4,
+        -10.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 7.6,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap--1-0",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        7.25,
+        -10.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col--1-1",
+      "shape": "cylinder",
+      "position": [
+        -7.85,
+        3.8000000000000003,
+        -6.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 8.4,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap--1-1",
+      "shape": "cylinder",
+      "position": [
+        -7.85,
+        8.05,
+        -6.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col--1-2",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        4.199999999999999,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 9.2,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap--1-2",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        8.85,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col--1-3",
+      "shape": "cylinder",
+      "position": [
+        -7.85,
+        3.4,
+        0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 7.6,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap--1-3",
+      "shape": "cylinder",
+      "position": [
+        -7.85,
+        7.25,
+        0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col--1-4",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        3.8000000000000003,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 8.4,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap--1-4",
+      "shape": "cylinder",
+      "position": [
+        -7.6,
+        8.05,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col-1-0",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        4.199999999999999,
+        -10.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 9.2,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap-1-0",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        8.85,
+        -10.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col-1-1",
+      "shape": "cylinder",
+      "position": [
+        7.85,
+        3.4,
+        -6.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 7.6,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap-1-1",
+      "shape": "cylinder",
+      "position": [
+        7.85,
+        7.25,
+        -6.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col-1-2",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        3.8000000000000003,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 8.4,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap-1-2",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        8.05,
+        -3.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col-1-3",
+      "shape": "cylinder",
+      "position": [
+        7.85,
+        4.199999999999999,
+        0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 9.2,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap-1-3",
+      "shape": "cylinder",
+      "position": [
+        7.85,
+        8.85,
+        0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "col-1-4",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        3.4,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.3,
+        0.28,
+        0.26
+      ],
+      "metallic": 0.05,
+      "roughness": 0.82,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.52,
+      "height": 7.6,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_wall_diff_1k.jpg"
+    },
+    {
+      "id": "cap-1-4",
+      "shape": "cylinder",
+      "position": [
+        7.6,
+        7.25,
+        4.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.32,
+        0.29,
+        0.27
+      ],
+      "metallic": 0.08,
+      "roughness": 0.68,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.72,
+      "height": 0.34,
+      "texture": "assets/models/FortModule/textures/modular_fort_01_trim_diff_1k.jpg"
+    },
+    {
+      "id": "guardian-0",
+      "shape": "cube",
+      "position": [
+        -11.0,
+        0.0,
+        -10.0
+      ],
+      "scale": [
+        9.0,
+        9.0,
+        9.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/gothic_statue/gothic_statue_2k.gltf"
+    },
+    {
+      "id": "guardian-1",
+      "shape": "cube",
+      "position": [
+        11.0,
+        0.0,
+        -10.0
+      ],
+      "scale": [
+        9.0,
+        9.0,
+        9.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/gothic_statue/gothic_statue_2k.gltf"
+    },
+    {
+      "id": "stone-arch",
+      "shape": "cube",
+      "position": [
+        0.0,
+        2.0,
+        -7.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "model": "assets/models/stone_arch/stone_arch.gltf"
+    },
+    {
+      "id": "hero-helmet",
+      "shape": "cube",
+      "position": [
+        0.0,
+        2.55,
+        0.0
+      ],
+      "scale": [
+        2.28,
+        2.28,
+        2.28
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0,
+      "spin": 0.0,
+      "glass": 0.0,
+      "rotation": [
+        90.0,
+        -18.0,
+        0.0
+      ],
+      "model": "assets/models/DamagedHelmet/DamagedHelmet.gltf"
+    }
+  ],
+  "particles": [
+    {
+      "id": "sun-dust",
+      "position": [
+        0.0,
+        3.0,
+        -1.0
+      ],
+      "count": 90,
+      "lifetime": 6.0,
+      "speed": 0.22,
+      "speed_var": 0.8,
+      "direction": [
+        0.0,
+        0.4,
+        0.0
+      ],
+      "spread": 80.0,
+      "gravity": 0.0,
+      "wind": [
+        0.08,
+        0.0,
+        0.05
+      ],
+      "size": 0.05,
+      "size_end": 0.025,
+      "color": [
+        1.0,
+        0.82,
+        0.52
+      ],
+      "color_end": [
+        0.62,
+        0.52,
+        0.42
+      ],
+      "intensity": 0.5,
+      "kind": 0,
+      "turbulence": 0.5
+    }
+  ]
+}

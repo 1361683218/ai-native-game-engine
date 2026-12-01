@@ -36,10 +36,16 @@ pub fn cube() -> (Vec<Vertex>, Vec<u16>) {
 
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
+    // 单位立方体每面跨 2 个世界单位；按每 1 单位 = 0.5 UV 重复，
+    // 配合缩放后由 shader 的 model 矩阵放大，UV 仍保持 0..1 —— 故实体缩放越大，
+    // 贴图被拉伸越严重。这里给每面铺 1 个 tile；世界尺度 tiling 由 u.uv_scale 处理。
+    let face_uv: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for (a, b, c, d, n) in faces {
         let base = vertices.len() as u16;
-        for p in [a, b, c, d] {
-            vertices.push(Vertex::new(p, n));
+        for (p, uv) in [a, b, c, d].iter().zip(face_uv.iter()) {
+            let mut v = Vertex::new(*p, n);
+            v.uv = *uv;
+            vertices.push(v);
         }
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }

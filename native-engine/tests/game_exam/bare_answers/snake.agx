@@ -1,0 +1,68 @@
+# 贪吃蛇：persist 存分数(score)与方向(dx,dz)；实体位置本身跨帧持久，
+# 每帧先把旧位置记到 var，再写新位置，身体依次继承前一段的旧坐标实现跟随。
+# 吃食物用 XZ 平面 AABB 近似判定；撞墙(|x|>9 或 |z|>9)重置全部状态。
+scene "snake":
+    quality draft
+    height 20
+
+func _ready():
+    add_entity("head", "cube", Vector3(0, 1, 0), color=Vector3(0.1, 1.0, 0.1), scale=Vector3(1, 1, 1))
+    add_entity("body1", "cube", Vector3(0, 1, 1), color=Vector3(0.2, 0.8, 0.2), scale=Vector3(1, 1, 1))
+    add_entity("body2", "cube", Vector3(0, 1, 2), color=Vector3(0.2, 0.6, 0.2), scale=Vector3(1, 1, 1))
+    add_entity("food", "sphere", Vector3(0, 1, 0), color=Vector3(1.0, 0.2, 0.2), scale=Vector3(1, 1, 1))
+    camera.height = 12
+
+func _update(dt):
+    persist score = 0
+    persist dx = 0
+    persist dz = 1
+
+    # 记录旧位置（var 每帧重算）
+    var oldhx = head.position.x
+    var oldhz = head.position.z
+    var old1x = body1.position.x
+    var old1z = body1.position.z
+
+    # WASD 改变方向
+    if input_d == 1:
+        dx = 1
+        dz = 0
+    elif input_a == 1:
+        dx = -1
+        dz = 0
+    elif input_w == 1:
+        dz = -1
+        dx = 0
+    elif input_s == 1:
+        dz = 1
+        dx = 0
+
+    # 头持续匀速前进，身体跟随
+    head.position.x = oldhx + dx * 2.5 * dt
+    head.position.z = oldhz + dz * 2.5 * dt
+    body1.position.x = oldhx
+    body1.position.z = oldhz
+    body2.position.x = old1x
+    body2.position.z = old1z
+
+    # 吃到食物：得分+1，食物瞬移到由 time 决定的新位置
+    if abs(head.position.x - food.position.x) < 0.8 and abs(head.position.z - food.position.z) < 0.8:
+        score += 1
+        food.position.x = 6 * sin(time * 1.7)
+        food.position.z = 6 * cos(time * 2.3)
+
+    # 撞墙重置
+    if abs(head.position.x) > 9 or abs(head.position.z) > 9:
+        score = 0
+        dx = 0
+        dz = 1
+        head.position.x = 0
+        head.position.z = 0
+        body1.position.x = 0
+        body1.position.z = 1
+        body2.position.x = 0
+        body2.position.z = 2
+        food.position.x = 0
+        food.position.z = 0
+
+    camera.height = 12 + score * 2

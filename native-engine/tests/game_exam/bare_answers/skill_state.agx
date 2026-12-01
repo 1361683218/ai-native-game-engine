@@ -1,0 +1,42 @@
+# 考题14 技能状态机
+# 设计：phase/energy/frame 用 persist 跨帧；const MAX_ENERGY 上限；
+# match 分发三态，充能累加 energy 并封顶；释放阶段 for-in 遍历 targets 抬升 enemy[i].y；
+# assert 守 energy<=MAX_ENERGY，print 每帧输出状态。
+scene "skill-state":
+    quality draft
+
+const MAX_ENERGY = 10
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0, 1, 1))
+    add_entity("enemy0", "cube", Vector3(2, 0, 0), color=Vector3(1, 0, 0))
+    add_entity("enemy1", "cube", Vector3(4, 0, 0), color=Vector3(1, 0, 0))
+    add_entity("enemy2", "cube", Vector3(6, 0, 0), color=Vector3(1, 0, 0))
+
+func _update(dt):
+    persist phase = 0
+    persist energy = 0
+    persist frame = 0
+    frame += 1
+    if phase == 0:
+        energy += 1
+    if energy > MAX_ENERGY:
+        energy = MAX_ENERGY
+    var targets = [0, 1, 2]
+    match phase:
+        0:
+            if energy >= MAX_ENERGY:
+                phase = 1
+        1:
+            for i in targets:
+                enemy[i].position.y = enemy[i].position.y + 2.0
+            phase = 2
+        2:
+            if frame > 12:
+                phase = 0
+                energy = 0
+        _:
+            phase = 0
+    assert(energy <= MAX_ENERGY)
+    print("phase", phase, "energy", energy)
+    var max_energy = MAX_ENERGY

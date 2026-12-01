@@ -1,0 +1,49 @@
+# 考题 14 参考答案：技能状态机（v0.8 GDScript 对齐）
+# 设计说明：
+#   - const 定义容量上限，assert 守不变量（energy 不超上限）
+#   - match 做 0=充能 / 1=释放 / 2=冷却 的状态分发——UE Ability / Godot 行为树内核
+#   - for-in 遍历 targets 数组，配合 v0.3 运行时实体索引批量驱动敌人
+#   - print 进 trace，评分器可读
+
+const MAX_ENERGY = 10
+
+scene "skill-state":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0), color=Vector3(0.2, 0.8, 1.0))
+    for i in range(3):
+        add_entity("enemy" + str(i), "cube", Vector3(i * 2, 0.5, 0), color=Vector3(1.0, 0.2, 0.2))
+
+func _update(dt):
+    persist phase = 0
+    persist energy = 0
+    persist frame = 0
+    frame += 1
+
+    # 充能：每帧 +1，但不超过上限
+    if phase == 0:
+        energy += 1
+
+    var targets = [0, 1, 2]
+    match phase:
+        0:
+            if energy >= MAX_ENERGY:
+                phase = 1
+        1:
+            # 释放：for-in 遍历，批量抬升敌人
+            for i in targets:
+                enemy[i].position.y = enemy[i].position.y + 2.0
+            phase = 2
+        2:
+            if frame > 12:
+                phase = 0
+                energy = 0
+        _:
+            phase = 0
+
+    assert(energy <= MAX_ENERGY)
+    print("phase", phase, "energy", energy)
+
+    var max_energy = MAX_ENERGY

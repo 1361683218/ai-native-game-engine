@@ -29,7 +29,7 @@ from scene_model import (  # noqa: E402
     MAX_ENTITIES, MAX_PARTICLES_PER_EMITTER, MAX_POINT_LIGHTS, MODELS, MODEL_ROTATIONS,
     MODEL_SCALES, PARTICLE_PRESETS, PRESETS, SCENE_FIELDS, SHAPES, SKY_PRESETS,
     apply_patch, blank_scene, build_emitter, build_template, fog_preset_fields,
-    fog_preset_names, new_emitter, new_entity, new_light, set_field, template_names, validate,
+    field_info, fog_preset_names, new_emitter, new_entity, new_light, set_field, template_names, validate,
 )
 from camera_path import (  # noqa: E402
     CAMERA_PATH_PRESETS, CHANNELS, EASINGS, build_camera_path,
@@ -40,7 +40,8 @@ from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
 from engine_catalog import search as search_engine  # noqa: E402
 from scene_spec import compile_auto, load_vocab  # noqa: E402
-from spec_store import save_spec, load_spec, list_specs, validate_spec  # noqa: E402
+from agix_store import save_agix, load_agix, list_agix, validate_agix  # noqa: E402
+import agx as agx_bridge  # noqa: E402  AGX 代码格式：Rust 编译 + Python 互操作
 from camera_framing import project_bbox as project_bbox_ndc  # noqa: E402
 from camera_framing import suggest_fix as framing_fix  # noqa: E402
 
@@ -53,6 +54,7 @@ RENDER_BIN = ROOT / "target" / "release" / "native-engine"
 # 当前活跃场景与渲染历史（server 生命周期内保持）
 _current: dict[str, Any] | None = None
 _history: list[dict[str, Any]] = []
+_gpu_caps_cache: dict[str, Any] | None = None
 _last_diagnosis: dict[str, Any] | None = None
 _undo_stack: list[dict[str, Any]] = []  # 每次变更前的快照，undo 用
 
@@ -73,11 +75,15 @@ CAMERA_RECIPES: dict[str, dict[str, float]] = {
 }
 WORKFLOW = [
     "0) 遇到不确定先 search(query)：查引擎内资产/场景/已知坑（如 search('夜景 地标')、search('裁切')）；"
-    "搜不到会明确说没有，别编模型名或参数",
+    "搜不到会明确说没有，别编模型名或参数。资产按需发现，不要把清单一次塞进上下文。",
+    "★ 批量场景（首选其一）：composer_presets() 看编排器摘要 → search(kind='asset') 按需确认资产 → "
+    "compose_scene(composer='town'|'gallery', ...) 一条命令生成整场景（含灯光/运镜）；"
+    "再 verify_video → render_video 出片。适合'做个小镇/做个展厅'这类整体需求",
     "★ 表达层（首选）：compile_scene(spec) 用声明式意图建场景——"
-    "spec={name,subject,intent:{mood:'夜景',shot:'特写',height:33},constraints:{quality:'draft'}}；"
+    "spec={agix:'1',name,subject,intent:{mood:'夜景',shot:'特写',height:33},constraints:{quality:'draft'}}；"
+    "agix 是格式声明（'1'=单意图，'2'=多维变体/分镜/场景图），不写会自动补但落盘文件必带。"
     "编译器展开 67 个裸参数并做体检。先不 execute 看计划，确认后 execute=true 渲染/出片。"
-    "常用意图用 save_spec(name,spec) 存成 .spec 复用；list_specs 查看，compile_scene(spec_file=name) 直接编译",
+    "常用意图用 save_agix(name,spec) 存成 .agix 复用；list_agix 查看，compile_scene(agix_file=name) 直接编译",
     "★ 一句话出片（首选）：produce(name, subject, camera_path?) 自动跑完 "
     "建场景→查尺寸→加载→取景→装运镜→裁切验收并自动修→校验→渲染→存档；返回 trace 逐步可追溯，失败停在具体步骤",
     "只有需要精细控制时才手动走下面流程：",
@@ -96,14 +102,15 @@ WORKFLOW = [
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
     "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health"],
-    "spec": ["save_spec", "load_spec", "list_specs", "validate_spec", "compile_scene"],
-    "discover": ["search", "list_capabilities", "scene_templates", "camera_path_presets",
+    "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
+    "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
+    "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets"],
-    "scene": ["new_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
+    "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
               "add_entity", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
-             "particle_presets", "apply_particle_preset", "add_particles"],
+             "particle_presets", "apply_particle_preset", "add_particles", "generate_lut"],
     "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
     "delivery": ["validate", "scene_doctor", "render", "render_video", "save_scene",
                  "load_scene", "list_scenes", "scene_state", "launch_window", "package"],
@@ -150,8 +157,16 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
         contrast = (luma - center) / max(luma, 1.0)
         if contrast < 0.12:
             problems.append(f"主体不显著：中心区域亮度 {center:.0f} 与全图 {luma:.0f} 接近")
-            patch["camera_recipe"] = "model_closeup"
-            suggestions.append("套用 camera_recipes.model_closeup（已写入 suggested_patch）")
+            # 已有运镜轨道时不能无脑套固定 recipe：model_closeup 的硬编码 distance
+            # 会覆盖 compile_scene 精心算好的 closeup+dolly_in 取景，实测让对比从 2% 降到 0%。
+            has_path = bool(scene and scene.get("camera", {}).get("path"))
+            if has_path:
+                suggestions.append("场景已有运镜轨道，别套固定 recipe 覆盖取景；"
+                                   "用 frame_subject(entity_id, apply=true) 按包围盒重新取景，"
+                                   "或 patch_scene(camera_path_overrides) 调整轨道")
+            else:
+                patch["camera_recipe"] = "model_closeup"
+                suggestions.append("套用 camera_recipes.model_closeup（已写入 suggested_patch）")
         elif contrast > 0.45:
             problems.append(f"中心主体突出（亮度对比 {contrast:.0%}），构图良好")
     if dominant:
@@ -159,9 +174,12 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
         ratio = float(top.get("ratio", 0.0))
         if ratio > 0.90:
             problems.append(f"单一颜色占画面 {ratio:.0%}，画面偏空")
-            if "camera_recipe" not in patch:
+            has_path = bool(scene and scene.get("camera", {}).get("path"))
+            if "camera_recipe" not in patch and not has_path:
                 patch["camera_recipe"] = "model_closeup"
-            suggestions.append("拉近相机（已写入 suggested_patch）")
+                suggestions.append("拉近相机（已写入 suggested_patch）")
+            elif has_path:
+                suggestions.append("已有运镜轨道，别套固定 recipe；用 frame_subject 按包围盒取景")
 
     if sets:
         patch["set"] = sets
@@ -212,6 +230,29 @@ def diagnose(stats: dict[str, Any], scene: dict[str, Any] | None = None) -> dict
 
 # ---------- 工具 schema ----------
 TOOLS = [
+    {
+        "name": "generate_lut",
+        "description": ("生成 Adobe .cube 3D LUT 并保存，供场景 post.lut_file 使用。" 
+                        "内置 warm_gold / cool_teal / faded_film 三种电影调色预设，" 
+                        "也可给定自定义 3D 数据数组。生成后用 patch_scene 设置 post.lut_file 和 post.lut_intensity。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "enum": ["warm_gold", "cool_teal", "faded_film"],
+                           "description": "内置电影调色预设"},
+                "name": {"type": "string", "description": "输出文件名（不含 .cube），默认同 preset"},
+                "size": {"type": "integer", "description": "LUT 尺寸，默认 33（33³）"},
+            },
+            "required": ["preset"],
+        },
+    },
+    {
+        "name": "gpu_capabilities",
+        "description": ("探测当前平台的 GPU 能力（backend / 设备名 / 档位 / features / limits），"
+                        "用于判断这台机器能跑什么档位、是否支持 GPU-driven / timestamp 等。"
+                        "返回引擎实际使用的适配策略。"),
+        "parameters": {"type": "object", "properties": {}},
+    },
     {
         "name": "render_video",
         "description": ("把当前场景的 camera.path 渲染成 MP4 演示视频。出片前自动验运镜裁切（可一键修），"
@@ -277,41 +318,109 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {}},
     },
     {
-        "name": "save_spec",
-        "description": ("把声明式意图存成 .spec 文件（specs/ 目录）。保存前干跑编译校验，"
-                        "坏 spec 拒绝落盘——保证 specs/ 里每个文件都能编译成场景。"
+        "name": "save_agix",
+        "description": ("把声明式意图存成 .agix 文件（agix/ 目录）。落盘文件自动带格式声明"
+                        "（顶层 agix:'1' 或 '2'），不是裸 JSON 换后缀。保存前干跑编译校验，"
+                        "坏 spec 拒绝落盘——保证 agix/ 里每个文件都能编译成场景。"
                         "这是 AI 的'意图存档'，和 save_scene 的'场景存档'分开。"),
         "parameters": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "spec 名（自动加 .spec 后缀）"},
-                "spec": {"type": "object", "description": "声明式意图对象"},
+                "name": {"type": "string", "description": "spec 名（自动加 .agix 后缀）"},
+                "spec": {"type": "object", "description": "声明式意图对象；agix 字段可省，保存时自动注入"},
                 "overwrite": {"type": "boolean", "description": "同名是否覆盖，默认 true"},
             },
             "required": ["name", "spec"],
         },
     },
     {
-        "name": "load_spec",
-        "description": "读取 .spec 文件，返回原始意图对象，可直接喂给 compile_scene。",
+        "name": "load_agix",
+        "description": "读取 .agix 文件并校验格式声明（缺声明/版本不认识/声明与内容冲突会明确报错）。",
         "parameters": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "spec 名（带不带 .spec 都行）"}},
+            "properties": {"name": {"type": "string", "description": "spec 名（带不带 .agix 都行）"}},
             "required": ["name"],
         },
     },
     {
-        "name": "list_specs",
-        "description": "列出 specs/ 下所有 .spec 意图存档，含 subject/mood/shot。",
+        "name": "list_agix",
+        "description": "列出 agix/ 下所有 .agix 意图存档，含 subject/mood/shot。",
         "parameters": {"type": "object", "properties": {}},
     },
     {
-        "name": "validate_spec",
+        "name": "validate_agix",
         "description": "只校验 spec 不落盘：返回语义解析结果、编译期体检、成本预估或明确错误。",
         "parameters": {
             "type": "object",
             "properties": {"spec": {"type": "object", "description": "声明式意图对象"}},
             "required": ["spec"],
+        },
+    },
+    {
+        "name": "compile_agx",
+        "description": ("编译 .agx 代码（GDScript 子集）成引擎 scene JSON。AI 写熟悉语法"
+                        "（scene/func/var/Vector3/属性赋值），Rust 编译器做封闭词汇校验："
+                        "写错属性/方法/模型名当场报错并给建议——比 Python 少幻觉。"
+                        "source 传源码字符串；path 传 .agx 文件（二选一）。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": ".agx 源码字符串"},
+                "path": {"type": "string", "description": ".agx 文件路径（与 source 二选一）"},
+            },
+        },
+    },
+    {
+        "name": "load_agx",
+        "description": "加载并编译一个 .agx 文件（Python 侧 load），返回 scene JSON + 脚本绑定。",
+        "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": ".agx 文件路径，如 agx/examples/night-tower.agx"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "validate_agx",
+        "description": "只校验 .agx 源码不生成场景：返回错误行号/拼写建议或通过。",
+        "parameters": {
+            "type": "object",
+            "properties": {"source": {"type": "string", "description": ".agx 源码字符串"}},
+            "required": ["source"],
+        },
+    },
+    {
+        "name": "run_agx_vm",
+        "description": ("运行时模式：跑 .agx 的 func _update(dt) N 帧，返回跨帧状态轨迹。"
+                        "支持 while、可变变量、实体位置读写——编译期做不到的动态逻辑在这里跑。"
+                        "适合验证后坐累积、仇恨、回合制、弹丸飞行等逐帧逻辑。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": ".agx 源码（与 path 二选一）"},
+                "path": {"type": "string", "description": ".agx 文件路径（与 source 二选一）"},
+                "frames": {"type": "integer", "description": "跑多少帧，默认 10"},
+                "dt": {"type": "number", "description": "每帧时间步，默认 1/60"},
+            },
+        },
+    },
+    {
+        "name": "agx_capabilities",
+        "description": ("查询 .agx 引擎真实能力清单：支持的方法/对象属性/数学函数/语法/运算符/预算上限。"
+                        "数据直接来自 Rust 编译器（单一数据源），不用猜或读文档。"
+                        "AI 写 .agx 前先调这个，避免写出编译器不支持的写法。"),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "run_agx_scripts",
+        "description": ("执行 .agx 里 call \"x.py\"::func 绑定的 Python 脚本（互操作出口）——"
+                        "复杂逻辑用 Python 兜底。传编译结果的 scripts 数组。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "scripts": {"type": "array", "description": "compile_agx 返回的 scripts 数组"},
+                "at_time": {"type": "number", "description": "只执行 t<=该时刻的脚本；省略执行全部"},
+            },
+            "required": ["scripts"],
         },
     },
     {
@@ -326,9 +435,9 @@ TOOLS = [
             "properties": {
                 "spec": {
                     "type": "object",
-                    "description": "声明式意图：{name, subject, intent:{mood,shot,height,fill}, constraints:{quality,frames}}",
+                    "description": "声明式意图：{agix:'1'|'2', name, subject, intent:{mood,shot,height,fill}, constraints:{quality,frames}}。agix 是格式版本声明，省略时按结构自动补",
                 },
-                "spec_file": {"type": "string", "description": "从 specs/<name>.spec 读取意图（传了就优先于 spec 参数）"},
+                "agix_file": {"type": "string", "description": "从 agix/<name>.agix 读取意图（传了就优先于 spec 参数）"},
                 "variant": {"type": "string", "description": "v2 多变体时指定渲染哪个；默认第一个"},
                 "execute": {"type": "boolean", "description": "true 则把编译结果装进当前场景并渲染/出片；默认 false 只给计划"},
                 "deliver": {"type": "string", "description": "execute 时交付形式：image（默认）或 video"},
@@ -359,6 +468,7 @@ TOOLS = [
         "description": "列出引擎能力：形状、场景参数、视觉预设、模型、实体上限，以及推荐工作流和相机配方。建场景前先看。brief=true 只给最小可用集省上下文。",
         "parameters": {"type": "object", "properties": {
             "brief": {"type": "boolean", "description": "true 只返回高频字段与预设名，省略 1840 字符的完整 scene_fields（默认 false）"},
+            "field": {"type": "string", "description": "只查一个场景字段的元数据（类型/合法值/范围/默认值/说明），如 post.tone_mapper。设值前查这个，不用吞全量 field 表"},
         }},
     },
     {
@@ -744,6 +854,35 @@ TOOLS = [
         "description": "把当前场景打包成 macOS dmg（含场景资源，双击进窗口模式）。",
         "parameters": {"type": "object", "properties": {}},
     },
+    {
+        "name": "composer_presets",
+        "description": ("发现型：列出可用的场景编排器及其参数摘要（风格化小镇 / 写实展厅）。"
+                        "只给名字+用途+可选参数名，**不返回资产清单**——"
+                        "要找具体模型先 search(query, kind='asset')，按需发现，别一口吞全量。"
+                        "composition 前先调这个确认编排器与参数。"),
+        "parameters": {"type": "object", "properties": {
+            "composer": {"type": "string", "description": "可选：只看一个编排器的详情"},
+        }},
+    },
+    {
+        "name": "compose_scene",
+        "description": ("用编排器一条命令生成完整场景（含灯光/运镜），写盘并载入为当前场景。"
+                        "先 composer_presets() 看参数、search(kind='asset') 按需找资产；"
+                        "本工具只收少量意图参数，资产选择由编排器内部规则完成。"
+                        "生成后接 verify_video() 验运镜、render_video() 出片。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "composer": {"type": "string", "description": "编排器名：town（风格化小镇）/ gallery（写实展厅）"},
+                "mood": {"type": "string", "description": "gallery 专用：noir/atelier/sunset（省略则 noir）。用 composer_presets 查"},
+                "seed": {"type": "integer", "description": "随机种子，默认 42（同 seed 可复现）"},
+                "houses": {"type": "integer", "description": "town 专用：房屋数量，默认 12"},
+                "trees": {"type": "integer", "description": "town 专用：树木数量，默认 14"},
+                "name": {"type": "string", "description": "输出场景名，省略则自动生成"},
+            },
+            "required": ["composer"],
+        },
+    },
 ]
 
 
@@ -770,23 +909,145 @@ def _find_bin() -> Path:
     return debug if debug.exists() else RENDER_BIN
 
 
+def _validate_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """统一参数契约校验——AI-first 的关键防线。
+
+    MCP 客户端会按 schema 校验，但 Python 直调（AI 常见用法）会绕过。
+    历史上这里缺参直接 KeyError 崩溃、传错参数结构静默成功，
+    AI 拿到"成功"却什么都没改。现在所有工具统一在这里拦截：
+      - 缺必填 → 明确列出缺哪个 + 正确调用示例
+      - 未知参数 → 列出可用参数 + 最相近建议（帮 AI 纠正 patch_scene 传 path 而非 set）
+      - enum 非法 → 列出合法值
+    返回 None = 校验通过；返回 dict = 结构化错误（可直接回给 AI）。
+    """
+    spec = next((t for t in TOOLS if t["name"] == name), None)
+    if spec is None:
+        return None  # 未知工具由 handle_tool 末尾处理
+    params = spec.get("parameters") or {}
+    props = params.get("properties") or {}
+    required = params.get("required") or []
+
+    if not isinstance(args, dict):
+        return {"ok": False, "error": f"{name} 的参数必须是对象，收到 {type(args).__name__}",
+                "next": f"用 {{}} 调用无参工具，或按 {list(props)} 给参数"}
+
+    # 少数工具的必填项是"二选一"（schema 的 required 表达不了互斥）
+    alternatives = {
+        "compile_scene": ("spec", "agix_file"),  # 直接给 spec 或引用已保存的 .agix
+    }.get(name, ())
+
+    missing = [k for k in required if k not in args and k not in alternatives]
+    if alternatives and not any(k in args for k in alternatives):
+        missing.append(f"{alternatives[0]} 或 {alternatives[1]}")
+    if missing:
+        example = {k: (props[k].get("example") or _example_value(k, props[k])) for k in required}
+        return {"ok": False, "error": f"{name} 缺少必填参数: {missing}",
+                "required": required, "example": example,
+                "next": f"按 example 补齐后重试；可用参数: {list(props)}"}
+
+    unknown = [k for k in args if k not in props]
+    if unknown:
+        # 语义别名：AI 常把"设置字段"写成 path/key/field，实际工具用 set:{字段:值}
+        aliases = {"patch_scene": {"path": "set", "key": "set", "field": "set",
+                                   "fields": "set", "value": "set"},
+                   "set_scene": {"path": "key"}}.get(name, {})
+        hints = []
+        for k in unknown:
+            suggest = aliases.get(k) or _closest(k, list(props))
+            hints.append(f"{k} → {suggest}" if suggest else k)
+        return {"ok": False, "error": f"{name} 收到未知参数: {unknown}",
+                "available": list(props),
+                "next": (f"改用建议的参数名: {'; '.join(hints)}；注意 set 是对象 {{字段: 值}}"
+                         if any('→' in h for h in hints) else f"只用这些参数: {list(props)}")}
+
+    for k, v in args.items():
+        enum = (props.get(k) or {}).get("enum")
+        if enum and v not in enum:
+            return {"ok": False, "error": f"{name}.{k} 的值 {v!r} 不在允许范围",
+                    "allowed": enum,
+                    "next": f"从 allowed 里选一个；不确定可先调 *_presets() / list_capabilities() 查"}
+    return None
+
+
+def _example_value(key: str, prop: dict[str, Any]) -> Any:
+    """从 schema 推一个可用的示例值——AI 照抄就能跑通。"""
+    t = prop.get("type")
+    if "enum" in prop:
+        return prop["enum"][0]
+    if t == "string":
+        return "name" if key in ("id", "name") else "value"
+    if t == "integer":
+        return 1
+    if t == "number":
+        return 1.0
+    if t == "boolean":
+        return True
+    if t == "array":
+        return []
+    if t == "object":
+        return {}
+    return None
+
+
+def _closest(word: str, candidates: list[str]) -> str | None:
+    """最相近参数名（简单编辑距离）——把 path 猜成 set 这类错误给个台阶。"""
+    import difflib
+    matches = difflib.get_close_matches(word, candidates, n=1, cutoff=0.5)
+    return matches[0] if matches else None
+
+
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     global _current, _history, _last_diagnosis, _undo_stack
 
-    if name in ("save_spec", "load_spec", "list_specs", "validate_spec"):
-        if name == "save_spec":
-            return save_spec(args.get("name", ""), args.get("spec"),
+    # 统一契约校验：缺参/未知参数/enum 非法都在入口拦下，不让 AI 拿到假成功或崩溃
+    problem = _validate_tool_args(name, args)
+    if problem:
+        return problem
+
+    if name in ("save_agix", "load_agix", "list_agix", "validate_agix"):
+        if name == "save_agix":
+            return save_agix(args.get("name", ""), args.get("spec"),
                              overwrite=bool(args.get("overwrite", True)))
-        if name == "load_spec":
-            return load_spec(args.get("name", ""))
-        if name == "list_specs":
-            return list_specs()
-        return validate_spec(args.get("spec") or {})
+        if name == "load_agix":
+            return load_agix(args.get("name", ""))
+        if name == "list_agix":
+            return list_agix()
+        return validate_agix(args.get("spec") or {})
+
+    if name in ("compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"):
+        if name == "agx_capabilities":
+            return agx_bridge.capabilities()
+        if name == "run_agx_vm":
+            return agx_bridge.run_vm(source=args.get("source"), path=args.get("path"),
+                                     frames=int(args.get("frames", 10)),
+                                     dt=float(args.get("dt", 1.0/60.0)))
+        if name == "compile_agx":
+            src = args.get("source")
+            if src:
+                r = agx_bridge.compile_source(src)
+                if r.pop("_cached", False):
+                    r["cached"] = True  # 缓存命中，几乎零耗时
+                return r
+            if args.get("path"):
+                return agx_bridge.compile(args["path"])
+            return {"ok": False, "error": "compile_agx 需要 source 或 path",
+                    "next": "传 .agx 源码字符串，或文件路径"}
+        if name == "load_agx":
+            return agx_bridge.load(args.get("path", ""))
+        if name == "validate_agx":
+            r = agx_bridge.compile_source(args.get("source", ""))
+            # 校验只回结论，不回整场景（省上下文）
+            if r.get("ok"):
+                return {"ok": True, "valid": True, "warnings": r.get("warnings", []),
+                        "scripts": len(r.get("scripts", [])), "next": "compile_agx 生成场景"}
+            return r
+        return {"ok": True, "results": agx_bridge.run_scripts(
+            args.get("scripts", []), at_time=args.get("at_time"))}
 
     if name == "compile_scene":
         spec_arg = args.get("spec") or {}
-        if args.get("spec_file"):
-            loaded = load_spec(args["spec_file"])
+        if args.get("agix_file"):
+            loaded = load_agix(args["agix_file"])
             if not loaded.get("ok"):
                 return loaded  # 带 ok=false + next
             spec_arg = loaded["spec"]
@@ -1253,7 +1514,12 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                        "detail": f"缺失 {missing}" if missing else "全部存在",
                        "fix": "缺失的资产重新拉取" if missing else None})
         healthy = all(c["ok"] for c in checks)
-        return {"ok": True, "healthy": healthy, "checks": checks,
+        # 顶层冗余一个 release_binary：known_pitfalls 教 AI 用
+        # engine_health().release_binary 自查，但此前只在 checks[] 里，
+        # 顶层是 None——AI 按文档写会误判为失败。保留 checks[] 给细节。
+        release_ready = next(c["ok"] for c in checks if c["name"] == "release_binary")
+        return {"ok": True, "healthy": healthy, "release_binary": release_ready,
+                "checks": checks,
                 "tool_count": len(TOOLS), "protocol": PROTOCOL,
                 "next": ("引擎就绪，可以 new_scene / load_template 开始"
                          if healthy else "按 checks[].fix 修复后再渲染；最常见是 cargo build --release 没跑")}
@@ -1263,7 +1529,107 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return search_engine(q, kind=args.get("kind"), limit=int(args.get("limit", 8)),
                              force_refresh=bool(args.get("force_refresh", False)))
 
+    if name == "composer_presets":
+        # 发现型：只给摘要，不返回资产清单。资产靠 search(kind='asset') 按需发现。
+        only = args.get("composer")
+        out = {
+            "ok": True,
+            "principle": "先 search(query, kind='asset') 按需发现资产，再 compose_scene 编排；"
+                         "不要把资产清单一次塞进上下文。",
+            "composers": {
+                "town": {
+                    "desc": "风格化低多边形小镇（Kenney CC0）：房子/树阵/喷泉/风车 + 灯光 + 运镜",
+                    "params": {
+                        "seed": "int，默认 42（同 seed 可复现）",
+                        "houses": "int，默认 12（房屋数）",
+                        "trees": "int，默认 14（树木数）",
+                        "name": "可选，输出场景名",
+                    },
+                    "next": "compose_scene(composer='town', seed=42, houses=12)",
+                },
+                "gallery": {
+                    "desc": "写实 PBR 展厅（Poly Haven CC0 雕塑）：布光情绪预设 + 展台 + 运镜",
+                    "params": {
+                        "mood": "noir / atelier / sunset（省略则 noir）",
+                        "seed": "int，默认 42",
+                        "name": "可选，输出场景名",
+                    },
+                    "note": "mood 是成套布光规则（雾/曝光/SSR/bloom/天空色联动），不是单个数值",
+                    "next": "compose_scene(composer='gallery', mood='noir')",
+                },
+            },
+            "workflow": "composer_presets → [search 按需发现资产] → compose_scene → "
+                        "verify_video → render_video → save_scene",
+        }
+        if only:
+            if only not in out["composers"]:
+                return {"ok": False, "error": f"未知编排器 {only}",
+                        "next": "composer_presets() 看可用编排器"}
+            out = {k: v for k, v in out.items() if k != "composers"} | {"composer": only, **out["composers"][only]}
+        return out
+
+    if name == "compose_scene":
+        import subprocess as _sp
+        composer = args.get("composer")
+        if composer not in ("town", "gallery"):
+            return {"ok": False, "error": f"未知编排器 {composer}",
+                    "next": "composer_presets() 看可用编排器（town / gallery）"}
+        seed = int(args.get("seed", 42))
+        sname = re.sub(r"[^A-Za-z0-9_-]", "_",
+                       args.get("name") or f"generated-{'town' if composer == 'town' else 'gallery'}")
+        out_path = ROOT / "scenes" / f"{sname}.json"
+        cmd = [sys.executable, f"tools/{'town_composer' if composer == 'town' else 'gallery_composer'}.py",
+               "--seed", str(seed), "--out", str(out_path)]
+        if composer == "town":
+            cmd += ["--houses", str(int(args.get("houses", 12))),
+                    "--trees", str(int(args.get("trees", 14)))]
+        else:
+            mood = args.get("mood", "noir")
+            if mood not in ("noir", "atelier", "sunset"):
+                return {"ok": False, "error": f"未知 mood {mood}",
+                        "next": "composer_presets(composer='gallery') 看可用 mood"}
+            cmd += ["--mood", mood, "--name", sname]
+        try:
+            r = _sp.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        except Exception as exc:
+            return {"ok": False, "error": f"编排器执行失败: {exc}",
+                    "next": "engine_health() 检查引擎状态"}
+        if r.returncode != 0 or not out_path.exists():
+            return {"ok": False, "error": "编排器执行失败", "detail": (r.stderr or r.stdout)[:400],
+                    "next": "检查参数；composer_presets() 看合法参数"}
+        try:
+            scene = json.loads(out_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": f"生成场景读取失败: {exc}"}
+        problems = validate(scene)
+        if problems:
+            return {"ok": False, "error": "生成场景校验失败", "problems": problems,
+                    "next": "换参数重试；或 search(query='构建场景', kind='pitfall') 查已知坑"}
+        # 同时存入 projects/saved/ —— 否则 load_scene(name) 找不到（它只读 saved 目录），
+        # AI 会被迫猜"传完整路径"这种非直觉用法（实测踩过）。
+        saved_dir = PROJECTS / "saved"
+        saved_dir.mkdir(parents=True, exist_ok=True)
+        (saved_dir / f"{sname}.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), encoding="utf-8")
+        _snapshot()
+        _current = scene
+        _history = []
+        _last_diagnosis = None
+        return {
+            "ok": True, "composer": composer, "name": sname, "path": str(out_path),
+            "entities": len(scene["entities"]), "seed": seed,
+            "mood": args.get("mood") if composer == "gallery" else None,
+            "has_camera_path": bool(scene.get("camera", {}).get("path")),
+            "note": "已载入为当前场景；旧场景已进 undo 栈",
+            "next": "verify_video() 验运镜裁切 → render_video() 出 MP4；"
+                    "已自动存入 saved，load_scene(name) 可跨会话恢复",
+        }
+
     if name == "list_capabilities":
+        if args.get("field"):
+            # 字段级精确查询：AI 设值前只查一个字段，不用吞 9KB 全量表。
+            # 关键价值：scene_fields 只给当前值（tone_mapper=aces），
+            # 这里给出合法枚举（agx/punchy...），避免 AI 先犯错再从报错里学。
+            return field_info(args["field"])
         if args.get("brief"):
             # AI-first：首次接入只需知道"能做什么"，不必一次吞下完整字段枚举
             return {
@@ -1936,6 +2302,59 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 pass
         return result
 
+    if name == "generate_lut":
+        from cube_lut import PRESETS as LUT_PRESETS, generate_cube
+        preset = args.get("preset")
+        if preset not in LUT_PRESETS:
+            return {"ok": False, "error": f"未知 LUT 预设: {preset}；可用: {', '.join(LUT_PRESETS)}"}
+        size = int(args.get("size", 33))
+        if not (2 <= size <= 64):
+            return {"ok": False, "error": "LUT size 需在 2~64"}
+        out = ROOT / "luts" / f"{args.get('name') or preset}.cube"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(generate_cube(preset, size))
+        return {"ok": True, "path": str(out.relative_to(ROOT)),
+                "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "gpu_capabilities":
+        global _gpu_caps_cache
+        if _gpu_caps_cache is not None:
+            return _gpu_caps_cache
+        exe = ROOT / "target" / "release" / "native-engine"
+        if not exe.exists():
+            return {"ok": False, "error": "native-engine 未编译，先 cargo build --release"}
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / "probe.png"
+            try:
+                proc = subprocess.run([str(exe), str(png), "scenes/demo.json", "1.5"],
+                                      cwd=ROOT, capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "GPU 能力探测超时"}
+        caps = None
+        for line in proc.stdout.splitlines():
+            if line.startswith("GPU_CAPS_JSON:"):
+                try:
+                    caps = json.loads(line.split(":", 1)[1])
+                except json.JSONDecodeError:
+                    pass
+                break
+        if caps is None:
+            return {"ok": False, "error": f"未能读取 GPU 能力报告: {proc.stdout[-500:]} {proc.stderr[-500:]}"}
+        _gpu_caps_cache = {
+            "ok": True, "caps": caps,
+            "adaptive": {
+                "available": True,
+                "thresholds": {"downgrade_ms": 33, "upgrade_ms": 16, "cooldown_frames": 90},
+                "tier_0": "全部 pass（场景原始设置）",
+                "tier_1": "关 SSGI + DOF + 自动曝光（实测省 ~4ms，最大单项）",
+                "tier_2": "再关 SSR + Motion Blur + Contact Shadow + Bloom（实测再省 ~8ms）",
+                "note": "仅窗口模式启用；ADAPTIVE_QUALITY=0 可关闭。离屏渲染不受影响（回归确定性）",
+            },
+            "hint": "tier=low 时引擎自动关闭 GPU-driven/高成本 pass；timestamp=false 时 GPU profiling 关闭",
+        }
+        return _gpu_caps_cache
+
     if name == "scene_state":
         return {"ok": True, "scene": _current, "history": _history, "last_diagnosis": _last_diagnosis}
 
@@ -2029,7 +2448,10 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         dmg = ROOT / "dist" / "NativeEngine.dmg"
         return {"ok": True, "dmg": str(dmg), "size_mb": round(dmg.stat().st_size / 1024 / 1024, 2) if dmg.exists() else None}
 
-    return {"ok": False, "error": f"未知工具: {name}"}
+    suggest = _closest(name, [t["name"] for t in TOOLS])
+    return {"ok": False, "error": f"未知工具: {name}",
+            "next": (f"是不是想用 {suggest}？不确定可先 list_capabilities() 看工具分组"
+                     if suggest else "先 list_capabilities() 看可用工具分组")}
 
 
 def _error_next(tool: str, error: str) -> str:
@@ -2124,7 +2546,16 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         params = request.get("params", {})
         tool_name = params.get("name", "")
-        result = handle_tool(tool_name, params.get("arguments") or {})
+        arguments = params.get("arguments") or {}
+        try:
+            result = handle_tool(tool_name, arguments)
+        except Exception as exc:
+            # 兜底：工具内部意外异常不能让 MCP 连接崩掉，
+            # 否则 AI 拿到的是断连而非可修正的错误。
+            import traceback
+            result = {"ok": False,
+                      "error": f"{tool_name} 内部错误: {type(exc).__name__}: {exc}",
+                      "detail": traceback.format_exc(limit=3)}
         # AI-first：任何失败都要带可执行的 next，别让 AI 对着裸错误猜。
         if not result.get("ok") and "next" not in result:
             err = str(result.get("error", ""))

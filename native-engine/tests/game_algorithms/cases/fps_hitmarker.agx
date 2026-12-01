@@ -1,0 +1,16 @@
+# FPS · 命中反馈 hitmarker（CS:GO 命中十字 / 伤害数字锚点）
+# L1：四段斜线用固定 Vector3 偏移直接摆出；闪烁时机交给 at 时间轴绑定 Python。
+scene "fps-hitmarker":
+    subject eiffel-tower
+    mood night
+    quality draft
+
+func _ready():
+    add_particles("hitmarker", Vector3(-1, 1, 5), count=4, direction=Vector3(1, -1, 0), spread=2, intensity=2)
+    add_particles("hitmarker", Vector3(1, 1, 5), count=4, direction=Vector3(-1, -1, 0), spread=2, intensity=2)
+    add_particles("hitmarker", Vector3(-1, -1, 5), count=4, direction=Vector3(1, 1, 0), spread=2, intensity=2)
+    add_particles("hitmarker", Vector3(1, -1, 5), count=4, direction=Vector3(-1, 1, 0), spread=2, intensity=2)
+    camera.fov = 90
+
+    at 0.0:
+        call "scripts/hit_feedback.py"::flash

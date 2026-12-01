@@ -1,0 +1,18 @@
+# MOBA · 技能 AoE 范围指示器（LoL 技能预警 / Dota 扇形）
+# L2：用 ox*ox + oz*oz <= r*r 在编译期筛出圆内格子，算出确定的覆盖集合。
+# 实际"单位是否在圈内"的命中判定是运行时 L3。
+scene "moba-aoe-telegraph":
+    subject eiffel-tower
+    mood sunset
+    quality draft
+
+func _ready():
+    var r = 3
+    for dx in range(7):
+        for dz in range(7):
+            var ox = dx - 3
+            var oz = dz - 3
+            if ox * ox + oz * oz <= r * r:
+                add_particles("aoe_cell", Vector3(ox, 0, oz), count=1, kind=0, intensity=4)
+    fog.density = 0.01
+    camera.height = 16

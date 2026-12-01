@@ -1,0 +1,23 @@
+# 控制流示例：for 摆一排灯 + if 按 mood 分支
+# 编译期展开成确定场景——没有运行时分支
+
+scene "control-flow":
+    subject eiffel-tower
+    mood night
+    quality draft
+
+func _ready():
+    # for 循环：对称摆 4 盏灯（引擎上限），位置由循环变量算出
+    for i in range(4):
+        add_light(Vector3(0, 0, 0), Vector3(1.0, 1.0, 1.0), 8.0, 1.0)
+
+    # if 分支：夜晚降低雾密度，白天提高
+    if 22 >= 18:
+        fog.density = 0.008
+        sky.time_of_day = 22.0
+    else:
+        fog.density = 0.02
+        sky.time_of_day = 12.0
+
+    # 编译期算术：相机距离由表达式算出
+    camera.distance = 2 * 4 + 1

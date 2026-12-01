@@ -1,0 +1,17 @@
+# 计算机优化 · 网格哈希空间划分（spatial hash / uniform grid）
+# L2：编译期算出 4x4 桶中心并固化进场景。
+# "插入实体、查询邻近桶"需要运行时数组与状态，是 L3。
+scene "opt-grid-hash-cells":
+    subject eiffel-tower
+    mood studio
+    quality draft
+
+func _ready():
+    var cell = 4
+    for row in range(cell):
+        for col in range(cell):
+            var cx = col * cell - cell * 2 + cell / 2
+            var cz = row * cell - cell * 2 + cell / 2
+            add_particles("bucket", Vector3(cx, 0, cz), count=1, kind=0)
+    camera.distance = 28
+    camera.height = 20

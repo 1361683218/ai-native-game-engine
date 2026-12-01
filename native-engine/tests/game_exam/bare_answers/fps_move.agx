@@ -1,0 +1,49 @@
+# FPS 移动 + 重力跳跃 + AABB 碰撞
+# 设计：persist vy/grounded/speed/blocked 跨帧保存运动状态；
+# 水平移动先算候选位置，再用 |dx|<1.5 且 |dz|<1.5 做 AABB 重叠判定，
+# 命中则保留旧位置（撞墙停下）；竖直方向用 vy 积分重力并在 y<=0.6 钳制落地。
+scene "fps-move":
+    quality draft
+    height 6
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(20, 20, 20), color=Vector3(0.3, 0.3, 0.3))
+    add_entity("player", "cube", Vector3(0, 0.6, 0), scale=Vector3(1, 1, 1), color=Vector3(0.1, 0.9, 0.9))
+    add_entity("wall", "cube", Vector3(5, 0.6, 0), scale=Vector3(2, 2, 2), color=Vector3(0.9, 0.1, 0.1))
+
+func _update(dt):
+    persist vy = 0
+    persist grounded = 1
+    persist speed = 4.0
+    persist blocked = 0
+
+    # 水平方向：D->+X, A->-X, W->-Z, S->+Z
+    var dx = input_d - input_a
+    var dz = input_s - input_w
+    var px = player.position.x
+    var pz = player.position.z
+    var nx = px + dx * speed * dt
+    var nz = pz + dz * speed * dt
+
+    # AABB：玩家半宽0.5 + 障碍半宽1.0 = 1.5；障碍中心 (5,0)
+    var b = 0
+    if abs(nx - 5.0) < 1.5 and abs(nz - 0.0) < 1.5:
+        b = 1
+    blocked = b
+    if b == 0:
+        player.position.x = nx
+        player.position.z = nz
+
+    # 跳跃：按住空格且 grounded 时赋初速
+    if input_space == 1 and grounded == 1:
+        vy = 7.0
+        grounded = 0
+
+    # 重力积分 + 落地钳制
+    vy = vy - 18.0 * dt
+    var y = player.position.y + vy * dt
+    if y <= 0.6:
+        y = 0.6
+        vy = 0
+        grounded = 1
+    player.position.y = y

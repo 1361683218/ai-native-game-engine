@@ -16,6 +16,8 @@ struct Uniforms {
     light_view_proj: mat4x4<f32>,
     fog_params: vec4<f32>,
     sun_params: vec4<f32>,
+    // x=世界三平面投影开关(程序化几何用), y=每世界米的贴图重复数, zw=保留
+    tex_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -77,12 +79,24 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     var N = normalize(in.world_normal);
 
     if (use_tex > 0.5) {
-        albedo = textureSample(base_color_tex, tex_sampler, in.uv).rgb * u.albedo.rgb;
-        let mr = textureSample(metal_rough_tex, tex_sampler, in.uv);
+        // 程序化几何（cube/cylinder/cone）用世界三平面投影：
+        // 贴图按固定世界尺度重复，90 米塔面不会把 1K 贴图拉伸成纯色块。
+        // glTF 模型有自己的 UV 展开，走传统 UV 采样。
+        var tex_uv = in.uv;
+        if (u.tex_params.x > 0.5) {
+            let scale = u.tex_params.y;
+            let wp = in.world_pos * scale;
+            let an = abs(N);
+            // 按法线权重混合三个投影平面，避免接缝处突变
+            let w = an / max(an.x + an.y + an.z, 0.0001);
+            tex_uv = wp.yz * w.x + wp.xz * w.y + wp.xy * w.z;
+        }
+        albedo = textureSample(base_color_tex, tex_sampler, tex_uv).rgb * u.albedo.rgb;
+        let mr = textureSample(metal_rough_tex, tex_sampler, tex_uv);
         metallic = mr.b * u.albedo.a;
         roughness = max(mr.g * u.params.x, 0.045);
-        let map_n = textureSample(normal_tex, tex_sampler, in.uv).rgb;
-        N = perturb_normal(N, in.world_pos, in.uv, map_n);
+        let map_n = textureSample(normal_tex, tex_sampler, tex_uv).rgb;
+        N = perturb_normal(N, in.world_pos, tex_uv, map_n);
     }
 
     var out: GBufferOut;

@@ -1,0 +1,13 @@
+# 计算机优化 · 实例化渲染（instancing）
+# L1：同一发射器配置被 for 展开成 36 个实例，共享配置；
+# 引擎侧用 Particle Instance Buffer 一次提交（src/renderer.rs:629）。
+scene "opt-instanced-grid":
+    subject eiffel-tower
+    mood studio
+    quality draft
+
+func _ready():
+    for i in range(6):
+        for j in range(6):
+            add_particles("instance", Vector3(i * 2, 0, j * 2), count=1, kind=0, intensity=1)
+    camera.height = 18

@@ -43,6 +43,9 @@ def _signature() -> str:
                         pass
     if PITFALLS_FILE.exists():
         seeds.append(f"pitfalls:{int(PITFALLS_FILE.stat().st_mtime)}")
+    # 代码改动（如扩展 _tags_from_name 词表）也必须让缓存失效——
+    # 否则新增搜索词要 force_refresh 才生效，AI 无从得知（实测踩过）。
+    seeds.append(f"catalog_code:{int(Path(__file__).stat().st_mtime)}")
     return hashlib.sha1("\n".join(seeds).encode()).hexdigest()[:16]
 
 
@@ -56,6 +59,27 @@ def _tags_from_name(name: str) -> list[str]:
         "avocado": ["水果", "食物", "静物"], "bottle": ["容器", "静物"],
         "boombox": ["电器", "静物", "复古"], "corset": ["服饰", "穿戴"],
         "fort": ["城堡", "建筑模块", "中世纪"], "module": ["模块", "拼装"],
+        # Poly Haven CC0 写实雕塑（2026-11-29 导入）
+        "gothic": ["哥特", "雕像", "石像", "雕塑", "宗教", "中世纪", "哥特雕像", "哥特石像", "石雕像"],
+        "statue": ["雕像", "雕塑", "摆件"],
+        "horse": ["马", "白马", "瓷器", "动物雕塑"],
+        "bronze": ["青铜", "金属", "铜像", "青铜鳐鱼", "青铜雕塑"],
+        "ray": ["鳐鱼", "魔鬼鱼", "海洋", "青铜雕塑"],
+        "chandelier": ["吊灯", "灯具", "蜡烛", "室内"],
+        # Kenney CC0 风格化小镇模块（2026-11-29 导入）
+        "windmill": ["风车", "地标", "建筑", "田园", "风车小镇", "卡通小镇", "风格化小镇"],
+        "fountain": ["喷泉", "广场", "水景"],
+        "tree": ["树", "植物", "自然"],
+        "stall": ["摊位", "市集", "商店"],
+        "cart": ["推车", "小车", "运输"],
+        "lantern": ["灯笼", "灯", "照明"],
+        "fence": ["栅栏", "围栏", "边界"],
+        "hedge": ["树篱", "灌木", "绿篱"],
+        "rock": ["石头", "岩石", "自然"],
+        "banner": ["旗帜", "横幅", "装饰"],
+        "road": ["道路", "街道", "路面"],
+        "roof": ["屋顶", "房顶", "建筑模块"],
+        "wall": ["墙", "墙面", "建筑模块"],
     }
     for key, vals in vocab.items():
         if key in low:
@@ -192,56 +216,85 @@ def build_catalog(force: bool = False) -> dict[str, Any]:
     return catalog
 
 
-# 中文按二元词（bigram）切，英文按词切。
-# 单字会灾难性误命中（"不存在的xyz" 匹配到含"的"的所有条目）——绝不保留单字。
-_TOKEN_RE = re.compile(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]{2,}")
+# 检索分词：中文单字可用（"塔"/"雾"），英文数字要 2+（避免单字母噪音）。
+# 关键：按空格拆"概念单元"，跨空格不生成 bigram——
+# "夜景 地标" 是两个概念，"水晶塔" 是一个概念，不能混为一谈。
+_TOKEN_RE = re.compile(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]+")
+
+
+def _query_units(q: str) -> list[tuple[str, float]]:
+    """查询 → 带信息量权重的"概念单元"。
+
+    权重：中文单字 1.0 / 二字 2.0 / 三字以上 3.0 / 英文数字 2.0。
+    命中判定要求单元**完整出现**在条目的 text/tags 里，
+    而不是任意 bigram 散落匹配——后者会把描述里有"水晶"的 demo
+    当成"水晶塔"的命中，让 AI 选错资产。
+    """
+    units: list[tuple[str, float]] = []
+    for raw in q.lower().split():
+        for m in _TOKEN_RE.finditer(raw):
+            tok = m.group()
+            if "\u4e00" <= tok[0] <= "\u9fff":
+                w = 1.0 if len(tok) == 1 else 2.0 if len(tok) == 2 else 3.0
+                w = 1.0 if len(tok) == 1 else 2.0 if len(tok) == 2 else 3.0
+                units.append((tok, w))
+            else:
+                units.append((tok, 2.0))
+    return units
 
 
 def _tokenize(q: str) -> list[str]:
-    out: list[str] = []
-    for m in _TOKEN_RE.finditer(q.lower()):
-        tok = m.group()
-        if "\u4e00" <= tok[0] <= "\u9fff":
-            # 中文整串 + 相邻二元词；"夜景地标" → 夜景/景地/地标/夜景地标
-            out.extend(tok[i:i + 2] for i in range(len(tok) - 1))
-            if len(tok) > 2:
-                out.append(tok)
-        else:
-            out.append(tok)
-    return sorted(set(out))
+    """兼容旧调用：扁平 token（bigram + 完整串）。检索主逻辑已改用 _query_units。"""
+    toks: list[str] = []
+    for raw in q.lower().split():
+        for m in _TOKEN_RE.finditer(raw):
+            tok = m.group()
+            if "\u4e00" <= tok[0] <= "\u9fff" and len(tok) > 1:
+                toks.extend(tok[i:i + 2] for i in range(len(tok) - 1))
+                if len(tok) > 2:
+                    toks.append(tok)
+            else:
+                toks.append(tok)
+    return sorted(set(toks))
 
 
 def search(query: str, kind: str | None = None, limit: int = 8,
            force_refresh: bool = False) -> dict[str, Any]:
     """检索引擎内信息。返回精简命中 + next；无命中明确说没有并给降级路径。"""
     cat = build_catalog(force=force_refresh)
-    toks = _tokenize(query)
-    if not toks:
+    units = _query_units(query)
+    if not units:
         return {"ok": False, "error": "查询为空", "next": "给关键词，如 search('夜景 地标')"}
+    total_weight = sum(w for _, w in units)
     hits = []
-    # 命中阈值：至少 1/3 的查询词出现在条目里，避免"匹配到一两个字就算命中"的噪音。
-    # 中文 bigram 有重叠（夜景地标→夜景/景地/地标），实际共现率会更高，1/3 足够宽松。
-    min_matched = max(1, (len(toks) + 2) // 3)
+    # 阈值：至少 50% 的信息量完整命中。
+    # "水晶塔"(w=3) 只匹配 bigram"水晶" → 完整命中权重 0 < 1.5 → 过滤；
+    # "夜景 地标"(2+2) 命中其中一个 → 2 >= 2 → 通过；
+    # "铁塔"(w=2) 完整命中 tags → 2+tag加成 → 高分。
+    min_weight = total_weight * 0.5
     for e in cat["entries"]:
         if kind and e.get("kind") != kind:
             continue
         text = e.get("search_text", "")
         tag_text = " ".join(e.get("tags", []))
-        score = 0
-        matched = 0
-        for t in toks:
-            if t in text:
-                score += 2
-                matched += 1
-            if t in tag_text:
-                score += 2
-        if matched >= min_matched:
-            hits.append((score, e))
-    hits.sort(key=lambda x: (-x[0], x[1].get("id", "")))
+        score = 0.0
+        hit_weight = 0.0
+        for tok, w in units:
+            in_text = tok in text
+            in_tag = tok in tag_text
+            if in_text or in_tag:
+                hit_weight += w
+                score += w * 2
+                if in_tag:
+                    score += w  # tag 命中是更强的语义信号
+        if hit_weight >= min_weight:
+            hits.append((score, hit_weight, e))
+    # 先按命中信息量（覆盖了多少查询概念），再按语义信号强度（tag 加成）
+    hits.sort(key=lambda x: (-x[1], -x[0], x[2].get("id", "")))
     top = []
-    for score, e in hits[:limit]:
+    for score, _hit_weight, e in hits[:limit]:
         summary = {
-            "kind": e["kind"], "id": e.get("id"), "match_score": score,
+            "kind": e["kind"], "id": e.get("id"), "match_score": round(score, 1),
             "tags": e.get("tags", []), "next": e.get("next", ""),
         }
         if e["kind"] == "asset":

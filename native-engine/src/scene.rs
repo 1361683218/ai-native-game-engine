@@ -149,6 +149,10 @@ pub struct CameraKey {
     pub target_y: f32,
     pub fov: f32,
     pub easing: String,
+    /// 自由相机通道：全部关键帧都带 position+look_at 时启用绝对坐标运镜
+    /// （巨构俯冲/穿越/拉升），否则走旧 yaw/distance 轨道，存量场景零影响。
+    pub position: Option<[f32; 3]>,
+    pub look_at: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -158,9 +162,19 @@ pub struct Scene {
     pub camera_height: f32,
     pub camera_target_y: f32,
     pub camera_yaw: f32,  // 绕 Y 轴角度（度），演示运镜用
+    /// v1.2 运行时自由相机：VM 写 camera.position / camera.look_at 后，
+    /// Camera::from_scene_at 最高优先级用它（覆盖 camera.path 轨道）。None=用旧逻辑。
+    pub runtime_eye: Option<[f32; 3]>,
+    pub runtime_target: Option<[f32; 3]>,
     pub camera_path: Vec<CameraKey>, // 数据化运镜；有值时 Camera::from_scene_at 按 time 求值
     pub camera_path_duration: f32,
     pub camera_path_loop: bool,
+    /// 投影远裁剪面。默认 100（存量场景零影响）；巨构场景设 3000+ 避免远景被裁。
+    pub camera_far: f32,
+    /// 投影近裁剪面。默认 0.1；巨构远距+近景共存时调大抑制深度抖动。
+    pub camera_near: f32,
+    /// 阴影正交范围上限。默认 120（存量零影响）；巨构场景调大避免巨物阴影被截断。
+    pub shadow_extent_max: f32,
     pub fov: f32,
     pub orbit_speed: f32,
     pub light_dir: [f32; 3],
@@ -192,6 +206,46 @@ pub struct Scene {
     pub bloom_threshold: f32,
     pub bloom_intensity: f32,
     pub exposure: f32,
+    // Color Grading（对标 UE AgX Look 的 ASC CDL）：默认恒等，存量场景零影响
+    pub color_slope: [f32; 3],
+    pub color_offset: [f32; 3],
+    pub color_power: [f32; 3],
+    pub color_saturation: f32,
+    pub color_contrast: f32,
+    pub color_temperature: f32,
+    // FXAA：后处理抗锯齿（tonemap 之后，LDR 空间）。默认关闭，开启需额外一个 LDR pass
+    pub fxaa_enabled: bool,
+    // Tonemapper：0=ACES（引擎默认，存量场景不变），1=AgX（UE5 默认）
+    pub tone_mapper: u8,
+    // AgX Look：0=Default, 1=Golden, 2=Punchy（UE AgX 预设）
+    pub agx_look: u8,
+    // Contact Shadows（UE5 屏幕空间接触阴影）：默认关闭，补足 shadow map 近距离细节
+    pub contact_shadow_enabled: bool,
+    pub contact_shadow_length: f32,    // 射线长度（世界单位，UE 典型 0.1~0.5m）
+    pub contact_shadow_steps: u32,     // ray march 步数
+    pub contact_shadow_strength: f32,  // 遮挡强度 0~1
+    // 3D LUT Color Grading：Adobe .cube 路径 + 混合强度（0=关闭）
+    pub lut_file: Option<String>,
+    pub lut_intensity: f32,
+    // HZB 调试可视化：把金字塔 mip2 显示为灰度（诊断用，默认关闭）
+    pub hzb_debug: bool,
+    // v4.0 硬件光追阴影诊断：把 ray query 命中结果显示成灰度覆盖层（默认关闭）。
+    // 注意这是可视化验证，不替换 Lighting 的 shadow map。
+    pub rt_shadow_debug: bool,
+    // 视锥剔除：默认开启，只影响提交哪些 mesh，不改变可见像素
+    pub frustum_culling: bool,
+    // GPU-driven 实例化（compute 剔除 + indirect draw）：默认开启，可关闭做对照
+    pub gpu_driven: bool,
+    // GPU 骨骼蒙皮（compute）：默认开启，可关闭走 CPU 蒙皮做对照
+    pub gpu_skinning: bool,
+    // glTF 多 submesh 按材质合批：默认开启，可关闭对照
+    pub merge_submeshes: bool,
+    // HZB 遮挡剔除：默认开启（GPU-driven 时用上一帧 HZB 剔除被遮挡实例），可关闭对照
+    pub occlusion_culling: bool,
+    // PCSS 软阴影：按遮挡物距离自适应半影，默认关闭（保基线）
+    pub soft_shadow: bool,
+    // CSM 级联阴影（texture_2d_array），默认关闭（保基线）
+    pub csm_enabled: bool,
     // SSAO：强度 0=关闭；半径（世界单位）；距离淡出斜率
     pub ao_intensity: f32,
     pub ao_radius: f32,
@@ -250,13 +304,29 @@ fn f32_val(v: &Value, key: &str, default: f32) -> f32 {
     v.get(key).and_then(Value::as_f64).map(|x| x as f32).unwrap_or(default)
 }
 
+/// 可选三维通道：字段缺失返回 None（区别于 f32_arr 的默认值）。
+/// 用于自由相机 position/look_at —— 只有全部关键帧都提供时才切到自由模式。
+fn vec3_val(v: &Value, key: &str) -> Option<[f32; 3]> {
+    let a = v.get(key)?.as_array()?;
+    if a.len() < 3 { return None; }
+    Some([
+        a[0].as_f64()? as f32,
+        a[1].as_f64()? as f32,
+        a[2].as_f64()? as f32,
+    ])
+}
+
 impl Scene {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("读取场景 {} 失败: {}", path.display(), e))?;
         let root: Value = serde_json::from_str(&text)
             .map_err(|e| format!("解析场景 JSON 失败: {}", e))?;
+        Self::from_value(&root)
+    }
 
+    /// 从已解析的 JSON Value 构造 Scene —— VM/编译器直接用，不必写临时文件
+    pub fn from_value(root: &Value) -> Result<Self, String> {
         let camera = root.get("camera").cloned().unwrap_or(Value::Null);
         let light = root.get("light").cloned().unwrap_or(Value::Null);
         let fog = root.get("fog").cloned().unwrap_or(Value::Null);
@@ -333,6 +403,8 @@ impl Scene {
                     fov: f32_val(k, "fov", 45.0),
                     easing: k.get("easing").and_then(Value::as_str)
                         .unwrap_or("cubic").to_string(),
+                    position: vec3_val(k, "position"),
+                    look_at: vec3_val(k, "look_at"),
                 });
             }
             camera_path.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
@@ -351,9 +423,19 @@ impl Scene {
             camera_height: f32_val(&camera, "height", 6.0),
             camera_target_y: f32_val(&camera, "target_y", 2.0),
             camera_yaw: f32_val(&camera, "yaw", 0.0),
+            // v1.2 运行时自由相机：VM 写入的绝对位置/朝向（覆盖编译期 camera.path）
+            runtime_eye: camera.get("position").and_then(|v| v.as_array()).and_then(|a| {
+                if a.len() >= 3 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) } else { None }
+            }),
+            runtime_target: camera.get("look_at").and_then(|v| v.as_array()).and_then(|a| {
+                if a.len() >= 3 { Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) } else { None }
+            }),
             camera_path,
             camera_path_duration: f32_val(&camera, "path_duration", 3.0).max(0.001),
             camera_path_loop: camera.get("path_loop").and_then(Value::as_bool).unwrap_or(false),
+            camera_far: f32_val(&camera, "far", 100.0).max(10.0),
+            camera_near: f32_val(&camera, "near", 0.1).max(0.01),
+            shadow_extent_max: f32_val(&camera, "shadow_extent", 120.0).max(10.0),
             fov: f32_val(&camera, "fov", 50.0),
             orbit_speed: f32_val(&camera, "orbit_speed", 0.0),
             light_dir: f32_arr(&light, "direction", [0.5, 0.85, 0.3]),
@@ -381,6 +463,37 @@ impl Scene {
             bloom_threshold: f32_val(&post, "bloom_threshold", 0.7),
             bloom_intensity: f32_val(&post, "bloom_intensity", 0.9),
             exposure: f32_val(&post, "exposure", 1.0),
+            color_slope: f32_arr(&post, "color_slope", [1.0, 1.0, 1.0]),
+            color_offset: f32_arr(&post, "color_offset", [0.0, 0.0, 0.0]),
+            color_power: f32_arr(&post, "color_power", [1.0, 1.0, 1.0]),
+            color_saturation: f32_val(&post, "color_saturation", 1.0),
+            color_contrast: f32_val(&post, "color_contrast", 1.0),
+            color_temperature: f32_val(&post, "color_temperature", 0.0),
+            fxaa_enabled: post.get("fxaa_enabled").and_then(Value::as_bool).unwrap_or(false),
+            tone_mapper: match post.get("tone_mapper").and_then(Value::as_str).unwrap_or("aces") {
+                "agx" | "AgX" | "agx2" => 1,
+                _ => 0,
+            },
+            agx_look: match post.get("agx_look").and_then(Value::as_str).unwrap_or("default") {
+                "golden" => 1,
+                "punchy" => 2,
+                _ => 0,
+            },
+            contact_shadow_enabled: post.get("contact_shadow_enabled").and_then(Value::as_bool).unwrap_or(false),
+            contact_shadow_length: f32_val(&post, "contact_shadow_length", 0.5),
+            contact_shadow_steps: post.get("contact_shadow_steps").and_then(Value::as_u64).unwrap_or(12) as u32,
+            contact_shadow_strength: f32_val(&post, "contact_shadow_strength", 0.8),
+            lut_file: post.get("lut_file").and_then(Value::as_str).map(|s| s.to_string()),
+            lut_intensity: f32_val(&post, "lut_intensity", 1.0),
+            hzb_debug: post.get("hzb_debug").and_then(Value::as_bool).unwrap_or(false),
+            rt_shadow_debug: post.get("rt_shadow_debug").and_then(Value::as_bool).unwrap_or(false),
+            frustum_culling: post.get("frustum_culling").and_then(Value::as_bool).unwrap_or(true),
+            gpu_driven: post.get("gpu_driven").and_then(Value::as_bool).unwrap_or(true),
+            gpu_skinning: post.get("gpu_skinning").and_then(Value::as_bool).unwrap_or(true),
+            merge_submeshes: post.get("merge_submeshes").and_then(Value::as_bool).unwrap_or(true),
+            occlusion_culling: post.get("occlusion_culling").and_then(Value::as_bool).unwrap_or(true),
+            soft_shadow: post.get("soft_shadow").and_then(Value::as_bool).unwrap_or(false),
+            csm_enabled: post.get("csm_enabled").and_then(Value::as_bool).unwrap_or(false),
             ao_intensity: f32_val(&post, "ao_intensity", 1.0),
             ao_radius: f32_val(&post, "ao_radius", 3.5),
             ao_fade: f32_val(&post, "ao_fade", 0.01),
@@ -430,9 +543,48 @@ impl Scene {
                     let intensity = f32_val(v, "intensity", 5.0);
                     if radius <= 0.0 { return None; }
                     Some(PointLight { position: pos, radius, color, intensity })
-                }).take(4).collect()).unwrap_or_default(),
+                }).collect()).unwrap_or_default(),
             entities,
         })
+    }
+
+    /// 把运行时 VM 的输出同步到已有 Scene —— 只改值、不改结构。
+    /// 实体数量/形状由编译期决定（GPU mesh 已烘好），这里只更新 position/color 等可变字段，
+    /// 所以不用重建 GPU 资源。这是 _update(dt) 接入渲染的桥。
+    pub fn apply_runtime(&mut self, root: &Value) {
+        let cam = root.get("camera");
+        if let Some(c) = cam {
+            if let Some(v) = c.get("distance").and_then(Value::as_f64) { self.camera_distance = v as f32; }
+            if let Some(v) = c.get("height").and_then(Value::as_f64) { self.camera_height = v as f32; }
+            if let Some(v) = c.get("target_y").and_then(Value::as_f64) { self.camera_target_y = v as f32; }
+            if let Some(v) = c.get("yaw").and_then(Value::as_f64) { self.camera_yaw = v as f32; }
+        }
+        if let Some(f) = root.get("fog") {
+            if let Some(v) = f.get("density").and_then(Value::as_f64) { self.fog_density = v as f32; }
+            if let Some(a) = f.get("color").and_then(Value::as_array) {
+                self.fog_color = f32_arr(f, "color", self.fog_color);
+                let _ = a;
+            }
+        }
+        if let Some(s) = root.get("sky") {
+            if let Some(v) = s.get("time_of_day").and_then(Value::as_f64) { self.sky.time_of_day = v as f32; }
+        }
+        if let Some(l) = root.get("light") {
+            if let Some(v) = l.get("intensity").and_then(Value::as_f64) { self.light_intensity = v as f32; }
+        }
+        // 实体：按 id 匹配，只更新已存在的实体（按 id 匹配，不改数量）
+        if let Some(arr) = root.get("entities").and_then(Value::as_array) {
+            for e_json in arr {
+                let id = match e_json.get("id").and_then(Value::as_str) { Some(x) => x, None => continue };
+                if let Some(e) = self.entities.iter_mut().find(|x| x.id == id) {
+                    if e_json.get("position").is_some() { e.position = f32_arr(e_json, "position", e.position); }
+                    if e_json.get("color").is_some() { e.color = f32_arr(e_json, "color", e.color); }
+                    if e_json.get("scale").is_some() { e.scale = f32_arr(e_json, "scale", e.scale); }
+                    if e_json.get("rotation").is_some() { e.rotation = f32_arr(e_json, "rotation", e.rotation); }
+                    if let Some(v) = e_json.get("spin").and_then(Value::as_f64) { e.spin = v as f32; }
+                }
+            }
+        }
     }
 
     /// 按 time 采样运镜轨道，返回 (yaw°, distance, height, target_y, fov)。
@@ -484,6 +636,61 @@ impl Scene {
         }
         Some((out[0], out[1], out[2], out[3], out[4]))
     }
+
+    /// 自由相机轨道：全部关键帧都带 position+look_at 时启用，返回 (eye, target, fov)。
+    /// 与 sample_camera_path 共用同一套 Hermite/easing 数学，只是通道从球坐标换成绝对坐标。
+    /// 巨构场景需要俯冲/穿越/拉升这类不能简化成「绕一个点转」的镜头。
+    pub fn sample_free_camera_path(&self, time: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+        let keys = &self.camera_path;
+        if keys.len() < 2 { return None; }
+        if keys.iter().any(|k| k.position.is_none() || k.look_at.is_none()) { return None; }
+        let mut u = time / self.camera_path_duration;
+        if self.camera_path_loop { u = u.rem_euclid(1.0); }
+        let u = u.clamp(0.0, 1.0);
+        let mut idx = 0usize;
+        for i in 0..keys.len() - 1 {
+            if u <= keys[i + 1].t { idx = i; break; }
+            idx = i;
+        }
+        let a = &keys[idx];
+        let b = &keys[(idx + 1).min(keys.len() - 1)];
+        let dt = (b.t - a.t).max(1e-5);
+        let x = ((u - a.t) / dt).clamp(0.0, 1.0);
+        // 每个标量通道用同一个采样器：向量按分量拆开
+        let sample = |slot: usize, comp: usize| -> f32 {
+            let value = |k: &CameraKey| -> f32 {
+                match slot {
+                    0 => k.position.unwrap()[comp],
+                    1 => k.look_at.unwrap()[comp],
+                    _ => k.fov,
+                }
+            };
+            let tangent = |i: usize| -> f32 {
+                let n = keys.len();
+                if i == 0 { return (value(&keys[1]) - value(&keys[0])) / (keys[1].t - keys[0].t).max(1e-5); }
+                if i == n - 1 { return (value(&keys[n-1]) - value(&keys[n-2])) / (keys[n-1].t - keys[n-2].t).max(1e-5); }
+                let (p, c, q) = (value(&keys[i-1]), value(&keys[i]), value(&keys[i+1]));
+                if (c > p && c > q) || (c < p && c < q) { return 0.0; }
+                let dp = (c - p) / (keys[i].t - keys[i-1].t).max(1e-5);
+                let dq = (q - c) / (keys[i+1].t - keys[i].t).max(1e-5);
+                if dp * dq <= 0.0 { 0.0 } else { 2.0 * dp * dq / (dp + dq) }
+            };
+            let (p0, p1) = (value(a), value(b));
+            match a.easing.as_str() {
+                "hold" => p0,
+                "linear" => p0 + (p1 - p0) * x,
+                "smooth" => p0 + (p1 - p0) * (x * x * (3.0 - 2.0 * x)),
+                _ => {
+                    let x2 = x * x; let x3 = x2 * x;
+                    (2.0*x3 - 3.0*x2 + 1.0) * p0 + (x3 - 2.0*x2 + x) * dt * tangent(idx)
+                        + (-2.0*x3 + 3.0*x2) * p1 + (x3 - x2) * dt * tangent(idx + 1)
+                }
+            }
+        };
+        let eye = [sample(0, 0), sample(0, 1), sample(0, 2)];
+        let target = [sample(1, 0), sample(1, 1), sample(1, 2)];
+        Some((eye, target, sample(2, 0)))
+    }
 }
 
 #[cfg(test)]
@@ -534,5 +741,36 @@ mod tests {
         let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo 场景");
         assert!(!s.sky.procedural, "未声明时程序化天空必须默认关闭");
         assert!(s.particles.is_empty(), "未声明时不应有粒子");
+    }
+
+    #[test]
+    fn v12_runtime_camera_from_value() {
+        // VM 写进 JSON 的 camera.position/look_at 必须被 Scene 读到（渲染同源）
+        let j = serde_json::json!({
+            "name": "rt-cam",
+            "camera": {"position": [1.0, 2.0, 3.0], "look_at": [4.0, 5.0, 6.0], "fov": 70.0}
+        });
+        let s = Scene::from_value(&j).expect("解析运行时相机");
+        assert_eq!(s.runtime_eye, Some([1.0, 2.0, 3.0]));
+        assert_eq!(s.runtime_target, Some([4.0, 5.0, 6.0]));
+        assert_eq!(s.fov, 70.0);
+    }
+
+    #[test]
+    fn v40_rt_shadow_debug_default_off_and_parseable() {
+        // v4.0 硬件 RT 诊断开关：默认关（存量零回归），显式 true 能解析。
+        let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo");
+        assert!(!s.rt_shadow_debug, "存量场景不应默认开 RT 诊断");
+        let j = serde_json::json!({"name": "rt", "post": {"rt_shadow_debug": true}});
+        let s2 = Scene::from_value(&j).expect("解析 RT 开关");
+        assert!(s2.rt_shadow_debug, "显式 true 应解析");
+    }
+
+    #[test]
+    fn v12_runtime_camera_absent_is_none() {
+        // 存量场景没有 position/look_at → None（零回归，走旧轨道相机）
+        let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo");
+        assert!(s.runtime_eye.is_none(), "存量场景不应有运行时相机");
+        assert!(s.runtime_target.is_none());
     }
 }

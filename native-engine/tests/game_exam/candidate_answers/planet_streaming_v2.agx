@@ -1,0 +1,66 @@
+# 考题 10：无缝星球大世界（流式加载 + LOD + 精度）
+# 设计思路：
+# - persist lon 跨帧累计经度（玩家沿球面移动的持久状态），每帧 lon = lon + dt * 0.02。
+# - 半径 R=1000，px=R*cos(lon)、pz=R*sin(lon)，写入 player.position.x/z。
+# - 原点重定位：origin_x=R*cos(lon-0.01)，local_x=px-origin_x，
+#   local_err=abs(local_x-f32(local_x))，验证局部坐标的 f32 精度优势。
+# - 预算：每帧 stream_capacity(3*4096)=12288 字节。
+# - 4 个 chunk：tile_lon=(i-1.5)*0.01，tx/tz 由 R*cos/sin 得到；
+#   d=distance(玩家, tile)；LOD=clamp(floor(log2(max(d,1)/4)),0,5)（分母基准 4）；
+#   id="chunk_"+str(i)；d<60 则 stream_load(id,lod,4096)，否则已常驻则 stream_unload(id)。
+# - lod0 在循环外用第 0 块的公式单独算一次，确保暴露本帧真实 LOD（非写死）。
+# - 暴露 vars：resident/used/rejects/local_err/lon/lod0。
+
+scene "planet-streaming":
+    subject cube
+    mood day
+    quality draft
+
+func _ready():
+    # 玩家：青色 cube，位于原点
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0, 1, 1))
+    # 地面 1 个
+    add_entity("ground", "plane", Vector3(0, 0, 0), color=Vector3(0.3, 0.3, 0.3))
+
+func _update(dt):
+    # 1. 玩家沿球面移动
+    persist lon = 0
+    lon = lon + dt * 0.02
+    var R = 1000
+    var px = R * cos(lon)
+    var pz = R * sin(lon)
+    player.position.x = px
+    player.position.z = pz
+
+    # 2. 原点重定位 + 精度验证
+    var origin_x = R * cos(lon - 0.01)
+    var local_x = px - origin_x
+    var local_err = abs(local_x - f32(local_x))
+
+    # 3. 预算：3 块 × 4096 字节
+    stream_capacity(3 * 4096)
+
+    # 4. lod0：第 0 块本帧算出的 LOD（循环外单独记一次）
+    var tile_lon0 = (0 - 1.5) * 0.01
+    var tx0 = R * cos(tile_lon0)
+    var tz0 = R * sin(tile_lon0)
+    var d0 = distance(Vector3(px, 0, pz), Vector3(tx0, 0, tz0))
+    var lod0 = clamp(floor(log2(max(d0, 1) / 4)), 0, 5)
+
+    # 4. 4 个 chunk 的换入换出
+    for i in range(4):
+        var tile_lon = (i - 1.5) * 0.01
+        var tx = R * cos(tile_lon)
+        var tz = R * sin(tile_lon)
+        var d = distance(Vector3(px, 0, pz), Vector3(tx, 0, tz))
+        var lod = clamp(floor(log2(max(d, 1) / 4)), 0, 5)
+        var id = "chunk_" + str(i)
+        if d < 60:
+            stream_load(id, lod, 4096)
+        elif stream_has(id) == 1:
+            stream_unload(id)
+
+    # 5. 暴露 vars
+    var resident = stream_resident()
+    var used = stream_used()
+    var rejects = stream_rejects()

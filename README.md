@@ -6,7 +6,7 @@
 
 | 目录 | 定位 | 状态 |
 |---|---|---|
-| [`native-engine/`](native-engine/) | **当前主线**：Rust + wgpu 从零写的 3D 引擎，6 pass 渲染、glTF PBR 模型、macOS 原生窗口、MCP 工具层 | 持续推进 |
+| [`native-engine/`](native-engine/) | **当前主线**：Rust + wgpu 从零写的 3D 引擎，16 pass 渲染、glTF PBR 模型、macOS 原生窗口、MCP 工具层，内含 AGX 语言 VM 与 18 题验收体系 | 持续推进 |
 | `engine-study/`（仅本地） | 读 UE 5.6 / Filament / Bevy 源码的笔记，是 `native-engine` 的 ACES 常量、pass 顺序、PBR 公式依据；纯参考，不入库 | 本地保留，GitHub 上不可见 |
 | [`archive/ai-engine/`](archive/ai-engine/) | 第一代：L0 逻辑内核（Python），只做"生成→运行→验证→反馈"机器闭环，不追求画面 | 已归档 |
 | [`archive/ai-engine-rs/`](archive/ai-engine-rs/) | 第一代：同一内核的 Rust 实现，与 Python 版用状态哈希做跨语言一致性验证 | 已归档 |
@@ -28,4 +28,5 @@ cargo build --release
 cargo run --release -- output/render.png scenes/demo.json 1.5   # 离屏渲染
 cargo run --release -- --window scenes/demo.json                # 原生窗口
 bash tools/package_mac.sh                                       # 打 dmg
+python3 tools/verify_all.py --html                               # AGX 7 道门禁 + HTML 验收报告
 ```

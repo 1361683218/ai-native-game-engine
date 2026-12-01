@@ -1,0 +1,165 @@
+# ============================================================
+# 太空侵略者 Space Invaders —— AGX 运行时 VM 版
+#
+# 设计思路：
+# 1) _ready() 编译期搭静态场景：ground(plane) + player(cube) +
+#    bullet(cube) + 4 个 alien(sphere，z=4 排成一行)。共 7 个实体，
+#    满足「实体 >= 6」。
+#    坐标约定：X = 左右，Z = 屏幕上下(前后)，Y = 离地高度。
+# 2) persist 跨帧持久状态：
+#      score        分数
+#      dir          外星人整体移动方向(+1 / -1)
+#      bullet_active 子弹是否在飞(0 待发 / 1 飞行中)
+#      alive1..4    每个外星人的存活标记(死亡后不再参与边界/碰撞)
+#    var 每帧重算：飞船新位置、外星人目标位置、子弹位置、边界标志。
+# 3) 飞船：mx = input_d - input_a，x += mx * dt * 7，限幅 x ∈ [-7, 7]。
+# 4) 外星人整体平移：每个存活外星人 x += dir * dt * 2；若任一存活
+#    外星人的目标 x 越过 ±7，则 dir = -dir 反向，并用新方向重算本帧
+#    位置(避免越界)。死亡外星人冻结 x、z 移到场外 100 模拟「消失」。
+# 5) 子弹：空格且 bullet_active==0 时，从飞船 x、z=飞船z+0.6 发射；
+#    飞行中每帧 z += dt * 12(向上)；飞出顶部 z>8 则回收待发。
+#    AABB 命中( |x差|<1.2 且 |z差|<1.2 )存活外星人 → 得分 +1、
+#    外星人 z=100 消失、子弹回收 z=-20、bullet_active=0。
+# 6) 反馈：camera.height = 20 + score，得分越高视角越高。
+#    VM 不能动态增删实体，故用「移出场外 / 归位」模拟销毁。
+#
+# 验证：
+#   ./target/release/agxc tests/game_exam/answers/invaders.agx
+#   ./target/release/agxc --vm tests/game_exam/answers/invaders.agx --frames 30 --dt 0.1 --input space
+# ============================================================
+
+scene "invaders":
+    mood day
+    quality draft
+
+func _ready():
+    # 深空地面
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(18, 1, 18), color=Vector3(0.05, 0.07, 0.14))
+
+    # 玩家飞船：底部蓝色方块
+    add_entity("player", "cube", Vector3(0, 0.6, -6), scale=Vector3(1.6, 0.7, 0.8), color=Vector3(0.15, 0.55, 1.0))
+
+    # 子弹：黄色小方块，待发时藏在场外 z=-20
+    add_entity("bullet", "cube", Vector3(0, 0.6, -20), scale=Vector3(0.3, 0.3, 0.8), color=Vector3(1.0, 0.9, 0.2))
+
+    # 一排 4 个绿色外星人，z≈4，x = -3/-1/1/3
+    add_entity("alien1", "sphere", Vector3(-3, 0.6, 4), scale=Vector3(1.0, 1.0, 1.0), color=Vector3(0.3, 0.95, 0.4))
+    add_entity("alien2", "sphere", Vector3(-1, 0.6, 4), scale=Vector3(1.0, 1.0, 1.0), color=Vector3(0.3, 0.95, 0.4))
+    add_entity("alien3", "sphere", Vector3(1, 0.6, 4), scale=Vector3(1.0, 1.0, 1.0), color=Vector3(0.3, 0.95, 0.4))
+    add_entity("alien4", "sphere", Vector3(3, 0.6, 4), scale=Vector3(1.0, 1.0, 1.0), color=Vector3(0.3, 0.95, 0.4))
+
+    # 俯视机位
+    camera.distance = 26
+    camera.height = 20
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    # --- 跨帧状态 ---
+    persist score = 0
+    persist dir = 1
+    persist bullet_active = 0
+    persist alive1 = 1
+    persist alive2 = 1
+    persist alive3 = 1
+    persist alive4 = 1
+
+    # --- 飞船 A/D 左右移动，限幅 x ∈ [-7, 7] ---
+    var mx = input_d - input_a
+    var nx = player.position.x + mx * dt * 7
+    if nx > 7:
+        nx = 7
+    if nx < -7:
+        nx = -7
+    player.position.x = nx
+
+    # --- 外星人整体左右平移 ---
+    var step = dir * dt * 2
+    var a1 = alien1.position.x + step
+    var a2 = alien2.position.x + step
+    var a3 = alien3.position.x + step
+    var a4 = alien4.position.x + step
+
+    # 边界判定：任一存活外星人越过 ±7 → 反向
+    var flip = 0
+    if alive1 == 1 and a1 > 7:
+        flip = 1
+    if alive2 == 1 and a2 > 7:
+        flip = 1
+    if alive3 == 1 and a3 > 7:
+        flip = 1
+    if alive4 == 1 and a4 > 7:
+        flip = 1
+    if alive1 == 1 and a1 < -7:
+        flip = 1
+    if alive2 == 1 and a2 < -7:
+        flip = 1
+    if alive3 == 1 and a3 < -7:
+        flip = 1
+    if alive4 == 1 and a4 < -7:
+        flip = 1
+
+    if flip == 1:
+        dir = -dir
+        step = dir * dt * 2
+        a1 = alien1.position.x + step
+        a2 = alien2.position.x + step
+        a3 = alien3.position.x + step
+        a4 = alien4.position.x + step
+
+    # 只移动存活的外星人；死亡者冻结 x，z 留在场外
+    if alive1 == 1:
+        alien1.position.x = a1
+    if alive2 == 1:
+        alien2.position.x = a2
+    if alive3 == 1:
+        alien3.position.x = a3
+    if alive4 == 1:
+        alien4.position.x = a4
+
+    # --- 空格发射：待发时从飞船位置出膛 ---
+    if input_space == 1 and bullet_active == 0:
+        bullet_active = 1
+        bullet.position.x = player.position.x
+        bullet.position.z = player.position.z + 0.6
+
+    # --- 子弹飞行：z 增大(向上)，飞出顶部则回收 ---
+    if bullet_active == 1:
+        var bz = bullet.position.z + dt * 12
+        if bz > 8:
+            bullet_active = 0
+            bullet.position.z = -20
+        else:
+            bullet.position.z = bz
+
+    # --- 子弹命中存活外星人：得分 +1、外星人消失、子弹回待发 ---
+    if bullet_active == 1:
+        var bx = bullet.position.x
+        var cz = bullet.position.z
+        if alive1 == 1 and abs(bx - alien1.position.x) < 1.2 and abs(cz - alien1.position.z) < 1.2:
+            score = score + 1
+            alive1 = 0
+            alien1.position.z = 100
+            bullet_active = 0
+            bullet.position.z = -20
+        if alive2 == 1 and abs(bx - alien2.position.x) < 1.2 and abs(cz - alien2.position.z) < 1.2:
+            score = score + 1
+            alive2 = 0
+            alien2.position.z = 100
+            bullet_active = 0
+            bullet.position.z = -20
+        if alive3 == 1 and abs(bx - alien3.position.x) < 1.2 and abs(cz - alien3.position.z) < 1.2:
+            score = score + 1
+            alive3 = 0
+            alien3.position.z = 100
+            bullet_active = 0
+            bullet.position.z = -20
+        if alive4 == 1 and abs(bx - alien4.position.x) < 1.2 and abs(cz - alien4.position.z) < 1.2:
+            score = score + 1
+            alive4 = 0
+            alien4.position.z = 100
+            bullet_active = 0
+            bullet.position.z = -20
+
+    # --- 反馈：相机高度随分数上升 ---
+    camera.height = 20 + score

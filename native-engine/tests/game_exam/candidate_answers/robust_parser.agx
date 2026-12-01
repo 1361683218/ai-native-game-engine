@@ -1,0 +1,35 @@
+# 考题 16：健壮数据解析（v1.0 类型系统 + 错误恢复）
+#
+# 设计思路：
+# - _ready() 只搭一个 cube 实体 player（静态场景，编译期确定）。
+# - processed / skipped 用 persist 跨帧累计：每帧遍历 5 条混合记录，
+#   3 个 int 通过类型校验 → processed +3；2 个字符串触发类型错误 → skipped +2。
+# - last_error / recovered 也用 persist，保存最后一条错误信息，便于评分器读取。
+# - 每条记录都在 try 内做 `var clean: int = raw` 类型校验；字符串被 v1.0
+#   类型系统判为"声明为 Int，但赋值类型是 字符串"，由 except as e 捕获，
+#   不终止整帧。e 与自动可用的 errmsg 都写入暴露变量。
+# - 出错点位于 processed += 1 之前，故坏记录不会误计为已处理（无回滚副作用）。
+
+scene "robust-parser":
+    quality draft
+    mood day
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(1, 1, 1))
+
+func _update(dt):
+    persist processed = 0
+    persist skipped = 0
+    persist last_error = ""
+    persist recovered = ""
+
+    var records = [10, "bad", 30, "oops", 50]
+
+    for raw in records:
+        try:
+            var clean: int = raw
+            processed += 1
+        except as e:
+            skipped += 1
+            last_error = e
+            recovered = errmsg

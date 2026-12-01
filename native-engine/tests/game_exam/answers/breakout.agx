@@ -1,0 +1,128 @@
+# ============================================================
+# 打砖块 Breakout —— AGX 运行时 VM 版
+#
+# 设计思路：
+# 1) _ready() 编译期搭静态场景：ground(plane) + paddle(cube) +
+#    ball(sphere) + 4 块砖(cube，z=5 一行，x=-6/-2/2/6)。共 7 个实体。
+#    坐标约定：X=左右，Z=上下(深度)，球在 X-Z 平面运动，Y 只作离地高度。
+# 2) persist 跨帧保存 vx/vz(球速度)、score(分数)；var 每帧重算位置与临时量。
+# 3) 运动：先按 vx/vz*dt 积分出 bx/bz，再判定边界：
+#    - 左右墙 x=±8：bx 越界则镜像反射回界内，vx 取反；
+#    - 顶部 z=8  ：bz 越界则镜像反射，vz 取反；
+#    - 底部 z=-8 ：挡板接住(ball.x 与 paddle.x 距离<1.9)→ vz 取反弹回；
+#                  没接住 → 球回中心、vx/vz 复位、score 清零、砖块归位。
+#    (这样同时满足「底部 z=-8 反弹」与「z<-8 掉出重置」两条要求。)
+# 4) 砖块碰撞：AABB，abs(ball.x - brick.x)<1.2 且 abs(ball.z - brick.z)<1.2。
+#    命中后把砖块 x 移到 100(移出场外=消失)、score+1、vz 取反反弹。
+#    VM 不能动态增删实体，所以用「移出场外/归位」模拟砖块销毁与重生。
+# 5) 反馈：camera.height = 20 + score，得分越多视角越高。
+#
+# 验证：
+#   ./target/release/agxc tests/game_exam/answers/breakout.agx
+#   ./target/release/agxc --vm tests/game_exam/answers/breakout.agx --frames 30 --dt 0.1 --input d
+# ============================================================
+
+scene "breakout":
+    mood day
+    quality draft
+
+func _ready():
+    # 竞技场地面
+    add_entity("ground", "plane", Vector3(0, 0, 0), scale=Vector3(18, 1, 18), color=Vector3(0.1, 0.12, 0.2))
+
+    # 底部挡板：长条 cube，中心 z=-8（正好是底线）
+    add_entity("paddle", "cube", Vector3(0, 0.5, -8), scale=Vector3(3.2, 0.8, 0.5), color=Vector3(0.15, 0.55, 1.0))
+
+    # 球：黄色小球，从场地中央出发
+    add_entity("ball", "sphere", Vector3(0, 0.6, 0), scale=Vector3(0.7, 0.7, 0.7), color=Vector3(1.0, 0.85, 0.2))
+
+    # 上方一排 4 块砖（z≈5），颜色交替
+    add_entity("brick1", "cube", Vector3(-6, 0.6, 5), scale=Vector3(2.0, 0.8, 0.7), color=Vector3(0.95, 0.25, 0.25))
+    add_entity("brick2", "cube", Vector3(-2, 0.6, 5), scale=Vector3(2.0, 0.8, 0.7), color=Vector3(0.95, 0.6, 0.2))
+    add_entity("brick3", "cube", Vector3(2, 0.6, 5), scale=Vector3(2.0, 0.8, 0.7), color=Vector3(0.3, 0.9, 0.4))
+    add_entity("brick4", "cube", Vector3(6, 0.6, 5), scale=Vector3(2.0, 0.8, 0.7), color=Vector3(0.6, 0.4, 0.95))
+
+    # 俯视机位
+    camera.distance = 26
+    camera.height = 20
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    # --- 跨帧状态 ---
+    persist vx = 3.2
+    persist vz = 2.8
+    persist score = 0
+
+    # --- 挡板 A/D 左右移动，限幅 x ∈ [-6, 6] ---
+    var px = paddle.position.x
+    var mx = input_d - input_a
+    var nx = px + mx * dt * 9
+    if nx > 6:
+        nx = 6
+    if nx < -6:
+        nx = -6
+    paddle.position.x = nx
+
+    # --- 球积分：用 persist 速度累加位置 ---
+    var bx = ball.position.x + vx * dt
+    var bz = ball.position.z + vz * dt
+
+    # --- 左右墙 x=±8 反弹（镜像反射，吃掉越界量） ---
+    if bx > 8:
+        vx = -vx
+        bx = 16 - bx
+    if bx < -8:
+        vx = -vx
+        bx = -16 - bx
+
+    # --- 顶部 z=8 反弹 ---
+    if bz > 8:
+        vz = -vz
+        bz = 16 - bz
+
+    # --- 砖块 AABB 碰撞：消失 + 得分 + 反弹 ---
+    if abs(bx - brick1.position.x) < 1.2 and abs(bz - brick1.position.z) < 1.2:
+        score = score + 1
+        brick1.position.x = 100
+        vz = -vz
+        bz = bz + vz * dt
+    if abs(bx - brick2.position.x) < 1.2 and abs(bz - brick2.position.z) < 1.2:
+        score = score + 1
+        brick2.position.x = 100
+        vz = -vz
+        bz = bz + vz * dt
+    if abs(bx - brick3.position.x) < 1.2 and abs(bz - brick3.position.z) < 1.2:
+        score = score + 1
+        brick3.position.x = 100
+        vz = -vz
+        bz = bz + vz * dt
+    if abs(bx - brick4.position.x) < 1.2 and abs(bz - brick4.position.z) < 1.2:
+        score = score + 1
+        brick4.position.x = 100
+        vz = -vz
+        bz = bz + vz * dt
+
+    # --- 底部 z=-8：接住则反弹，漏掉则重置本回合 ---
+    if bz < -8:
+        var caught = abs(bx - paddle.position.x) < 1.9
+        if caught:
+            vz = -vz
+            bz = -16 - bz
+        else:
+            bx = 0
+            bz = 0
+            vx = 3.2
+            vz = 2.8
+            score = 0
+            brick1.position.x = -6
+            brick2.position.x = -2
+            brick3.position.x = 2
+            brick4.position.x = 6
+
+    # --- 写回实体位置 ---
+    ball.position.x = bx
+    ball.position.z = bz
+
+    # --- 反馈：相机高度随分数上升 ---
+    camera.height = 20 + score

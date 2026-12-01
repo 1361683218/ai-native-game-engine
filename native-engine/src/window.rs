@@ -2,8 +2,11 @@
 //! 交互：拖拽旋转 / 滚轮缩放 / WASD 平移 / QE 升降 / 空格重置 / ESC 退出。
 //! 显示实时 FPS 与场景信息（窗口标题栏）。
 
+use crate::adaptive::AdaptiveQuality;
 use crate::renderer::Renderer;
 use crate::scene::Scene;
+use native_engine::agx::vm::{self, Runtime};
+use native_engine::agx::parser::Stmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,6 +47,11 @@ struct App {
     fps_timer: Instant,
     fps: f32,
     time: f32,
+    // 自适应画质：帧率掉了自动降级 pass（只在 tier 变化时改 scene，不覆盖 VM 写入）
+    adaptive: AdaptiveQuality,
+    // 运行时 VM：.agx 场景的 _update(dt) 逐帧执行，结果同步到 renderer.scene
+    vm: Option<(Runtime, Vec<Stmt>)>,
+    vm_error: Option<String>,
 }
 
 impl App {
@@ -63,6 +71,38 @@ impl App {
             fps_timer: Instant::now(),
             fps: 0.0,
             time: 0.0,
+            // 默认开启；ADAPTIVE_QUALITY=0 可关（调试用）
+            adaptive: AdaptiveQuality::new(std::env::var_os("ADAPTIVE_QUALITY").is_none()),
+            vm: None,
+            vm_error: None,
+        }
+    }
+
+    /// 每帧：把当前按键注入 VM，跑 _update(dt)，把输出同步到 renderer（只改值不改结构）
+    fn step_vm(&mut self, dt: f32) {
+        let Some((rt, body)) = self.vm.as_mut() else { return };
+        // 清空上一帧输入，再注入当前按键 → VM 用 input_w / input_space 读
+        rt.clear_inputs();
+        for key in &self.keys_pressed {
+            let name = match key {
+                KeyCode::KeyW => Some("w"), KeyCode::KeyA => Some("a"),
+                KeyCode::KeyS => Some("s"), KeyCode::KeyD => Some("d"),
+                KeyCode::KeyQ => Some("q"), KeyCode::KeyE => Some("e"),
+                KeyCode::Space => Some("space"),
+                KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("shift"),
+                KeyCode::ArrowUp => Some("up"), KeyCode::ArrowDown => Some("down"),
+                KeyCode::ArrowLeft => Some("left"), KeyCode::ArrowRight => Some("right"),
+                _ => None,
+            };
+            if let Some(n) = name { rt.set_input(n, true); }
+        }
+        if let Err(e) = rt.step(body, dt as f64) {
+            self.vm_error = Some(format!("_update 第 {} 行: {}", e.line, e.msg));
+            self.vm = None;
+            return;
+        }
+        if let Some(r) = self.renderer.as_mut() {
+            r.scene_mut().apply_runtime(&rt.scene);
         }
     }
 
@@ -125,7 +165,24 @@ impl ApplicationHandler for App {
         if self.renderer.is_some() {
             return; // 已从 resume 恢复
         }
-        let scene = Scene::load(Path::new(&self.scene_path)).unwrap_or_else(|e| panic!("{}", e));
+        // .agx 源码：编译出初始 scene + 准备 _update VM；.json 场景：常规加载
+        let is_agx = self.scene_path.ends_with(".agx");
+        let (scene, vm_state) = if is_agx {
+            let src = std::fs::read_to_string(&self.scene_path)
+                .unwrap_or_else(|e| panic!("读 .agx 失败: {}", e));
+            match vm::prepare(&src) {
+                Ok((scene_json, body)) => {
+                    let scene = Scene::from_value(&scene_json)
+                        .unwrap_or_else(|e| panic!("解析 .agx 编译场景失败: {}", e));
+                    let vm = body.map(|b| (Runtime::new(scene_json), b));
+                    (scene, vm)
+                }
+                Err(e) => panic!(".agx 准备失败 (行 {}): {} → {}", e.line, e.msg, e.next),
+            }
+        } else {
+            (Scene::load(Path::new(&self.scene_path)).unwrap_or_else(|e| panic!("{}", e)), None)
+        };
+        self.vm = vm_state;
         let name = scene.name.clone();
         let count = scene.entities.len();
 
@@ -145,12 +202,15 @@ impl ApplicationHandler for App {
             apply_limit_buckets: false,
         }))
         .expect("找不到 GPU adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("创建 device 失败");
+        let caps = crate::capabilities::GpuCapabilities::detect(&adapter);
+        println!("GPU_CAPS_JSON:{}", caps.to_json());
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: caps.device_features(), ..Default::default()
+        })).expect("创建 device 失败");
 
         let surface_format = configure_surface(&surface, &adapter, &device, size.width, size.height);
 
-        let renderer = pollster::block_on(Renderer::new(device.clone(), queue, scene, size.width, size.height, surface_format));
+        let renderer = pollster::block_on(Renderer::new(device.clone(), queue, scene, size.width, size.height, surface_format, &caps));
         self.window = Some(window);
         self.surface = Some(surface);
         self.adapter = Some(adapter);
@@ -217,7 +277,16 @@ impl ApplicationHandler for App {
                 let dt = self.last_frame.elapsed().as_secs_f32();
                 self.last_frame = Instant::now();
                 self.time += dt;
+                // 运行时 VM：先跑 _update(dt)，同步结果到 scene，再渲染
+                self.step_vm(dt);
                 self.apply_input(dt);
+                // 自适应画质：只在 tier 变化时把降级开关写入 scene（不覆盖 VM 的每帧更新逻辑）
+                if self.adaptive.tick(dt * 1000.0) {
+                    if let Some(r) = &mut self.renderer {
+                        self.adaptive.apply(r.scene_mut());
+                    }
+                    println!("ADAPTIVE_JSON:{}", self.adaptive.to_json());
+                }
                 self.render_frame();
 
                 // FPS 统计
@@ -227,9 +296,17 @@ impl ApplicationHandler for App {
                     self.frame_count = 0;
                     self.fps_timer = Instant::now();
                     if let (Some(w), Some(r)) = (&self.window, &self.renderer) {
+                        let vm_tag = if let Some((rt, _)) = &self.vm {
+                            // 游戏 HUD：把 VM 的 score 显示到标题栏（AI 写的游戏常用 persist score）
+                            match rt.vars.get("score").and_then(|v| v.as_f64()) {
+                                Some(s) => format!(" — SCORE: {}", s as i64),
+                                None => " — VM active".to_string(),
+                            }
+                        } else if let Some(e) = &self.vm_error { format!(" — VM ERROR: {}", e) }
+                        else { String::new() };
                         w.set_title(&format!(
-                            "Native Engine — {} ({} entities) — {:.0} FPS — 拖拽/滚轮/WASD/空格/ESC",
-                            r.scene_name(), r.entity_count(), self.fps
+                            "Native Engine — {} ({} entities) — {:.0} FPS{} — 拖拽/滚轮/WASD/空格/ESC",
+                            r.scene_name(), r.entity_count(), self.fps, vm_tag
                         ));
                     }
                 }

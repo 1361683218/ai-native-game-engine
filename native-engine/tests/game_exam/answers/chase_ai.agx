@@ -1,0 +1,69 @@
+# ============================================================
+# 考题 8：3D 追逐 AI（Seek + Arrival）—— AGX 实现
+# 输出：tests/game_exam/answers/chase_ai.agx
+#
+# 设计思路
+# ------------------------------------------------------------
+# 1) 场景：地面 + 蓝色玩家(6,0.6,0)固定 + 红色敌人(-6,0.6,0)追击。
+# 2) Seek：每帧算敌人→玩家向量 d，归一化 n=d/|d|。
+#    玩家固定正 X 方向，所以 nx 恒=1.0、nz=0——这验证归一化正确。
+# 3) Arrival：maxSpeed=4，slowRadius=3。dist<3 时按 dist/3 比例减速，
+#    避免冲过玩家来回抖动；否则全速 4。
+# 4) persist caught：dist<1 时标记追到。
+# 5) vars 暴露 dist/speed/nx/nz/caught 供评分器验证算法。
+#
+# 诚实边界
+# ------------------------------------------------------------
+# - 只在 XZ 平面追（2D 投影的 3D 场景），但 seek/arrival 向量数学是通用的。
+# - 玩家不动（静态目标），未实现预测拦截（pursuit）——那是进阶题。
+# ============================================================
+
+scene "chase_ai":
+    mood day
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(30, 1, 30), color=Vector3(0.22, 0.26, 0.24))
+    add_entity("player", "cube", Vector3(6, 0.6, 0), color=Vector3(0.15, 0.35, 0.95))
+    add_entity("enemy", "cube", Vector3(-6, 0.6, 0), color=Vector3(0.95, 0.2, 0.2))
+    camera.distance = 24
+    camera.height = 14
+    camera.target_y = 0
+    sky.time_of_day = 12
+
+func _update(dt):
+    persist caught = 0
+
+    # --- 敌人 → 玩家 向量 ---
+    var dx = player.position.x - enemy.position.x
+    var dz = player.position.z - enemy.position.z
+    var dist = sqrt(dx * dx + dz * dz)
+
+    # --- 归一化（防除零）---
+    var nx = 0
+    var nz = 0
+    if dist > 0.01:
+        nx = dx / dist
+        nz = dz / dist
+
+    # --- Arrival 减速 ---
+    var maxSpeed = 4.0
+    var slowRadius = 3.0
+    var speed = maxSpeed
+    if dist < slowRadius:
+        speed = maxSpeed * dist / slowRadius
+
+    # --- 移动 ---
+    if caught == 0:
+        enemy.position.x = enemy.position.x + nx * speed * dt
+        enemy.position.z = enemy.position.z + nz * speed * dt
+
+    # --- 追到判定 ---
+    if dist < 1.0:
+        caught = 1
+
+    # 暴露给评分器
+    var dist_out = dist
+    var speed_out = speed
+    var nx_out = nx
+    var nz_out = nz

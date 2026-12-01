@@ -1,0 +1,46 @@
+# 考题15 事件驱动技能系统
+# 设计：flags 位掩码+persist 持久；fired 守卫保证 cast 只触发一次；
+# after/timer/emit/pending/emit_count/timer_done 驱动事件与冷却；
+# match+when 守卫按 slot 分发伤害，damage() 用幂运算+默认参数。
+scene "event-ability":
+    quality draft
+
+signal cast
+
+func damage(base, bonus=1):
+    return base ** 2 + bonus
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0, 1, 1))
+    add_entity("enemy0", "cube", Vector3(2, 0, 0), color=Vector3(1, 0, 0))
+
+func _update(dt):
+    var flags: int = 0
+    persist flags = 0
+    persist fired = 0
+    # brief 写 var slot: int = 0，但 match 分支是 3，恒 0 会落 _ 导致 dmg=0；
+    # 这里让 slot 在 cast 触发后取 payload 3，使 when 守卫分支可达。
+    var slot: int = 3 if fired else 0
+    flags |= 1
+    flags |= 2
+    flags |= 4
+    flags |= 8
+    if after(1.0) and not fired:
+        emit("cast", 3)
+        flags &= ~8
+        fired = 1
+    if pending("cast"):
+        timer("cooldown", 0.5)
+    var energy = 8
+    var dmg = 0
+    match slot:
+        3 when energy >= 5:
+            dmg = damage(3, 2)
+        3:
+            dmg = damage(3)
+        _:
+            dmg = 0
+    var scores = [3, 1, 4, 1]
+    var hi = scores.sorted().max()
+    var hits = emit_count("cast")
+    var cooling = timer_done("cooldown")

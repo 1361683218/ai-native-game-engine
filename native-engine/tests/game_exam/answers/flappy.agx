@@ -1,0 +1,108 @@
+# ============================================================
+# Flappy Bird —— AGX 运行时 VM 版
+# 输出：tests/game_exam/answers/flappy.agx
+#
+# 设计思路
+# ------------------------------------------------------------
+# 1) 坐标系：X=水平（管道从右向左飞），Y=垂直（鸟的升降），Z=0。
+#    _ready() 编译期搭静态场景：地面 plane + 鸟 sphere +
+#    上管道 cube + 下管道 cube，共 4 个实体（满足 >=3）。
+#    缝隙固定在 y∈[4.0, 6.5]（高 2.5）：鸟半径 0.45，故中心安全区
+#    y∈[4.45, 6.05]，与可见缝隙一致（不设隐形墙）。
+#      下管道 scale.y=4.0，中心 y=2.0   → 覆盖 y∈[0, 4.0]
+#      上管道 scale.y=5.5，中心 y=9.25  → 覆盖 y∈[6.5, 12]
+# 2) 跨帧状态全部用 persist（首帧初始化，之后每帧可继续赋值）：
+#      vy     —— 鸟的竖直速度（重力每帧累加，拍翅置正）
+#      score  —— 分数
+#      pipe_x —— 管道公共 x（上下管道每帧同步写回实体）
+#      passed —— 当前这根管道是否已计分，防止重复加分
+#    bird.position.y 本身就是跨帧实体状态，直接读出来积分即可，
+#    不需要额外的 persist 存 y。var 只做每帧重算的临时量。
+# 3) 物理：按住空格 vy=5（向上拍翅）；然后 vy = vy - 9.8*dt，
+#    bird.y = bird.y + vy*dt。不按空格时 vy 持续变负，鸟下落。
+# 4) 管道：pipe_x = pipe_x - 9.5*dt 从右向左移动；x < -5 时回到
+#    右侧 x=8 并把 passed 清 0（循环）。同步写两根管道的 position.x。
+# 5) 得分：pipe_x < 0（管道中心越过 x=0 的鸟）且 passed==0 时
+#    score+1、passed=1。
+# 6) 碰撞重置：水平重叠(abs(pipe_x)<1.1)且鸟不在安全区(y<=4.45 或
+#    y>=6.05)，或 y<0（落地）、y>10（飞太高）时：鸟回 y=5、
+#    vy=0、score=0。按题意只重置鸟/速度/分数，管道继续飞行
+#    （因此不按空格时也能在 trace 里看到管道 x 持续下降并循环）。
+# 7) 反馈：camera.height = 16 + score，分数越高视角越高。
+#
+# 自测命令
+# ------------------------------------------------------------
+#   ./target/release/agxc tests/game_exam/answers/flappy.agx
+#   ./target/release/agxc --vm tests/game_exam/answers/flappy.agx --frames 30 --dt 0.1
+#   ./target/release/agxc --vm tests/game_exam/answers/flappy.agx --frames 30 --dt 0.1 --input space
+# ============================================================
+
+scene "flappy":
+    mood day
+    quality draft
+
+func _ready():
+    # 地面（视觉参考线，y=0 以下即撞地）
+    add_entity("ground", "plane", Vector3(0, -0.5, 0), scale=Vector3(30, 1, 6), color=Vector3(0.2, 0.35, 0.25))
+
+    # 鸟：黄色小球，起点在缝隙内（y=5，靠近缝隙中心 5.25）
+    add_entity("bird", "sphere", Vector3(0, 5, 0), scale=Vector3(0.9, 0.9, 0.9), color=Vector3(1.0, 0.85, 0.15))
+
+    # 一对管道：上下两根 cube，中间留 y∈[4.0,6.5] 的缝
+    add_entity("pipe_bottom", "cube", Vector3(8, 2.0, 0), scale=Vector3(1.4, 4.0, 1.4), color=Vector3(0.2, 0.8, 0.3))
+    add_entity("pipe_top", "cube", Vector3(8, 9.25, 0), scale=Vector3(1.4, 5.5, 1.4), color=Vector3(0.2, 0.8, 0.3))
+
+    # 侧视机位，正对 x-y 平面（管道在 x=8、鸟在 x=0，中心 x=4）。
+    # 不能用默认环绕机位——环绕会从侧面看，管道怼到镜头前只剩一根绿柱。
+    camera.position = Vector3(4, 6, 28)
+    camera.look_at = Vector3(4, 6, 0)
+    camera.fov = 50
+    sky.time_of_day = 12
+
+func _update(dt):
+    # --- 跨帧持久状态 ---
+    persist vy = 0
+    persist score = 0
+    persist pipe_x = 8
+    persist passed = 0
+
+    # --- 1) 拍翅：按住空格给一个正速度 ---
+    if input_space == 1:
+        vy = 5
+
+    # --- 2) 重力积分：速度持续减小，位置按速度积分 ---
+    vy = vy - 9.8 * dt
+    var by = bird.position.y + vy * dt
+    bird.position.y = by
+
+    # --- 3) 管道从右向左移动，越界后回到右侧循环 ---
+    pipe_x = pipe_x - 9.5 * dt
+    if pipe_x < -5:
+        pipe_x = 8
+        passed = 0
+    pipe_top.position.x = pipe_x
+    pipe_bottom.position.x = pipe_x
+
+    # --- 4) 得分：管道中心越过鸟所在的 x=0 ---
+    if pipe_x < 0 and passed == 0:
+        score = score + 1
+        passed = 1
+
+    # --- 5) 碰撞判定：管道 / 落地 / 飞太高 ---
+    var hit_pipe = abs(pipe_x) < 1.1 and (by <= 4.45 or by >= 6.05)
+    var hit_ground = by < 0
+    var hit_sky = by > 10
+    if hit_pipe or hit_ground or hit_sky:
+        score = 0
+        vy = 0
+        by = 5
+        bird.position.y = 5
+
+    # --- 6) 反馈：分数驱动相机高度 ---
+    camera.height = 16 + score
+
+    # --- trace 快照：方便在 vars 里直接读关键状态 ---
+    var bird_y = bird.position.y
+    var bird_vy = vy
+    var score_now = score
+    var pipe_now = pipe_x

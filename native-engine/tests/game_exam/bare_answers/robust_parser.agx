@@ -1,0 +1,24 @@
+# 考题16：健壮数据解析（v1.0 类型系统 + 错误恢复）
+# 设计思路：processed/skipped/last_error 用 persist 跨帧累计；
+# 用 var clean: int = raw 的类型校验守正确性，字符串触发类型错误；
+# 每条记录的校验包在 try/except as e 里，坏数据只 skipped+=1 不终止整帧。
+scene "robust-parser":
+    quality draft
+    height 8
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 0, 0), scale=Vector3(2, 2, 2), color=Vector3(0.3, 0.7, 0.9))
+
+func _update(dt):
+    persist processed = 0
+    persist skipped = 0
+    persist last_error = ""
+    var records = [10, "bad", 30, "oops", 50]
+    for raw in records:
+        try:
+            var clean: int = raw
+            processed += 1
+        except as e:
+            skipped += 1
+            last_error = e
+    var recovered = errmsg

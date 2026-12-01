@@ -1,0 +1,54 @@
+# 考题 12：LRU tile 缓存（v0.6 语法综合）
+#
+# 设计思路：
+# - persist recent：访问历史数组，最近访问的放尾部，容量上限 3。
+# - persist hits：累计命中次数，命中时用复合赋值 hits += 1 累加。
+# - persist gx：帧计数器，每帧 gx += 1，本帧访问 id = (gx*gx) % 7。
+# - 查找用 for + break：命中即提前退出，保证每帧至多计一次命中。
+# - 用 before = hits 判断未命中；未命中则 append 到尾部，超长时 erase(0) 淘汰最旧。
+# - 配合 stream_* 虚拟账本：容量 3*1024，每块 1024 字节；
+#   加载新块与淘汰旧块同步（先淘汰再加载，使 resident 始终 ≤3、loads 全部成功）。
+# - 暴露 vars：hits / recent_len / last_evicted / gx，供评分器从 trace 读取。
+
+scene "lru-cache":
+    subject eiffel-tower
+    mood day
+    quality draft
+
+func _ready():
+    # 青色 cube 玩家（场景至少 1 个实体）
+    add_entity("player", "cube", Vector3(0, 0, 0), color=Vector3(0.2, 0.8, 1.0))
+
+func _update(dt):
+    persist recent = []
+    persist hits = 0
+    persist gx = 0
+
+    # 本帧访问序列：gx 先自增，再算 id = gx^2 % 7 → 1,4,2,2,4,1,0,...
+    gx += 1
+    var id = (gx * gx) % 7
+
+    # 流送账本预算：3 块 × 1024 字节
+    stream_capacity(3 * 1024)
+
+    # 查找 + break：命中就提前退出，每帧最多记一次命中
+    var before = hits
+    for i in range(len(recent)):
+        if recent[i] == id:
+            hits += 1
+            break
+
+    # 本帧淘汰的 id（没淘汰则 -1）
+    var last_evicted = -1
+
+    # 未命中处理：append 到尾部；超过容量就 erase(0) 踢掉最旧的
+    if hits == before:
+        recent.append(id)
+        if len(recent) > 3:
+            last_evicted = recent[0]
+            stream_unload("t" + str(last_evicted))
+            recent.erase(0)
+        stream_load("t" + str(id), 0, 1024)
+
+    # 暴露给评分器的量
+    var recent_len = len(recent)

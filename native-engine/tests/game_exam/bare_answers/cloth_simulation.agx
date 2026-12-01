@@ -1,0 +1,94 @@
+# 考题19：Verlet 布料模拟（CS184 HW4 改编）
+# 4x4 质点，i = row*4 + col；row=0（i=0..3）为 top pin，钉住不动。
+
+scene "cloth-sim":
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0, 0, 0))
+    add_entity("obstacle", "sphere", Vector3(0, 2.2, 0), radius=1.2, color=Vector3(1.0, 0.3, 0.3))
+    for i in range(16):
+        var r = floor(i / 4.0)
+        var c = i - r * 4
+        var px = (c - 1.5) * 0.5
+        var pz = (r - 1.5) * 0.5
+        add_entity("p" + str(i), "cube", Vector3(px, 5.0, pz), scale=Vector3(0.25,0.25,0.25), color=Vector3(0.0, 1.0, 1.0))
+
+func _update(dt):
+    persist steps = 0
+    persist pos = [Vector3(-0.75, 5.0, -0.75), Vector3(-0.25, 5.0, -0.75), Vector3(0.25, 5.0, -0.75), Vector3(0.75, 5.0, -0.75), Vector3(-0.75, 5.0, -0.25), Vector3(-0.25, 5.0, -0.25), Vector3(0.25, 5.0, -0.25), Vector3(0.75, 5.0, -0.25), Vector3(-0.75, 5.0, 0.25), Vector3(-0.25, 5.0, 0.25), Vector3(0.25, 5.0, 0.25), Vector3(0.75, 5.0, 0.25), Vector3(-0.75, 5.0, 0.75), Vector3(-0.25, 5.0, 0.75), Vector3(0.25, 5.0, 0.75), Vector3(0.75, 5.0, 0.75)]
+    persist prev = [Vector3(-0.75, 5.0, -0.75), Vector3(-0.25, 5.0, -0.75), Vector3(0.25, 5.0, -0.75), Vector3(0.75, 5.0, -0.75), Vector3(-0.75, 5.0, -0.25), Vector3(-0.25, 5.0, -0.25), Vector3(0.25, 5.0, -0.25), Vector3(0.75, 5.0, -0.25), Vector3(-0.75, 5.0, 0.25), Vector3(-0.25, 5.0, 0.25), Vector3(0.25, 5.0, 0.25), Vector3(0.75, 5.0, 0.25), Vector3(-0.75, 5.0, 0.75), Vector3(-0.25, 5.0, 0.75), Vector3(0.25, 5.0, 0.75), Vector3(0.75, 5.0, 0.75)]
+    var edge_a = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11]
+    var edge_b = [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 4, 8, 12, 5, 9, 13, 6, 10, 14, 7, 11, 15]
+    var center = Vector3(0, 2.2, 0)
+
+    steps += 1
+
+    # 2. Verlet 积分（未钉住的 12 个点 i=4..15）
+    for i in range(4, 16):
+        var next = pos[i] * 2 - prev[i] + Vector3(0, 0 - 9.8 * dt * dt, 0)
+        prev[i] = pos[i]
+        pos[i] = next
+
+    # 3. 结构约束松弛 4 轮
+    for rd in range(4):
+        for k in range(24):
+            var ea = edge_a[k]
+            var eb = edge_b[k]
+            var delta = pos[eb] - pos[ea]
+            var l = length(delta)
+            var diff = (l - 0.5) / l
+            if ea >= 4 and eb >= 4:
+                pos[ea] = pos[ea] + delta * diff * 0.5
+                pos[eb] = pos[eb] - delta * diff * 0.5
+            elif ea < 4 and eb >= 4:
+                pos[eb] = pos[eb] - delta * diff * 0.5
+            elif eb < 4 and ea >= 4:
+                pos[ea] = pos[ea] + delta * diff * 0.5
+
+    # 4. 球碰撞 + 切向摩擦耗散
+    for i in range(16):
+        if distance(pos[i], center) < 1.3:
+            var n = normalize(pos[i] - center)
+            pos[i] = center + n * 1.3
+            prev[i] = prev[i] + (pos[i] - prev[i]) * 0.3
+
+    # 5. 地面钳制
+    for i in range(16):
+        if pos[i].y < 0.1:
+            pos[i].y = 0.1
+
+    # 6. 写回实体（显式 pN 实体名，整体 Vector3）
+    p0.position = pos[0]
+    p1.position = pos[1]
+    p2.position = pos[2]
+    p3.position = pos[3]
+    p4.position = pos[4]
+    p5.position = pos[5]
+    p6.position = pos[6]
+    p7.position = pos[7]
+    p8.position = pos[8]
+    p9.position = pos[9]
+    p10.position = pos[10]
+    p11.position = pos[11]
+    p12.position = pos[12]
+    p13.position = pos[13]
+    p14.position = pos[14]
+    p15.position = pos[15]
+
+    # 7. 暴露评分 vars
+    var cloth_energy = 0
+    for i in range(4, 16):
+        cloth_energy += length(pos[i] - prev[i])
+    var lowest_y = 5.0
+    for i in range(16):
+        if pos[i].y < lowest_y:
+            lowest_y = pos[i].y
+    var max_stretch = 0
+    for k in range(24):
+        var sa = edge_a[k]
+        var sb = edge_b[k]
+        var sl = length(pos[sb] - pos[sa])
+        if sl > max_stretch:
+            max_stretch = sl
+    var pinned_y = pos[0].y

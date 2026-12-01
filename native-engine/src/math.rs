@@ -134,6 +134,18 @@ impl Mat4 {
         ]}
     }
 
+    /// 绕 Z 轴旋转（弧度）：与 rotate_x / rotate_y 同列主序约定。
+    /// 之前基础几何体只应用 X/Y，拱券、斜梁、路标这类 XY 平面构图无法表达。
+    pub fn rotate_z(angle: f32) -> Self {
+        let c = angle.cos(); let s = angle.sin();
+        Self { cols: [
+            [c, s, 0.0, 0.0],
+            [-s, c, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]}
+    }
+
     pub fn multiply(self, rhs: &Self) -> Self {
         let mut out = Self::identity();
         for c in 0..4 {
@@ -190,5 +202,44 @@ impl Mat4 {
             }
         }
         out
+    }
+}
+
+/// 视锥（Gribb-Hartmann 从 viewProj 提取 6 个平面），用于 CPU 侧实体剔除。
+/// 平面存 (nx, ny, nz, d)，点在内侧当 dot(n,p)+d >= 0。
+#[derive(Copy, Clone, Debug)]
+pub struct Frustum {
+    pub planes: [[f32; 4]; 6],
+}
+
+impl Frustum {
+    /// 从列主序 viewProj 提取；WebGPU 深度范围 [0,1]，故近平面用 row3+row2。
+    pub fn from_view_proj(m: &Mat4) -> Self {
+        let row = |r: usize| -> [f32; 4] {
+            [m.cols[0][r], m.cols[1][r], m.cols[2][r], m.cols[3][r]]
+        };
+        let r0 = row(0); let r1 = row(1); let r2 = row(2); let r3 = row(3);
+        let add = |a: [f32; 4], b: [f32; 4]| -> [f32; 4] {
+            [a[0]+b[0], a[1]+b[1], a[2]+b[2], a[3]+b[3]]
+        };
+        let sub = |a: [f32; 4], b: [f32; 4]| -> [f32; 4] {
+            [a[0]-b[0], a[1]-b[1], a[2]-b[2], a[3]-b[3]]
+        };
+        Self { planes: [
+            add(r3, r0), sub(r3, r0), // left, right
+            add(r3, r1), sub(r3, r1), // bottom, top
+            add(r3, r2), r2,          // near (WebGPU [0,1]), far
+        ]}
+    }
+
+    /// AABB 与视锥相交测试（中心+半尺寸）。任一平面完全在外则剔除。
+    pub fn intersects_aabb(&self, center: [f32; 3], half: [f32; 3]) -> bool {
+        for &p in &self.planes {
+            let nx = p[0].abs(); let ny = p[1].abs(); let nz = p[2].abs();
+            let d = p[0]*center[0] + p[1]*center[1] + p[2]*center[2] + p[3];
+            let radius = nx*half[0] + ny*half[1] + nz*half[2];
+            if d + radius < 0.0 { return false; }
+        }
+        true
     }
 }

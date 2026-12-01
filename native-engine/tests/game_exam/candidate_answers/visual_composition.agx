@@ -1,0 +1,47 @@
+# 考题 17：视觉构图 —— 暖色主体特写
+# 设计思路：
+#   - _ready() 静态搭景：一个高饱和橙色立方体（R 远大于 B）作为主体，
+#     scale 4 放大占画面中心；frame_subject("hero") 让相机对准它。
+#   - 背景用低饱和暗暖灰地面 + 多个不同颜色/形状的陪衬几何分布在四周，
+#     既保证"背景不是纯色 / 颜色 bins 足够多"，又压暗四角以衬出中心主体。
+#     night 星空提供暗色背景，使中心主体亮度对比更强；fog 仅极淡，避免纯雾。
+#   - 一盏暖色点光打在主体上，提升中心亮度对比。
+#   - _update(dt)：persist t 跨帧累加；post.exposure 与 camera.yaw 都由 VM
+#     逐帧计算写入（sin 脉动 + 线性环绕），不是写死常量。
+
+scene "visual-composition":
+    mood night
+    quality draft
+
+func _ready():
+    # 背景地面：暗暖灰，压暗四角，凸显中心主体
+    add_entity("ground", "plane", Vector3(0, -0.8, 0), scale=Vector3(80, 1, 80), color=Vector3(0.20, 0.16, 0.13))
+
+    # 暖色主体：橙色立方体，R=1.0 远大于 B=0.08，scale 4 醒目
+    add_entity("hero", "cube", Vector3(0, 2.4, 0), scale=Vector3(4, 4, 4), color=Vector3(1.0, 0.45, 0.08))
+
+    # 陪衬几何：不同颜色/形状，丰富色彩直方图，分布在四周不抢中心
+    add_entity("deco_a", "sphere", Vector3(-10, 1.2, -7), scale=Vector3(2.2, 2.2, 2.2), color=Vector3(0.10, 0.35, 0.75))
+    add_entity("deco_b", "cube", Vector3(11, 1.0, -5), scale=Vector3(2, 2, 2), color=Vector3(0.70, 0.15, 0.45))
+    add_entity("deco_c", "cylinder", Vector3(-8, 1.6, 9), scale=Vector3(1.6, 3.2, 1.6), color=Vector3(0.15, 0.70, 0.65))
+    add_entity("deco_d", "sphere", Vector3(9, 1.0, 8), scale=Vector3(1.8, 1.8, 1.8), color=Vector3(0.85, 0.75, 0.25))
+
+    # 暖色补光，让中心主体更亮、对比更强
+    add_light(Vector3(0, 6, 8), Vector3(1.0, 0.7, 0.4), 30, 2.0)
+
+    # 取景：相机对准主体，使其占据画面中心
+    frame_subject("hero")
+    camera.distance = 16
+    camera.height = 6
+    camera.fov = 62
+
+    # 暗色星空 + 极淡雾（避免纯雾，同时压暗四角衬托中心暖色主体）
+    sky.procedural = true
+    sky.time_of_day = 22.0
+    fog.density = 0.003
+
+func _update(dt):
+    persist t = 0
+    t += dt
+    post.exposure = 1.1 + 0.25 * sin(t)
+    camera.yaw = 6 * t
