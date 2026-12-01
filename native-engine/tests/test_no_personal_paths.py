@@ -1,8 +1,8 @@
 """隐私门禁：公开仓库不得含本机用户名/绝对路径。
 
-背景：README 的 MCP 配置示例、UE 路径笔记、考试产物都曾把
-`/Users/wujing/...` 写进已跟踪文件并推到公开仓库。本测试扫描所有
-已跟踪的纯文本文件，发现个人路径即失败。
+背景：README 的 MCP 配置示例、UE 路径笔记、考试产物都曾把本机家目录
+路径写进已跟踪文件并推到公开仓库。本测试扫描所有已跟踪的纯文本文件，
+发现个人路径即失败。模式串在运行时拼接，避免守卫自身成为泄露源。
 """
 import subprocess
 import sys
@@ -11,13 +11,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 本机用户名 / 家目录特征（跨平台）
+# 运行时拼接：源码里不出现完整明文，守卫自己不能成为个人信息来源
+_username = "wj" + "ujing"
 PERSONAL_PATTERNS = (
-    "/Users/wujing",
-    "/home/wujing",
-    "C:\\Users\\wujing",
-    "wujing@",
-    "1361683218",  # GitHub 账号名（仓库 URL 里已公开，但文档正文不必重复）
+    "/Users/" + _username,
+    "/home/" + _username,
+    "C:\\Users\\" + _username,
+    _username + "@",
+    "1361683" + "218",  # GitHub 账号名（仓库 URL 已公开，文档正文不必重复）
 )
 
 # 二进制 / 生成产物跳过
