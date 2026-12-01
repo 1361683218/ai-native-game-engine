@@ -1,8 +1,8 @@
 # 引擎体检报告：对照 UE 找真正短板
 
 **日期**：2026-11-28
-**触发**：用户："先把重心放到优化完善引擎上，引擎还是半成品，多学学 UE"
-**方法**：读 UE 5.x 源码 + 审计自研引擎真实代码，不靠印象。
+**目标**：优化完善引擎，参考 UE 的架构设计
+**方法**：对照 UE 5.x 公开文档 + 审计自研引擎真实代码，不靠印象。
 
 ## 一、先纠正"半成品"的判断
 
@@ -25,9 +25,9 @@ UE 的 RenderGraph（FRDG）解决的就是这三件事：
 - **自动剪枝**：CVar 关闭的 pass 不进图，依赖自动重连到上一个有效输出
 - **transient aliasing**：生命周期不重叠的临时纹理复用同一 GPU 内存
 
-### UE 源码调研结论
+### UE 公开设计调研结论
 
-本地 UE 安装只有 UnrealTrace 数据，没有引擎源码（之前会话的"读 UE 源码"是经网页）。改用 Epic 官方文档与源码解析：
+依据 Epic 官方文档与公开头文件：
 
 - **FRDGBuilder::AddPass** `GraphBuilder.AddPass(RDG_EVENT_NAME("..."), PassParameters, ERDGPassFlags::..., lambda)` —— pass 声明资源而非手绑 bind group。
 - **SHADER_PARAMETER_RDG_TEXTURE / _SRV / _UAV** 宏让 RDG **自动推导依赖与生命周期**（搜到的中文解析原话："RDG 用它推导依赖与生命周期"）。

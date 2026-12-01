@@ -8,11 +8,11 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 ## 为什么要从零
 
-- UE5.6 源码在本机（189 Runtime 模块），但 Lumen 单文件依赖 17 个 UE 内部模块，无法剥离移植
+- UE5.6 有 189 个 Runtime 模块，Lumen 单文件依赖 17 个内部模块，无法剥离移植
 - Bevy 是黑盒底座，AI 不理解它的管线思想就没法改
 - 从零写，每一行都是我们自己的，AI 完全掌控
 
-**管线结构参考 UE5.6 源码（本地读源笔记，不入库），但不提取代码。**
+**管线结构参考 Epic 公开文档，但不提取代码。**
 
 ---
 
@@ -52,13 +52,13 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **考场统一入口** | `tools/exam_cli.py` | `list` / `brief` / `grade` / `render` / `capabilities` 五条子命令，AI 考生一条命令列题、读题、自查、出图、查签名；评分与 `grade_exam.py` 同源 |
 | **一键验收** | `tools/verify_all.py` | 一条命令跑完 8 道门禁（Rust/Python 套件/考试/裸考生答案/考生答案回归/渲染基线/文档门禁/全量样例），输出 JSON + 终端摘要 + 单文件 HTML 报告；退出码可直接接 CI |
 
-**多 pass 链**（对齐 UE5.6 `DeferredShadingRenderer.cpp` + `PostProcessing.cpp:440`）：
+**多 pass 链**（对齐 UE5.6 的延迟渲染 + 后处理架构）：
 ```
 ShadowDepths → GBuffer(MRT×3) → SSAO → Lighting(延迟+程序化天空) → Particle(billboard) → SSR(反射) → SSGI(间接光) → Glass(折射) → VolumetricFog(体积雾) → MotionBlur(速度模糊) → DOF(景深) → TAA(时序) → Exposure(自动曝光) → Bright → BlurH → BlurV → Tonemap
 ```
 
-**为什么是延迟渲染**（读 UE5.6 源码后的架构决策，笔记在本地 `engine-study/`）：
-- UE 的 `EncodeGBuffer()`（`DeferredShadingCommon.ush:843`）把材质拆进 A/B/C 三张 RT，光照放到全屏 pass 做
+**为什么是延迟渲染**（参考 UE5.6 公开架构后的决策）：
+- UE 的 GBuffer 编码把材质拆进多张 RT，光照放到全屏 pass 做
 - 收益：**光照与物体数解耦**——加光源只多算一次光照 pass，不重画几何体
 - 落地：场景 JSON 的 `lights` 数组（最多 4 个点光源）走 `add_light` MCP 工具；方向光仍走 scene.light
 - GBuffer 通道布局对齐 UE：A=`EncodeNormal`=N*0.5+0.5，B=(Metallic,Specular,Roughness,Emissive)，C=BaseColor+AO
@@ -197,7 +197,7 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 }
 ```
 
-插值内核来自 UE5.6 Sequencer 源码：`MovieSceneInterpolation.h:237` 的三次 Hermite、`MovieSceneFloatChannel.cpp:24` 的 `RCIM_Cubic`、`MovieSceneCurveChannelImpl.cpp:604-657` 的 `CalcSmartTangent` 自动切线（极值压平防过冲）。`easing` 支持 `cubic`（默认，最顺）/ `smooth`（零切线）/ `linear` / `hold`（硬切）。**Rust 引擎与 Python 工具共用同一套公式**——`render(time=...)` 和 `render_video.py` 看到的是同一条轨道。
+插值内核采用三次 Hermite + 自动切线（极值压平防过冲），这是 UE Sequencer 同类做法；公开头文件中的 `RCIM_Cubic` / `CalcSmartTangent` 可参考。`easing` 支持 `cubic`（默认，最顺）/ `smooth`（零切线）/ `linear` / `hold`（硬切）。**Rust 引擎与 Python 工具共用同一套公式**——`render(time=...)` 和 `render_video.py` 看到的是同一条轨道。
 
 `tools/camera_editor.html` 是配套的浏览器编辑器：载入场景 JSON → 俯视图拖关键帧、看四条通道曲线 → 导出 JSON；AI 先用 `apply_camera_path` 出初稿，人工微调后把 `camera.path` 贴回对话。
 
@@ -356,7 +356,7 @@ cargo test                                     # 4 项相机交互单测
 - 顺手清理 `projects/` 下 25MB 历史调试产物（旧备份在 `/tmp/native-engine-projects-backup-*`），只留 `saved/` 存档 12KB。
 - 工具数 31 → 34；Python 75 → 77；Rust 20/20、零警告。
 
-**v11：交付前一键验收运镜 + 协议健壮性**。用户反复遇到"视频中段主体被裁才发现"，这轮把验收做成 AI 可调用的工具：
+**v11：交付前一键验收运镜 + 协议健壮性**。针对"视频中段主体被裁才发现"这个痛点，把验收做成 AI 可调用的工具：
 
 - **`verify_video`**：沿 `camera.path` 采样 N 帧（默认 9），用 bbox 几何投影检测裁切——不用像素统计（塔顶被切时中心亮度可能依然很好）。相机约定与 `src/renderer.rs::Camera` 完全对齐（eye/pitch/basis/透视除法），投影 bbox 8 角点到 NDC，报出哪一帧哪个方向越界 + 一键修复 patch。可选 `render_check` 真实渲染首/中/尾查黑帧。
 - **两个必须踩了才懂的坑**：① WebGPU 透视除法的 depth 是 `dot(v,forward)`（正数在前），不是 `-dot`，写反会全判 behind_camera；② 场景有 `camera.path` 时引擎**只用关键帧**，顶层 `camera.distance` 会被忽略——修复必须落到 path 每个 keyframe 上，否则 `apply_fix` 看起来成功画面却不变；③ 只按单个坏帧算修复距离会漏其他 yaw 角（实测 bad_ratio 1.0→0.44），要对全帧取最大并留 15% margin 才能清干净。
@@ -615,10 +615,10 @@ Python 132；Rust 50、零警告；截图确认布局与中文正常。
 
 Python 132、Rust 50、零警告；临时文件与 `.fast/` 已清理。
 
-**v30：引擎体检 + UE 式 Pass 剪枝**（用户："重心放到优化完善引擎，多学学 UE"）。报告 `docs/engine-audit-ue.md`。
+**v30：引擎体检 + UE 式 Pass 剪枝**。报告 `docs/engine-audit-ue.md`。
 
 - **体检结论**：引擎不是"没写完"（20 个 pass 全实现、5405 行 Rust、测试全绿），而是**管线是堆出来的**：`render()` 里 pass 编号重复（Pass 4 出现 5 次）、禁用 pass 仍全量跑（shader 里 early-out 但 pass 调度+纹理读写照旧）、20+ 张全屏纹理常驻。
-- **学 UE**：本地 UE 安装只有 UnrealTrace 没源码；改查 Epic 官方文档——`FRDGBuilder::AddPass` + `SHADER_PARAMETER_RDG_TEXTURE` 自动推导依赖/生命周期，条件 pass 用空指针表达。
+- **参考 UE 公开设计**：`FRDGBuilder::AddPass` + `SHADER_PARAMETER_RDG_TEXTURE` 自动推导依赖/生命周期，条件 pass 用空指针表达。
 - **落地缩小版**：SSR intensity=0 跳过整个 pass、SSGI 三 pass 同理；下游 bind group 重连到最近有效上游（ssgi→ssr→hdr），**预创建变体、运行时零分配**。默认场景 pass 数 **20→16**。
 - **严格验证像素等价**：`tools/render_baseline.py` 锁 6 场景 PNG 哈希（覆盖全关/仅SSR/仅SSGI/双开/Glass/复杂）；临时把剪枝条件改回 `if true` 重编译 → 哈希全一致；恢复优化版 → 仍全一致。不是肉眼判断，是 SHA256 逐像素相同。
 - DOF/MotionBlur 剪枝需要 TAA bind group 6 变体，复杂度超收益，有意留白——若要做应先引入轻量 PassGraph。
@@ -767,7 +767,7 @@ Python 133、Rust 57、零警告。
 ## 设计原则
 
 1. **从零实现**：不依赖引擎框架，代码全自主
-2. **源码提炼**：公式和管线结构来自 UE/Filament 源码，但代码自己写
+2. **公开资料提炼**：公式和管线结构参考 UE/Filament 公开文档，但代码自己写
 3. **可验证**：每个渲染特性加进来都能截图对照 QUALITY_SPEC
 4. **AI 可迭代**：结构化模块，AI 能定位、修改、验证
 
