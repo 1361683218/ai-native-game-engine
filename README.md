@@ -30,30 +30,19 @@
 
 `native-engine/` 是 Rust + wgpu 从零实现的 3D 引擎底座——16 pass 渲染管线（参考 UE5.6 结构，不提取代码）、自研 glTF 2.0 解析器（含骨骼动画）、Cook-Torrance BRDF、ACES、程序化天空、粒子、SSR/SSGI/玻璃折射、TAA、自动曝光。另有 AGX 声明式语言 + VM，让 AI 不写 Rust 就能搭场景、运镜、驱动逐帧逻辑。
 
-**诚实状态**：技术底子扎实，但画面质感离 UE 差得远——CC0 资产偏摆件级，无草地/水面；硬件 RT 已接入主管线（真实 ray query），但当前是二值阴影、动画 mesh 不进加速结构。这些边界都写在 `native-engine/README.md` 的「诚实状态」里，不假装达标。
+**诚实状态**：技术底子扎实，但离 UE 的画面质感还有明显距离——有 Sponza 这类真实建筑资产，但缺草地/水面等自然场景；硬件 RT 已接入主管线（真实 ray query），但当前是二值阴影、动画 mesh 不进加速结构。完整边界写在 [`native-engine/README.md`](native-engine/README.md) 的「诚实状态」，不假装达标。
 
-## 仓库导航
-
-按时间线保留了几代技术路线，主线是 `native-engine/`，其余是历史：
-
-| 目录 | 定位 | 状态 |
-|---|---|---|
-| [`native-engine/`](native-engine/) | **当前主线**：引擎 + AGX 语言 + MCP 工具层 + 20 题验收体系 | 持续推进 |
-| `engine-study/`（仅本地） | UE 5.6 / Filament / Bevy 源码笔记，管线与公式依据 | 不入库 |
-| [`archive/ai-engine/`](archive/ai-engine/) | 第一代 Python 逻辑内核，验证"生成→运行→验证→反馈"闭环 | 已归档 |
-| [`archive/ai-engine-rs/`](archive/ai-engine-rs/) | 第一代 Rust 内核，与 Python 版做状态哈希跨语言一致性验证 | 已归档 |
-| [`archive/web-engine/`](archive/web-engine/) | 第二代 Web 3D 引擎，AI 通过工具搭网页游戏 | 已归档 |
+引擎拆成 13 个独立 crate，依赖单向无环，每个可单独检查编译。架构地图见 [`docs/architecture.md`](native-engine/docs/architecture.md)。
 
 ## 快速开始
 
 ```bash
 cd native-engine
-cargo build --release
-cargo run --release -- output/render.png scenes/demo.json 1.5   # 离屏渲染
-cargo run --release -- --window scenes/demo.json                # 原生窗口
-python3 tools/verify_all.py --html                               # 8 道门禁 + HTML 验收报告
+cargo test --workspace                 # 单测（无需资产即可跑）
+python3 tools/ci_check.py              # CI 门禁子集（无需资产）
+python3 tools/verify_all.py --html     # 本地全量 8 道门禁（需资产 + release 二进制）
 ```
 
-验收体系的完整入口见 [`tests/game_exam/REPORT.md`](native-engine/tests/game_exam/REPORT.md)，引擎细节见 [`native-engine/README.md`](native-engine/README.md)。
+要实际出图（`cargo run --release -- output/render.png scenes/...`）需自备 CC0 素材放到 `assets/models/`——模型贴图不在公开仓库里。
 
-> 仓库只放代码与文档，不含模型贴图（`assets/` 本地保留）。要实际运行渲染，需自备对应 CC0 素材。
+引擎细节见 [`native-engine/README.md`](native-engine/README.md)。
