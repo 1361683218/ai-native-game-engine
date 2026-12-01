@@ -3,11 +3,11 @@
 //! pass 链：ShadowDepths → Sky → BasePass(HDR) → Bloom → Tonemap。
 
 use ktx2_rw::{Ktx2Texture, TranscodeFormat};
-use crate::geometry::{cone, cube, cylinder, plane, sphere, torus, Vertex};
-use crate::gltf;
-use crate::math::{Frustum, Mat4, Vec3};
-use crate::particles::{simulate, ParticleGpu, MAX_PARTICLES};
-use crate::scene::Scene;
+use engine_geometry::{cone, cube, cylinder, plane, sphere, torus, Vertex};
+
+use engine_math::{Frustum, Mat4, Vec3};
+use engine_particles::{simulate, ParticleGpu, MAX_PARTICLES};
+use engine_scene::Scene;
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
@@ -248,10 +248,10 @@ struct GpuInstance {
 /// 每个 submesh 的节点变换烘进顶点，索引整体偏移；材质相同才能共享一次 draw call。
 /// 收益：FortModule 45 submesh / 3 材质 → 3 次 draw call（15×）。
 fn merge_submesh_parts(
-    parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>, Option<AnimState>)>,
-) -> Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>, Option<AnimState>)> {
+    parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<engine_gltf::ModelMaterial>, Option<AnimState>)>,
+) -> Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<engine_gltf::ModelMaterial>, Option<AnimState>)> {
     // 材质身份：纹理 uri/内嵌字节 hash + 材质因子。动画 mesh 不合并（AnimState.sub_index 会失效）。
-    fn material_key(m: &Option<gltf::ModelMaterial>) -> String {
+    fn material_key(m: &Option<engine_gltf::ModelMaterial>) -> String {
         match m {
             None => "none".to_string(),
             Some(mat) => {
@@ -359,7 +359,7 @@ struct RenderParams {
 const GPU_BUCKETS: usize = 32; // 按几何内容 hash 分桶的最大数量（不同参数几何各占一桶）
 const GPU_BUCKET_CAP: u32 = 4096; // 每桶最多实例数
 
-fn make_post_uniforms(scene: &crate::scene::Scene, w: u32, h: u32) -> PostUniforms {
+fn make_post_uniforms(scene: &engine_scene::Scene, w: u32, h: u32) -> PostUniforms {
     PostUniforms {
         params: [scene.bloom_threshold, scene.bloom_intensity, scene.exposure, scene.tone_mapper as f32],
         // LUT 未指定时强制 intensity=0（dummy LUT 是纯白，采样会把画面刷白）
@@ -393,7 +393,7 @@ struct Mesh {
 }
 
 struct AnimState {
-    model: crate::gltf::Model,
+    model: engine_gltf::Model,
     sub_index: usize,
     anim_index: usize,
     duration: f32,
@@ -528,7 +528,7 @@ fn create_gpu_skin(
 ) -> Option<GpuSkin> {
     let sub = anim.model.submeshes.get(anim.sub_index)?;
     if sub.skin.is_none() || sub.vertices.is_empty() { return None; }
-    let joint_mats = crate::gltf::joint_matrices(&anim.model, sub, anim.anim_index, 0.0).ok()?;
+    let joint_mats = engine_gltf::joint_matrices(&anim.model, sub, anim.anim_index, 0.0).ok()?;
     let joint_count = joint_mats.len().max(1) as u32;
     let vertex_count = sub.vertices.len() as u32;
 
@@ -926,7 +926,7 @@ pub struct Renderer {
     linear_sampler: wgpu::Sampler,
     meshes: Vec<Mesh>,
     // v4.0 硬件光追（ray query）：静态场景 BLAS/TLAS。feature 不支持或构建失败时为 None。
-    ray_scene: Option<crate::raytracing::RayScene>,
+    ray_scene: Option<engine_raytracing::RayScene>,
     rt_shadow_uniform: wgpu::Buffer,
     // v4.5 贴花
     decal_buffer: wgpu::Buffer,
@@ -1013,13 +1013,13 @@ pub struct Renderer {
     exposure_dt: f32,  // 帧时间（自适应速度用）；窗口=真实间隔，离屏=固定值
     hdr_format: wgpu::TextureFormat,
     ldr_format: wgpu::TextureFormat,
-    profiler: Option<crate::profiler::GpuProfiler>,
+    profiler: Option<engine_profiler::GpuProfiler>,
 }
 
 /// 实体世界矩阵 = T * nodeTransform * R * S。
 /// 关键：缩放必须在旋转**之前**作用于顶点（矩阵里 S 右乘）。旧版写成 T*S*R，
 /// 非均匀缩放的斜梁会先被旋转再按世界轴拉伸，结果被拉成竖直尖刺。
-pub(crate) fn entity_model_matrix(e: &crate::scene::Entity, node: &Mat4, time: f32) -> Mat4 {
+pub(crate) fn entity_model_matrix(e: &engine_scene::Entity, node: &Mat4, time: f32) -> Mat4 {
     let mut m = Mat4::identity();
     m.cols[3] = [e.position[0], e.position[1], e.position[2], 1.0];
     m = m.multiply(node);
@@ -1074,7 +1074,7 @@ fn halton(index: u32, base: u32) -> f32 {
 
 impl Renderer {
     pub async fn new(device: wgpu::Device, queue: wgpu::Queue, scene: Scene, width: u32, height: u32,
-                     final_format: wgpu::TextureFormat, caps: &crate::capabilities::GpuCapabilities) -> Self {
+                     final_format: wgpu::TextureFormat, caps: &engine_capabilities::GpuCapabilities) -> Self {
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
         let ldr_format = final_format;
         let taa_enabled = scene.taa_enabled; // 离屏=Rgba8Unorm, 窗口=surface 实际格式
@@ -1865,14 +1865,14 @@ impl Renderer {
         // Clustered Lighting 资源：光源 storage buffer + 3D 簇索引纹理
         let gpu_light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Clustered Lights"),
-            size: (crate::clusters::MAX_LIGHTS as u64) * 32,
+            size: (engine_clusters::MAX_LIGHTS as u64) * 32,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let cluster_tex_w = crate::clusters::CLUSTER_X * crate::clusters::MAX_PER_CLUSTER;
+        let cluster_tex_w = engine_clusters::CLUSTER_X * engine_clusters::MAX_PER_CLUSTER;
         let cluster_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Cluster Light Table"),
-            size: wgpu::Extent3d { width: cluster_tex_w, height: crate::clusters::CLUSTER_Y, depth_or_array_layers: crate::clusters::CLUSTER_Z },
+            size: wgpu::Extent3d { width: cluster_tex_w, height: engine_clusters::CLUSTER_Y, depth_or_array_layers: engine_clusters::CLUSTER_Z },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D3,
             format: wgpu::TextureFormat::R32Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -1880,15 +1880,15 @@ impl Renderer {
         });
         // 初始化簇表全 0（计数=0）
         {
-            let zero = vec![0u32; (cluster_tex_w * crate::clusters::CLUSTER_Y * crate::clusters::CLUSTER_Z) as usize];
+            let zero = vec![0u32; (cluster_tex_w * engine_clusters::CLUSTER_Y * engine_clusters::CLUSTER_Z) as usize];
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &cluster_texture, mip_level: 0,
                     origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 bytemuck::cast_slice(&zero),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(cluster_tex_w * 4),
-                    rows_per_image: Some(crate::clusters::CLUSTER_Y) },
-                wgpu::Extent3d { width: cluster_tex_w, height: crate::clusters::CLUSTER_Y,
-                    depth_or_array_layers: crate::clusters::CLUSTER_Z },
+                    rows_per_image: Some(engine_clusters::CLUSTER_Y) },
+                wgpu::Extent3d { width: cluster_tex_w, height: engine_clusters::CLUSTER_Y,
+                    depth_or_array_layers: engine_clusters::CLUSTER_Z },
             );
         }
 
@@ -2472,9 +2472,9 @@ impl Renderer {
         // 每个 mesh 独占 uniform slot，绘制时按 mesh 索引取 slot。
         let meshes: Vec<Mesh> = scene.entities.iter().enumerate().flat_map(|(entity_index, e)| {
             // 每个 part = (顶点, 索引, 节点变换, glTF 材质因子, 动画状态)
-            let parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<gltf::ModelMaterial>, Option<AnimState>)> =
+            let parts: Vec<(Vec<Vertex>, Vec<u32>, Mat4, [f32; 4], f32, f32, Option<engine_gltf::ModelMaterial>, Option<AnimState>)> =
                 if let Some(model_path) = &e.model {
-                    match gltf::load_model(Path::new(model_path)) {
+                    match engine_gltf::load_model(Path::new(model_path)) {
                         Ok(m) => {
                             let total: usize = m.submeshes.iter().map(|s| s.indices.len() / 3).sum();
                             let verts: usize = m.submeshes.iter().map(|s| s.vertices.len()).sum();
@@ -2658,7 +2658,7 @@ impl Renderer {
 
         // v4.0 RT：构建静态场景加速结构。失败只禁用 RT，不影响传统渲染链。
         let ray_scene = if rt_supported && !rt_geoms.is_empty() {
-            match crate::raytracing::RayScene::build(&device, &queue, &rt_geoms) {
+            match engine_raytracing::RayScene::build(&device, &queue, &rt_geoms) {
                 Ok(rs) => Some(rs),
                 Err(e) => { eprintln!("RT 加速结构构建失败，回退传统阴影: {}", e); None }
             }
@@ -3064,7 +3064,7 @@ impl Renderer {
             ],
         });
 
-        let profiler = crate::profiler::GpuProfiler::new(&device, &queue);
+        let profiler = engine_profiler::GpuProfiler::new(&device, &queue);
         // HZB 全 mip 链 view：cull shader 用它读上一帧金字塔做遮挡剔除
         let hzb_full_view = hzb_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let gpu_cull_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -3360,7 +3360,7 @@ impl Renderer {
                 let mats = {
                     let a = mesh.anim.as_ref().unwrap();
                     a.model.submeshes.get(si)
-                        .and_then(|sub| crate::gltf::joint_matrices(&a.model, sub, ai, t).ok())
+                        .and_then(|sub| engine_gltf::joint_matrices(&a.model, sub, ai, t).ok())
                 };
                 if let Some(mats) = mats {
                     let flat: Vec<f32> = mats.iter().flat_map(|m| m.cols.iter().flatten().copied()).collect();
@@ -3372,7 +3372,7 @@ impl Renderer {
                 let vertices = {
                     let a = mesh.anim.as_ref().unwrap();
                     a.model.submeshes.get(si)
-                        .and_then(|sub| crate::gltf::skin_vertices(&a.model, sub, ai, t).ok())
+                        .and_then(|sub| engine_gltf::skin_vertices(&a.model, sub, ai, t).ok())
                 };
                 if let Some(v) = vertices {
                     self.queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(&v));
@@ -3554,23 +3554,23 @@ impl Renderer {
         }
 
         // Clustered Lighting：按光源球投影范围填充 3D 簇索引表 + 写光源 storage buffer
-        let light_inputs: Vec<crate::clusters::LightInput> = self.scene.point_lights.iter().map(|pl| crate::clusters::LightInput {
+        let light_inputs: Vec<engine_clusters::LightInput> = self.scene.point_lights.iter().map(|pl| engine_clusters::LightInput {
             position: pl.position, radius: pl.radius, color: pl.color, intensity: pl.intensity,
         }).collect();
-        let light_count = light_inputs.len().min(crate::clusters::MAX_LIGHTS as usize);
-        let (gpu_lights, cluster_table) = crate::clusters::build_clusters(
+        let light_count = light_inputs.len().min(engine_clusters::MAX_LIGHTS as usize);
+        let (gpu_lights, cluster_table) = engine_clusters::build_clusters(
             &light_inputs, &self.cull_camera_vp, self.targets.width, self.targets.height);
         if light_count > 0 {
             self.queue.write_buffer(&self.gpu_light_buffer, 0, bytemuck::cast_slice(&gpu_lights));
-            let tex_w = crate::clusters::CLUSTER_X * crate::clusters::MAX_PER_CLUSTER;
+            let tex_w = engine_clusters::CLUSTER_X * engine_clusters::MAX_PER_CLUSTER;
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &self.cluster_texture, mip_level: 0,
                     origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 bytemuck::cast_slice(&cluster_table),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tex_w * 4),
-                    rows_per_image: Some(crate::clusters::CLUSTER_Y) },
-                wgpu::Extent3d { width: tex_w, height: crate::clusters::CLUSTER_Y,
-                    depth_or_array_layers: crate::clusters::CLUSTER_Z },
+                    rows_per_image: Some(engine_clusters::CLUSTER_Y) },
+                wgpu::Extent3d { width: tex_w, height: engine_clusters::CLUSTER_Y,
+                    depth_or_array_layers: engine_clusters::CLUSTER_Z },
             );
         }
 
@@ -4462,7 +4462,7 @@ mod tests {
     fn entity_matrix_scales_before_rotating() {
         // 一根沿 Y 拉长 10 倍、绕 X 转 90° 的斜梁：正确结果应该指向 +Z 且长度仍是 10。
         // 旧版 T*S*R 会把旋转后的梁再按世界轴缩放，长度错成 0.2（拉成竖直尖刺）。
-        let mut e = crate::scene::Scene::load(std::path::Path::new("scenes/demo.json"))
+        let mut e = engine_scene::Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json"))
             .unwrap().entities[0].clone();
         e.shape = "cube".into();
         e.position = [0.0, 0.0, 0.0];
@@ -4517,7 +4517,7 @@ mod tests {
 
     #[test]
     fn reset_restores_scene_defaults() {
-        let scene = crate::scene::Scene {
+        let scene = engine_scene::Scene {
             name: "test".into(),
             camera_distance: 20.0, camera_height: 8.0, camera_target_y: 3.0, camera_yaw: 0.0,
             camera_path: vec![], camera_path_duration: 3.0, camera_path_loop: false,
@@ -4539,7 +4539,7 @@ mod tests {
             ssr_thickness: 0.3, ssr_max_distance: 30.0,
             ssgi_intensity: 0.0, ssgi_distance: 14.0, ssgi_step: 0.35, ssgi_thickness: 0.55, ssgi_denoise: 2,
             glass_ior: 1.45, glass_dispersion: 0.06, glass_blur: 3.0, glass_thickness: 0.55,
-            sky: crate::scene::SkyConfig {
+            sky: engine_scene::SkyConfig {
                 procedural: false, time_of_day: 12.0, cycle_speed: 0.0,
                 cloud_cover: 0.35, cloud_speed: 0.4, star_intensity: 1.0, turbidity: 1.0,
             },

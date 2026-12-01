@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     // --capabilities：输出引擎真实能力清单（AI 自查，单一数据源）
     if args.iter().any(|a| a == "--capabilities") {
-        let caps = native_engine::agx::capabilities();
+        let caps = engine_agx::capabilities();
         println!("{}", serde_json::to_string_pretty(&caps).unwrap_or_default());
         return ExitCode::SUCCESS;
     }
@@ -41,9 +41,9 @@ fn main() -> ExitCode {
                  .filter(|x| !x.is_empty()).collect()).unwrap_or_default();
         // 带 --input 时逐帧手动注入，否则用便捷 run_frames
         let result = if held.is_empty() {
-            native_engine::agx::vm::run_frames(&src, frames, dt)
+            engine_agx::vm::run_frames(&src, frames, dt)
         } else {
-            use native_engine::agx::vm::{Runtime, prepare};
+            use engine_agx::vm::{Runtime, prepare};
             let (scene, body) = match prepare(&src) {
                 Ok(v) => v,
                 Err(e) => {
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
     let registry = args.iter().position(|a| a == "--registry")
         .and_then(|i| args.get(i + 1))
         .map(|s| s.as_str());
-    let result = native_engine::agx::compile_source_with_registry(&src, registry);
+    let result = engine_agx::compile_source_with_registry(&src, registry);
 
     // -o：成功时把 scene 写到目标文件（顶层保留完整编译结果给 stdout）
     if let Some(idx) = args.iter().position(|a| a == "-o") {

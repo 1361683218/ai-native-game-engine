@@ -11,16 +11,16 @@
 //! 把渲染核心从 bin 提到 lib 后，各模块可被独立编译检查、被测试和工具直接 import，
 //! 这是"模块可单独迭代"的基础设施。
 
-pub mod adaptive;
-pub mod agx;
-pub mod capabilities;
-pub mod clusters;
-pub mod geometry;
-pub mod gltf;
-pub mod math;
-pub mod particles;
-pub mod profiler;
-pub mod raytracing;
-pub mod renderer;
-pub mod scene;
-pub mod window;
+pub use engine_adaptive as adaptive;
+pub use engine_agx as agx;
+pub use engine_capabilities as capabilities;
+pub use engine_clusters as clusters;
+pub use engine_geometry as geometry;
+pub use engine_gltf as gltf;
+pub use engine_math as math;
+pub use engine_particles as particles;
+pub use engine_profiler as profiler;
+pub use engine_raytracing as raytracing;
+pub use engine_renderer as renderer;
+pub use engine_scene as scene;
+pub use engine_window as window;

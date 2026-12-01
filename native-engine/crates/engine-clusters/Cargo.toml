@@ -1,0 +1,8 @@
+[package]
+name = "engine-clusters"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+engine-math = { path = "../engine-math" }
+bytemuck = { version = "1", features = ["derive"] }

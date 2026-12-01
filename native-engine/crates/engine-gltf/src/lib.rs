@@ -9,8 +9,8 @@
 //!
 //! 关键设计：每个 glTF primitive 输出一个 SubMesh，渲染器各分配一个 draw + uniform slot。
 
-use crate::geometry::Vertex;
-use crate::math::Mat4;
+use engine_geometry::Vertex;
+use engine_math::Mat4;
 use draco_core::decoder_buffer::DecoderBuffer;
 use draco_core::geometry_attribute::GeometryAttributeType;
 use draco_core::mesh::Mesh as DracoMesh;
@@ -869,7 +869,7 @@ mod tests {
     #[test]
     fn joint_matrices_match_skin_vertices_source() {
         // GPU 蒙皮路径：joint_matrices 抽出的矩阵应与 CPU skin_vertices 使用的一致。
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
             .join("assets/models/Fox/Fox.gltf");
         let model = load_model(&path).expect("加载狐狸模型");
         let sub = model.submeshes.iter().find(|s| s.skin.is_some()).expect("应有蒙皮 submesh");
@@ -889,7 +889,7 @@ mod tests {
 
     #[test]
     fn parses_all_bundled_models() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/models");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("assets/models");
         let mut count = 0;
         for entry in std::fs::read_dir(&base).unwrap() {
             let dir = entry.unwrap().path();
@@ -913,7 +913,7 @@ mod tests {
 
     #[test]
     fn parses_fox_skeletal_animation() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
             .join("assets/models/Fox/Fox.gltf");
         if !path.exists() { return; }
         let model = load_model(&path).expect("解析 Fox 失败");

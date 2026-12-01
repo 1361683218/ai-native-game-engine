@@ -56,7 +56,7 @@ def gate_rust() -> dict:
     # renderer.rs 的 Scene 初始化漏了 runtime_eye/runtime_target 两个字段，
     # 7 道门禁全绿却藏了一个 cargo test 编译失败。同时汇总所有目标的 result，
     # 避免只取第一行导致后面的 bin 失败被吞掉。
-    rc, out = run(["cargo", "test"])
+    rc, out = run(["cargo", "test", "--workspace"])
     sums = re.findall(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed", out)
     passed = sum(int(a) for a, _ in sums)
     failed = sum(int(b) for _, b in sums) if sums else (0 if rc == 0 else 1)

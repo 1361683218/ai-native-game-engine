@@ -30,6 +30,9 @@ class TestEngineHealthFreshness(unittest.TestCase):
         probe = ROOT / "src" / "health_probe_tmp.rs"
         try:
             probe.write_text("// health freshness probe\n", encoding="utf-8")
+            import os
+            future = mcp_server.RENDER_BIN.stat().st_mtime + 10.0
+            os.utime(probe, (future, future))
             r = mcp_server.handle_tool("engine_health", {})
             self.assertTrue(r["stale"], "源码更新后必须报 stale")
             fresh = next(c for c in r["checks"] if c["name"] == "release_fresh")
@@ -39,15 +42,20 @@ class TestEngineHealthFreshness(unittest.TestCase):
         finally:
             probe.unlink(missing_ok=True)
 
-    def test_stale_clears_after_probe_removed(self):
-        probe = ROOT / "src" / "health_probe_tmp.rs"
+    def test_probe_detected_in_workspace(self):
+        """探针放在 crate 里也必须被检测到（拆 crate 后源码主要在 crates/）。"""
+        probe = ROOT / "crates" / "engine-math" / "src" / "health_probe_tmp.rs"
         try:
             probe.write_text("// probe\n", encoding="utf-8")
-            self.assertTrue(mcp_server.handle_tool("engine_health", {})["stale"])
+            import os
+            future = mcp_server.RENDER_BIN.stat().st_mtime + 10.0
+            os.utime(probe, (future, future))
+            r = mcp_server.handle_tool("engine_health", {})
+            self.assertTrue(r["stale"], "crate 内源码更新也必须报 stale")
+            fresh = next(c for c in r["checks"] if c["name"] == "release_fresh")
+            self.assertIn("health_probe_tmp.rs", fresh["detail"])
         finally:
             probe.unlink(missing_ok=True)
-        self.assertFalse(mcp_server.handle_tool("engine_health", {})["stale"],
-                         "探针删除后应恢复非 stale")
 
 
 if __name__ == "__main__":

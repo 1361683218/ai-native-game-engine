@@ -1,6 +1,6 @@
 //! 程序化几何体 —— 从零生成，无外部模型文件。
 
-use crate::math::Vec3;
+use engine_math::Vec3;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]

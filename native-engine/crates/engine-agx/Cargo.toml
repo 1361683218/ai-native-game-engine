@@ -1,0 +1,8 @@
+[package]
+name = "engine-agx"
+version = "0.1.0"
+edition = "2021"
+description = "AGX 语言编译器 + VM——独立于渲染栈"
+
+[dependencies]
+serde_json = "1"

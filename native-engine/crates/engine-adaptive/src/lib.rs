@@ -7,7 +7,7 @@
 //!
 //! 只在窗口模式启用：离屏渲染是单帧累积，自适应会破坏回归确定性。
 
-use crate::scene::Scene;
+use engine_scene::Scene;
 use std::time::Instant;
 
 const WINDOW: usize = 60;          // 滑动窗口帧数
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn upgrade_restores_baseline() {
         let mut a = AdaptiveQuality::new(true);
-        let mut scene = Scene::load(std::path::Path::new("scenes/demo.json")).unwrap();
+        let mut scene = Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json")).unwrap();
         scene.ssr_intensity = 0.35; // 场景原本就偏弱
         a.apply(&mut scene); // tier 0 → 捕获 baseline
         assert_eq!(scene.ssr_intensity, 0.35);
@@ -208,7 +208,7 @@ mod tests {
         // 是最贵的降级项。验证 medium 关自动曝光、low 再关 bloom，
         // 且升级回 tier 0 时精确恢复场景原值（不硬编码默认值）。
         let mut a = AdaptiveQuality::new(true);
-        let mut scene = Scene::load(std::path::Path::new("scenes/demo.json")).unwrap();
+        let mut scene = Scene::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json")).unwrap();
         scene.auto_exposure = true;
         scene.bloom_intensity = 0.7;
         a.apply(&mut scene); // tier 0 捕获 baseline

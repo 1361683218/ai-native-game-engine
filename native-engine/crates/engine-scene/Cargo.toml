@@ -1,0 +1,8 @@
+[package]
+name = "engine-scene"
+version = "0.1.0"
+edition = "2021"
+description = "场景数据模型——纯数据，零引擎内部依赖"
+
+[dependencies]
+serde_json = "1"

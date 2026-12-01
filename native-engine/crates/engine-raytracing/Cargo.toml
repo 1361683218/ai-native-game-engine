@@ -1,0 +1,8 @@
+[package]
+name = "engine-raytracing"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }

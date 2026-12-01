@@ -2,7 +2,7 @@
 //! 这一点对离屏逐帧视频至关重要：每帧是独立进程，不能有"上一帧"依赖。
 //! 粒子相位由 emitter 序号 + 粒子序号 hash 决定，因此同一 time 永远得到同一画面。
 
-use crate::scene::ParticleEmitter;
+use engine_scene::ParticleEmitter;
 use bytemuck::{Pod, Zeroable};
 
 /// 单个粒子提交给 GPU 的数据（3 × vec4 = 48 字节）
@@ -104,7 +104,7 @@ pub fn simulate(emitters: &[ParticleEmitter], time: f32) -> (Vec<ParticleGpu>, u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::ParticleEmitter;
+    use engine_scene::ParticleEmitter;
 
     fn emitter() -> ParticleEmitter {
         ParticleEmitter {

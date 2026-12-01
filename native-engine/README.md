@@ -14,7 +14,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 **管线结构参考 Epic 公开文档，但不提取代码。**
 
-**模块分层（v4.7）**：引擎核心全在 `lib.rs`，`main.rs` 只做 CLI 入口——各模块可独立编译检查、被测试/工具直接 import，这是"模块可单独迭代"的基础设施。依赖单向无环：`math`/`scene` 零依赖 → `geometry`/`gltf`/`particles`/`clusters`/`adaptive`/`profiler`/`raytracing` 独立算法层 → `renderer` 顶层编排 → `window` 窗口层；`agx` 语言栈独立于渲染。`tests/test_module_boundaries.py` 钉住该边界。`cargo check --lib` 可单独验证核心，不必编整个 bin。
+**模块分层（v4.8）**：引擎拆成 **13 个独立 crate**（`crates/engine-*`），每个有自己的 `Cargo.toml`，`cargo check -p engine-math` 粒度可单独编译（2 秒 vs 全量 24 秒）——这是"模块可单独迭代"的真正基础设施。依赖单向无环：`math`/`scene` 零依赖 → `geometry`/`gltf`/`particles`/`clusters`/`adaptive`/`profiler`/`raytracing`/`capabilities` 算法层 → `renderer`（16 pass 编排 + 22 个 wgsl）→ `window`；`agx` 语言栈独立于渲染。根 `native-engine` 只留 CLI 入口，通过 `pub use engine_xxx as xxx` re-export 保持兼容。`tests/test_module_boundaries.py` 钉住边界（13 crate 齐全、依赖无环、shader 两处副本同步）。
 
 ---
 

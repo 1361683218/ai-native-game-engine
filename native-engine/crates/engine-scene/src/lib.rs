@@ -764,7 +764,7 @@ mod tests {
 
     #[test]
     fn scene_defaults_keep_legacy_sky() {
-        let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo 场景");
+        let s = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json")).expect("加载 demo 场景");
         assert!(!s.sky.procedural, "未声明时程序化天空必须默认关闭");
         assert!(s.particles.is_empty(), "未声明时不应有粒子");
     }
@@ -785,7 +785,7 @@ mod tests {
     #[test]
     fn v40_rt_shadow_debug_default_off_and_parseable() {
         // v4.0 硬件 RT 诊断开关：默认关（存量零回归），显式 true 能解析。
-        let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo");
+        let s = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json")).expect("加载 demo");
         assert!(!s.rt_shadow_debug, "存量场景不应默认开 RT 诊断");
         let j = serde_json::json!({"name": "rt", "post": {"rt_shadow_debug": true}});
         let s2 = Scene::from_value(&j).expect("解析 RT 开关");
@@ -795,7 +795,7 @@ mod tests {
     #[test]
     fn v12_runtime_camera_absent_is_none() {
         // 存量场景没有 position/look_at → None（零回归，走旧轨道相机）
-        let s = Scene::load(Path::new("scenes/demo.json")).expect("加载 demo");
+        let s = Scene::load(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("scenes/demo.json")).expect("加载 demo");
         assert!(s.runtime_eye.is_none(), "存量场景不应有运行时相机");
         assert!(s.runtime_target.is_none());
     }

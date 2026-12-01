@@ -1,0 +1,16 @@
+[package]
+name = "engine-window"
+version = "0.1.0"
+edition = "2021"
+description = "winit 原生窗口层"
+
+[dependencies]
+engine-adaptive = { path = "../engine-adaptive" }
+engine-agx = { path = "../engine-agx" }
+engine-capabilities = { path = "../engine-capabilities" }
+engine-math = { path = "../engine-math" }
+engine-renderer = { path = "../engine-renderer" }
+engine-scene = { path = "../engine-scene" }
+winit = "0.30"
+wgpu = "30"
+pollster = "0.4"

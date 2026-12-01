@@ -4,7 +4,7 @@
 //! 每个光源按球投影范围填进覆盖的簇；lighting shader 按像素所属簇只遍历相关光源。
 //! 光源数与物体数彻底解耦，且每像素不再遍历全部光源。
 
-use crate::math::Mat4;
+use engine_math::Mat4;
 
 pub const CLUSTER_X: u32 = 16;
 pub const CLUSTER_Y: u32 = 9;
@@ -120,7 +120,7 @@ mod tests {
             color: [1.0, 1.0, 1.0], intensity: 1.0,
         }];
         let vp = Mat4::perspective(60.0, 16.0 / 9.0, 0.1, 100.0)
-            .multiply(&Mat4::look_at(crate::math::Vec3::new(0.0, 0.0, 0.0), crate::math::Vec3::new(0.0, 0.0, -1.0), crate::math::Vec3::new(0.0, 1.0, 0.0)));
+            .multiply(&Mat4::look_at(engine_math::Vec3::new(0.0, 0.0, 0.0), engine_math::Vec3::new(0.0, 0.0, -1.0), engine_math::Vec3::new(0.0, 1.0, 0.0)));
         let (gpu, table) = build_clusters(&lights, &vp, 1280, 720);
         assert_eq!(gpu.len(), 1);
         assert_eq!(table.len(), (CLUSTER_X * MAX_PER_CLUSTER * CLUSTER_Y * CLUSTER_Z) as usize);
@@ -144,7 +144,7 @@ mod tests {
             radius: 2.0, color: [1.0, 0.5, 0.2], intensity: 1.0,
         }).collect();
         let vp = Mat4::perspective(60.0, 16.0 / 9.0, 0.1, 100.0)
-            .multiply(&Mat4::look_at(crate::math::Vec3::new(0.0, 0.0, 0.0), crate::math::Vec3::new(0.0, 0.0, -1.0), crate::math::Vec3::new(0.0, 1.0, 0.0)));
+            .multiply(&Mat4::look_at(engine_math::Vec3::new(0.0, 0.0, 0.0), engine_math::Vec3::new(0.0, 0.0, -1.0), engine_math::Vec3::new(0.0, 1.0, 0.0)));
         let (_, table) = build_clusters(&lights, &vp, 1280, 720);
         let tex_w = CLUSTER_X * MAX_PER_CLUSTER;
         let mut found = vec![false; 12];
@@ -169,7 +169,7 @@ mod tests {
             color: [1.0, 0.5, 0.2], intensity: 1.0,
         }).collect();
         let vp = Mat4::perspective(60.0, 16.0 / 9.0, 0.1, 100.0)
-            .multiply(&Mat4::look_at(crate::math::Vec3::new(0.0, 0.0, 0.0), crate::math::Vec3::new(0.0, 0.0, -1.0), crate::math::Vec3::new(0.0, 1.0, 0.0)));
+            .multiply(&Mat4::look_at(engine_math::Vec3::new(0.0, 0.0, 0.0), engine_math::Vec3::new(0.0, 0.0, -1.0), engine_math::Vec3::new(0.0, 1.0, 0.0)));
         let (gpu, _) = build_clusters(&lights, &vp, 1280, 720);
         assert_eq!(gpu.len(), 12, "应支持超过 4 个光源");
     }

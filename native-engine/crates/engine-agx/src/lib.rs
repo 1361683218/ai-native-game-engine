@@ -507,7 +507,7 @@ func _update(dt):
     enemy[i].position.y = 2.0
     var out = enemy[i].position.y
 "#;
-        let r = crate::agx::vm::run_frames(src, 2, 0.016);
+        let r = crate::vm::run_frames(src, 2, 0.016);
         assert!(r.is_ok(), "实体索引应能跑: {:?}", r.err());
         let v = r.unwrap();
         assert_eq!(v["trace"][1]["vars"]["out"], 2.0, "写入后应读回 2.0: {}", v);
@@ -525,7 +525,7 @@ func _update(dt):
     var idx = 1
     food.position.x = spots[idx]
 "#;
-        let r = crate::agx::vm::run_frames(src, 2, 0.016);
+        let r = crate::vm::run_frames(src, 2, 0.016);
         assert!(r.is_ok(), "数组下标应正常工作: {:?}", r.err());
         let v = r.unwrap();
         assert_eq!(v["trace"][1]["vars"].get("food.position.x").cloned(), None);
@@ -551,7 +551,7 @@ func _update(dt):
     arr[0] = v
     var b = arr[0].y
 "#;
-        let r = crate::agx::vm::run_frames(src, 2, 0.016);
+        let r = crate::vm::run_frames(src, 2, 0.016);
         assert!(r.is_ok(), "向量数组分量读写应能跑: {:?}", r.err());
         let v = r.unwrap();
         let vars = &v["trace"][1]["vars"];
@@ -571,7 +571,7 @@ func _update(dt):
     var arr = [Vector3(1,2,3)]
     arr[0].x = Vector3(9,9,9)
 "#;
-        let r = crate::agx::vm::run_frames(write_bad_value, 1, 0.016);
+        let r = crate::vm::run_frames(write_bad_value, 1, 0.016);
         assert!(r.is_err(), "分量写非数字应明确报错，而不是静默覆盖元素");
 
         let read_bad_elem = r#"
@@ -581,7 +581,7 @@ func _update(dt):
     var arr = [42]
     var out = arr[0].x
 "#;
-        let r = crate::agx::vm::run_frames(read_bad_elem, 1, 0.016);
+        let r = crate::vm::run_frames(read_bad_elem, 1, 0.016);
         assert!(r.is_err(), "从标量读分量应明确报错");
 
         let write_bad_elem = r#"
@@ -591,7 +591,7 @@ func _update(dt):
     var arr = [42]
     arr[0].y = 5.0
 "#;
-        let r = crate::agx::vm::run_frames(write_bad_elem, 1, 0.016);
+        let r = crate::vm::run_frames(write_bad_elem, 1, 0.016);
         assert!(r.is_err(), "给标量写分量应明确报错");
     }
 

@@ -864,7 +864,7 @@ class TestToolContract(unittest.TestCase):
         # FIELD_META 与 src/scene.rs 的 match 分支必须同步——
         # 否则 AI 查到的 allowed 是过期的，比没有更糟。
         import re
-        src = (ROOT / "src" / "scene.rs").read_text(encoding="utf-8")
+        src = (ROOT / "crates" / "engine-scene" / "src" / "lib.rs").read_text(encoding="utf-8")
         tone = re.search(r'tone_mapper: match.*?\{(.*?)\n\s*\},', src, re.S).group(1)
         agx = re.search(r'agx_look: match.*?\{(.*?)\n\s*\},', src, re.S).group(1)
         from scene_model import FIELD_META

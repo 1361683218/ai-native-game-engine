@@ -1,0 +1,21 @@
+[package]
+name = "engine-renderer"
+version = "0.1.0"
+edition = "2021"
+description = "16 pass 延迟渲染管线——顶层编排器"
+
+[dependencies]
+engine-capabilities = { path = "../engine-capabilities" }
+engine-clusters = { path = "../engine-clusters" }
+engine-geometry = { path = "../engine-geometry" }
+engine-gltf = { path = "../engine-gltf" }
+engine-math = { path = "../engine-math" }
+engine-particles = { path = "../engine-particles" }
+engine-profiler = { path = "../engine-profiler" }
+engine-raytracing = { path = "../engine-raytracing" }
+engine-scene = { path = "../engine-scene" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+image = "0.25"
+ktx2-rw = "0.2"

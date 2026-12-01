@@ -1518,7 +1518,8 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         stale_sources = []
         if RENDER_BIN.exists():
             bin_mtime = RENDER_BIN.stat().st_mtime
-            for pattern in ("src/**/*.rs", "src/**/*.wgsl", "Cargo.toml"):
+            for pattern in ("src/**/*.rs", "src/**/*.wgsl", "crates/**/*.rs",
+                            "crates/**/*.wgsl", "Cargo.toml", "crates/*/Cargo.toml"):
                 for p in ROOT.glob(pattern):
                     if p.is_file() and p.stat().st_mtime > bin_mtime + 1.0:
                         stale_sources.append(str(p.relative_to(ROOT)))

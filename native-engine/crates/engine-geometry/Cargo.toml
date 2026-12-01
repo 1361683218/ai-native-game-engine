@@ -1,0 +1,9 @@
+[package]
+name = "engine-geometry"
+version = "0.1.0"
+edition = "2021"
+description = "程序化几何体生成"
+
+[dependencies]
+engine-math = { path = "../engine-math" }
+bytemuck = { version = "1", features = ["derive"] }

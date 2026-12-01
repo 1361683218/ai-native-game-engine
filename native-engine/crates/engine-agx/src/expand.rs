@@ -593,7 +593,7 @@ fn expand_with(ss: &[Stmt], env: &mut Env, depth: usize) -> Result<Vec<Stmt>, Ex
 #[cfg(test)]
 mod tests {
     use super::expand;
-    use crate::agx::{lexer, parser};
+    use crate::{lexer, parser};
 
     fn parse(src: &str) -> Vec<parser::Stmt> {
         parser::parse(lexer::lex(src).unwrap()).unwrap()

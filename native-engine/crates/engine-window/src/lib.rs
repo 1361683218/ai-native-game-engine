@@ -2,11 +2,11 @@
 //! 交互：拖拽旋转 / 滚轮缩放 / WASD 平移 / QE 升降 / 空格重置 / ESC 退出。
 //! 显示实时 FPS 与场景信息（窗口标题栏）。
 
-use crate::adaptive::AdaptiveQuality;
-use crate::renderer::Renderer;
-use crate::scene::Scene;
-use crate::agx::vm::{self, Runtime};
-use crate::agx::parser::Stmt;
+use engine_adaptive::AdaptiveQuality;
+use engine_renderer::Renderer;
+use engine_scene::Scene;
+use engine_agx::vm::{self, Runtime};
+use engine_agx::parser::Stmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -114,11 +114,11 @@ impl App {
         let cam = r.camera_mut();
         // WASD 平移（沿相机朝向的水平投影）
         let forward = (cam.target - cam.eye_for_input()).normalize();
-        let flat_forward = crate::math::Vec3::new(forward.x, 0.0, forward.z).normalize();
-        let right = crate::math::Vec3::new(0.0, 1.0, 0.0).cross(flat_forward).normalize();
+        let flat_forward = engine_math::Vec3::new(forward.x, 0.0, forward.z).normalize();
+        let right = engine_math::Vec3::new(0.0, 1.0, 0.0).cross(flat_forward).normalize();
         let speed = 4.0 * dt;
         let keys = &self.keys_pressed;
-        let mut delta = crate::math::Vec3::new(0.0, 0.0, 0.0);
+        let mut delta = engine_math::Vec3::new(0.0, 0.0, 0.0);
         if keys.contains(&KeyCode::KeyW) { delta = delta + flat_forward * speed; }
         if keys.contains(&KeyCode::KeyS) { delta = delta - flat_forward * speed; }
         if keys.contains(&KeyCode::KeyA) { delta = delta - right * speed; }
@@ -202,7 +202,7 @@ impl ApplicationHandler for App {
             apply_limit_buckets: false,
         }))
         .expect("找不到 GPU adapter");
-        let caps = crate::capabilities::GpuCapabilities::detect(&adapter);
+        let caps = engine_capabilities::GpuCapabilities::detect(&adapter);
         println!("GPU_CAPS_JSON:{}", caps.to_json());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: caps.device_features(), ..Default::default()
