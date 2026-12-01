@@ -77,8 +77,9 @@
 
 - **assets/ 不在公开仓库**（CC0 模型 116 MB，本地保留）
 - 依赖资产的 Rust 测试用 `require_assets!()` 守卫，无资产时优雅跳过
-- `tools/ci_check.py` 是 CI 子集：跑 Rust workspace 全测 + 16 个无资产 Python 测试
+- `tools/ci_check.py` 是 CI 子集：先编译 release 二进制（AGX/考试/文档测试直接引用 `agxc`），再跑 Rust workspace 全测 + 17 个无资产 Python 测试
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
+- `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
 ## 双份 shader
 

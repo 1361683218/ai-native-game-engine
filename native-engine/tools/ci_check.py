@@ -24,8 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSET_FREE_TESTS = [
     "test_agix_format", "test_agx", "test_camera_path", "test_decal",
     "test_docs", "test_engine_health_freshness", "test_exam_cli",
-    "test_game_collector", "test_game_exam", "test_module_boundaries",
-    "test_no_personal_paths", "test_particles_sky", "test_pipeline",
+    "test_game_collector", "test_game_exam", "test_mcp_contract",
+    "test_module_boundaries", "test_no_personal_paths", "test_particles_sky", "test_pipeline",
     "test_rt", "test_studio", "test_verify_all",
 ]
 
@@ -37,6 +37,12 @@ def run(cmd: list[str]) -> tuple[int, str]:
 
 def main() -> int:
     checks: list[dict] = []
+
+    # 0. 先编译 release 二进制：全新 clone 没有 target/release/{agxc,native-engine}，
+    #    AGX/考试/文档测试直接引用 agxc；渲染测试靠 native-engine 存在才不 skip。
+    rc, out = run(["cargo", "build", "--release", "--bin", "agxc", "--bin", "native-engine"])
+    checks.append({"name": "编译 release 二进制", "ok": rc == 0,
+                   "detail": "agxc + native-engine" if rc == 0 else out[-300:]})
 
     # 1. Rust 全 workspace 单测（资产依赖测试已内置优雅跳过）
     rc, out = run(["cargo", "test", "--workspace"])

@@ -1,0 +1,467 @@
+{
+  "generate_lut": {
+    "params": [
+      "name",
+      "preset",
+      "size"
+    ],
+    "required": [
+      "preset"
+    ]
+  },
+  "gpu_capabilities": {
+    "params": [],
+    "required": []
+  },
+  "render_video": {
+    "params": [
+      "auto_fix",
+      "fps",
+      "frames",
+      "height",
+      "name",
+      "quality_check",
+      "verify",
+      "width"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "produce": {
+    "params": [
+      "camera_path",
+      "deliver",
+      "fps",
+      "frames",
+      "include_image",
+      "name",
+      "overwrite",
+      "preset",
+      "save",
+      "subject",
+      "target_height",
+      "time",
+      "verify"
+    ],
+    "required": [
+      "name",
+      "subject"
+    ]
+  },
+  "verify_video": {
+    "params": [
+      "apply_fix",
+      "entity_id",
+      "render_check",
+      "samples"
+    ],
+    "required": []
+  },
+  "engine_health": {
+    "params": [],
+    "required": []
+  },
+  "save_agix": {
+    "params": [
+      "name",
+      "overwrite",
+      "spec"
+    ],
+    "required": [
+      "name",
+      "spec"
+    ]
+  },
+  "load_agix": {
+    "params": [
+      "name"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "list_agix": {
+    "params": [],
+    "required": []
+  },
+  "validate_agix": {
+    "params": [
+      "spec"
+    ],
+    "required": [
+      "spec"
+    ]
+  },
+  "compile_agx": {
+    "params": [
+      "path",
+      "source"
+    ],
+    "required": []
+  },
+  "load_agx": {
+    "params": [
+      "path"
+    ],
+    "required": [
+      "path"
+    ]
+  },
+  "validate_agx": {
+    "params": [
+      "source"
+    ],
+    "required": [
+      "source"
+    ]
+  },
+  "run_agx_vm": {
+    "params": [
+      "dt",
+      "frames",
+      "path",
+      "source"
+    ],
+    "required": []
+  },
+  "agx_capabilities": {
+    "params": [],
+    "required": []
+  },
+  "run_agx_scripts": {
+    "params": [
+      "at_time",
+      "scripts"
+    ],
+    "required": [
+      "scripts"
+    ]
+  },
+  "compile_scene": {
+    "params": [
+      "agix_file",
+      "deliver",
+      "execute",
+      "include_image",
+      "spec",
+      "variant"
+    ],
+    "required": [
+      "spec"
+    ]
+  },
+  "search": {
+    "params": [
+      "force_refresh",
+      "kind",
+      "limit",
+      "query"
+    ],
+    "required": [
+      "query"
+    ]
+  },
+  "list_capabilities": {
+    "params": [
+      "brief",
+      "field"
+    ],
+    "required": []
+  },
+  "new_scene": {
+    "params": [
+      "name",
+      "preset"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "set_scene": {
+    "params": [
+      "key",
+      "value"
+    ],
+    "required": [
+      "key",
+      "value"
+    ]
+  },
+  "add_entity": {
+    "params": [
+      "color",
+      "emissive",
+      "glass",
+      "height",
+      "id",
+      "metallic",
+      "position",
+      "radius",
+      "roughness",
+      "scale",
+      "shape",
+      "size",
+      "spin"
+    ],
+    "required": [
+      "id",
+      "shape"
+    ]
+  },
+  "add_model": {
+    "params": [
+      "id",
+      "model",
+      "position",
+      "rotation",
+      "scale",
+      "spin"
+    ],
+    "required": [
+      "id",
+      "model"
+    ]
+  },
+  "add_light": {
+    "params": [
+      "color",
+      "intensity",
+      "position",
+      "radius"
+    ],
+    "required": [
+      "position"
+    ]
+  },
+  "sky_presets": {
+    "params": [],
+    "required": []
+  },
+  "apply_sky_preset": {
+    "params": [
+      "name"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "particle_presets": {
+    "params": [],
+    "required": []
+  },
+  "apply_particle_preset": {
+    "params": [
+      "id",
+      "name",
+      "overrides"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "add_particles": {
+    "params": [
+      "color",
+      "color_end",
+      "count",
+      "direction",
+      "gravity",
+      "id",
+      "intensity",
+      "kind",
+      "lifetime",
+      "position",
+      "size",
+      "size_end",
+      "speed",
+      "spread",
+      "turbulence",
+      "wind"
+    ],
+    "required": [
+      "id"
+    ]
+  },
+  "asset_info": {
+    "params": [
+      "path",
+      "target_height"
+    ],
+    "required": [
+      "path"
+    ]
+  },
+  "match_model": {
+    "params": [
+      "intended_height",
+      "path"
+    ],
+    "required": [
+      "path"
+    ]
+  },
+  "inspect_model": {
+    "params": [
+      "path",
+      "render_check"
+    ],
+    "required": [
+      "path"
+    ]
+  },
+  "frame_subject": {
+    "params": [
+      "apply",
+      "entity_id",
+      "fill",
+      "fov",
+      "model",
+      "scale"
+    ],
+    "required": []
+  },
+  "fog_presets": {
+    "params": [],
+    "required": []
+  },
+  "apply_fog_preset": {
+    "params": [
+      "name"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "scene_templates": {
+    "params": [],
+    "required": []
+  },
+  "load_template": {
+    "params": [
+      "name"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "camera_path_presets": {
+    "params": [],
+    "required": []
+  },
+  "apply_camera_path": {
+    "params": [
+      "name",
+      "overrides"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "describe_camera_path": {
+    "params": [
+      "samples",
+      "time"
+    ],
+    "required": []
+  },
+  "patch_scene": {
+    "params": [
+      "add_entities",
+      "add_lights",
+      "add_particles",
+      "camera_path",
+      "camera_path_overrides",
+      "camera_path_preset",
+      "camera_recipe",
+      "particle_id",
+      "particle_overrides",
+      "particle_preset",
+      "remove_ids",
+      "set",
+      "sky_preset"
+    ],
+    "required": []
+  },
+  "undo": {
+    "params": [],
+    "required": []
+  },
+  "remove_entity": {
+    "params": [
+      "id"
+    ],
+    "required": [
+      "id"
+    ]
+  },
+  "validate": {
+    "params": [],
+    "required": []
+  },
+  "scene_doctor": {
+    "params": [],
+    "required": []
+  },
+  "render": {
+    "params": [
+      "include_image",
+      "name",
+      "preview",
+      "time"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "scene_state": {
+    "params": [],
+    "required": []
+  },
+  "save_scene": {
+    "params": [
+      "name",
+      "overwrite"
+    ],
+    "required": []
+  },
+  "load_scene": {
+    "params": [
+      "name"
+    ],
+    "required": [
+      "name"
+    ]
+  },
+  "list_scenes": {
+    "params": [],
+    "required": []
+  },
+  "launch_window": {
+    "params": [],
+    "required": []
+  },
+  "package": {
+    "params": [],
+    "required": []
+  },
+  "composer_presets": {
+    "params": [
+      "composer"
+    ],
+    "required": []
+  },
+  "compose_scene": {
+    "params": [
+      "composer",
+      "houses",
+      "mood",
+      "name",
+      "seed",
+      "trees"
+    ],
+    "required": [
+      "composer"
+    ]
+  }
+}
