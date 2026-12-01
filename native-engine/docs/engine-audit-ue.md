@@ -27,7 +27,7 @@ UE 的 RenderGraph（FRDG）解决的就是这三件事：
 
 ### UE 源码调研结论
 
-本地 `/Users/wujing/UnrealEngine` 只有 UnrealTrace 数据，没有引擎源码（之前会话的"读 UE 源码"是经网页）。改用 Epic 官方文档与源码解析：
+本地 UE 安装只有 UnrealTrace 数据，没有引擎源码（之前会话的"读 UE 源码"是经网页）。改用 Epic 官方文档与源码解析：
 
 - **FRDGBuilder::AddPass** `GraphBuilder.AddPass(RDG_EVENT_NAME("..."), PassParameters, ERDGPassFlags::..., lambda)` —— pass 声明资源而非手绑 bind group。
 - **SHADER_PARAMETER_RDG_TEXTURE / _SRV / _UAV** 宏让 RDG **自动推导依赖与生命周期**（搜到的中文解析原话："RDG 用它推导依赖与生命周期"）。

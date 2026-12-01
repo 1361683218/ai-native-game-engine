@@ -171,7 +171,7 @@ scene_templates → load_template（一键成品场景）→ render（看图+诊
 ```json
 "native-engine": {
   "command": "python3",
-  "args": ["/Users/wujing/WorkBuddy/2026-11-27-10-57-54/native-engine/tools/mcp_server.py"]
+  "args": ["/绝对路径/指向你的仓库/native-engine/tools/mcp_server.py"]
 }
 ```
 （我没有擅自改你的全局配置，按需要自行添加。）
@@ -618,7 +618,7 @@ Python 132、Rust 50、零警告；临时文件与 `.fast/` 已清理。
 **v30：引擎体检 + UE 式 Pass 剪枝**（用户："重心放到优化完善引擎，多学学 UE"）。报告 `docs/engine-audit-ue.md`。
 
 - **体检结论**：引擎不是"没写完"（20 个 pass 全实现、5405 行 Rust、测试全绿），而是**管线是堆出来的**：`render()` 里 pass 编号重复（Pass 4 出现 5 次）、禁用 pass 仍全量跑（shader 里 early-out 但 pass 调度+纹理读写照旧）、20+ 张全屏纹理常驻。
-- **学 UE**：本地 `/Users/wujing/UnrealEngine` 只有 UnrealTrace 没源码；改查 Epic 官方文档——`FRDGBuilder::AddPass` + `SHADER_PARAMETER_RDG_TEXTURE` 自动推导依赖/生命周期，条件 pass 用空指针表达。
+- **学 UE**：本地 UE 安装只有 UnrealTrace 没源码；改查 Epic 官方文档——`FRDGBuilder::AddPass` + `SHADER_PARAMETER_RDG_TEXTURE` 自动推导依赖/生命周期，条件 pass 用空指针表达。
 - **落地缩小版**：SSR intensity=0 跳过整个 pass、SSGI 三 pass 同理；下游 bind group 重连到最近有效上游（ssgi→ssr→hdr），**预创建变体、运行时零分配**。默认场景 pass 数 **20→16**。
 - **严格验证像素等价**：`tools/render_baseline.py` 锁 6 场景 PNG 哈希（覆盖全关/仅SSR/仅SSGI/双开/Glass/复杂）；临时把剪枝条件改回 `if true` 重编译 → 哈希全一致；恢复优化版 → 仍全一致。不是肉眼判断，是 SHA256 逐像素相同。
 - DOF/MotionBlur 剪枝需要 TAA bind group 6 变体，复杂度超收益，有意留白——若要做应先引入轻量 PassGraph。

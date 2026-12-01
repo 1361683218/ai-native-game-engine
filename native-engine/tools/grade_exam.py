@@ -949,7 +949,13 @@ def main() -> int:
     RESULTS.mkdir(parents=True, exist_ok=True)
     out = Path(args.json) if args.json else RESULTS / "latest.json"
     out.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"报告: {out}")
+    # 打印相对路径：报告会被 verify_all 收进 raw 字段并上传公开仓库，
+    # 绝对路径会泄露本机用户名与目录结构。
+    try:
+        shown = out.relative_to(ROOT)
+    except ValueError:
+        shown = out.name
+    print(f"报告: {shown}")
     return 0
 
 
