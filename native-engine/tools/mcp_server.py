@@ -1513,16 +1513,35 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         checks.append({"name": "model_files", "ok": not missing,
                        "detail": f"缺失 {missing}" if missing else "全部存在",
                        "fix": "缺失的资产重新拉取" if missing else None})
+        # v4.6：源码新鲜度。此前只查二进制"存在"，AI 改完 Rust 忘重编时
+        # health 照样说就绪 → 渲染的是旧代码，画面不变且无报错（静默失败）。
+        stale_sources = []
+        if RENDER_BIN.exists():
+            bin_mtime = RENDER_BIN.stat().st_mtime
+            for pattern in ("src/**/*.rs", "src/**/*.wgsl", "Cargo.toml"):
+                for p in ROOT.glob(pattern):
+                    if p.is_file() and p.stat().st_mtime > bin_mtime + 1.0:
+                        stale_sources.append(str(p.relative_to(ROOT)))
+            stale_sources.sort()
+        checks.append({"name": "release_fresh", "ok": not stale_sources,
+                       "detail": (f"源码比二进制新：{', '.join(stale_sources[:5])}"
+                                  f"{' 等' if len(stale_sources) > 5 else ''}"
+                                  if stale_sources else "二进制与源码同步"),
+                       "fix": "cargo build --release" if stale_sources else None})
         healthy = all(c["ok"] for c in checks)
+        stale = bool(stale_sources)
         # 顶层冗余一个 release_binary：known_pitfalls 教 AI 用
         # engine_health().release_binary 自查，但此前只在 checks[] 里，
         # 顶层是 None——AI 按文档写会误判为失败。保留 checks[] 给细节。
         release_ready = next(c["ok"] for c in checks if c["name"] == "release_binary")
         return {"ok": True, "healthy": healthy, "release_binary": release_ready,
-                "checks": checks,
+                "stale": stale, "checks": checks,
                 "tool_count": len(TOOLS), "protocol": PROTOCOL,
                 "next": ("引擎就绪，可以 new_scene / load_template 开始"
-                         if healthy else "按 checks[].fix 修复后再渲染；最常见是 cargo build --release 没跑")}
+                         if healthy else
+                         ("源码已改但二进制未重编：先 cargo build --release，否则渲染的是旧代码且不会报错"
+                          if stale else
+                          "按 checks[].fix 修复后再渲染"))}
 
     if name == "search":
         q = args.get("query", "")
