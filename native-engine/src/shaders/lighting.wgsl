@@ -47,6 +47,17 @@ struct LightUniforms {
 // u.csm_params.w 作为开关（0=关闭，走传统 shadow map；1=用 RT visibility）。
 @group(0) @binding(13) var rt_shadow_tex: texture_2d<f32>;
 
+// v4.5 贴花：世界空间 box 投影，在 albedo 上叠加（UE DecalRendering 缩小版）。
+// 每项 64 bytes：center.xyz / half.xyz / normal.xyz / (color.rgb, intensity+fade 打包在 center.w/half.w)
+struct Decal {
+    center: vec4<f32>,  // xyz=中心, w=intensity
+    half: vec4<f32>,    // xyz=半尺寸, w=fade
+    normal: vec4<f32>,  // xyz=投影主轴, w=保留
+    color: vec4<f32>,   // rgb=颜色, w=保留
+};
+@group(0) @binding(14) var<storage, read> decals: array<Decal>;
+@group(0) @binding(15) var<uniform> decal_count: vec4<u32>; // x=数量, yzw=保留
+
 const CLUSTER_X: u32 = 16u;
 const CLUSTER_Y: u32 = 9u;
 const CLUSTER_Z: u32 = 16u;
@@ -358,8 +369,25 @@ fn fs_lighting(in: FullscreenOut) -> @location(0) vec4<f32> {
     let metallic = gb.r;
     let roughness = max(gb.b, 0.045);
     let emissive = gb.a;
-    let albedo = gc.rgb;
+    var albedo = gc.rgb;
     let ao = textureLoad(ao_texture, vec2<i32>(in.pos.xy), 0).r; // SSAO 接触阴影
+
+    // v4.5 贴花：盒内像素按三轴边缘软化混入贴花色（只改 albedo，不改光照）。
+    // 默认 decal_count=0，循环不执行，零开销。
+    for (var di = 0u; di < decal_count.x; di = di + 1u) {
+        let d = decals[di];
+        let local = world_pos - d.center.xyz;
+        // 投影主轴：法线方向要求贴花贴在朝向它的面上
+        let facing = dot(N, normalize(d.normal.xyz));
+        if (facing < 0.15) { continue; }
+        // 盒内判定 + 边缘软化（smoothstep 三轴取最小权重）
+        let q = abs(local) / d.half.xyz;
+        let inside = q.x < 1.0 && q.y < 1.0 && q.z < 1.0;
+        if (!inside) { continue; }
+        let edge = max(max(q.x, q.y), q.z);
+        let w = smoothstep(1.0, 1.0 - max(d.half.w, 0.01), edge) * d.center.w * facing;
+        albedo = mix(albedo, d.color.rgb, clamp(w, 0.0, 1.0));
+    }
 
     let V = normalize(u.camera_pos.xyz - world_pos);
     let L = normalize(u.light_dir.xyz);

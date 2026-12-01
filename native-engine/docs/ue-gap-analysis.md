@@ -155,6 +155,7 @@
 ## 结论：真正值得补的三件事（按杠杆排序）
 
 1. **材质表达能力**（第 3 类里唯一值得补的）：现在材质只有 metallic/roughness/color/emissive 几个数，限制了画面表现力。加一个有限节点材质系统（AGX 描述 → uniform），比追 Lumen 实在得多。
+   - **v4.5 已落地第一步：贴花**（UE `DecalRendering` 缩小版）：scene JSON 的 `decals` 数组在 Lighting 阶段按法线过滤混入 albedo（`src/shaders/lighting.wgsl` binding 14/15），最多 32 个、无贴花零开销，`scenes/decal-demo.json` 演示、`tests/test_decal.py` 门禁。已验证：朝上表面被染色、侧面不受影响。
 2. **动画混合树**（第 5 类）：两个动画按速度 lerp，几百行，角色移动立刻自然很多。
 3. **一个门面展示场景**：用现成的 Sponza / 雕像资产 + 布光 + 构图，出一能当门面的图。引擎能力已经够，缺的是内容侧的美术活。
 

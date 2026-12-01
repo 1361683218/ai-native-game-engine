@@ -29,7 +29,7 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 | **硬件 RT 阴影** | `src/raytracing.rs` + `src/shaders/rt_shadow.wgsl` | **v4.3**：静态几何烘世界空间顶点 → BLAS/TLAS → ray query 逐像素 visibility，通过 binding 13 进入 Lighting，与 shadow map **取更暗者**参与 BRDF 合成（直接替换会丢地面投影，实测过）。GPU 支持 `EXPERIMENTAL_RAY_QUERY` 时构建，`AGX_NO_RT=1` 优雅回退；`post.rt_shadow_debug=true` 才执行，默认零开销、存量画面完全一致。`tests/test_rt.py` 运行时门禁守住 limits/BLAS_INPUT/回退路径。边界：二值阴影、动画 mesh 不进 AS（wgpu 30 实验性 API 限制，详见「诚实状态」） |
 | **GBuffer Pass** | `src/shaders/gbuffer.wgsl` | **延迟渲染**：3 张 MRT 存材质（A=法线+valid / B=金属度·粗糙度·自发光 / C=BaseColor+AO），含 glTF 纹理采样 |
 | **SSAO Pass** | `src/shaders/ssao.wgsl` | **接触阴影**：简化版 GTAO（8 方向×4 步），复用 GBuffer 法线+深度，输出单通道 AO |
-| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR；天空含**程序化大气渐变 / 晨昏 / 太阳月亮盘 / 星空 / FBM 云层**，日夜循环同步驱动方向光与雾色 |
+| **Lighting Pass** | `src/shaders/lighting.wgsl` | **全屏延迟光照**：从深度重建世界坐标 → Cook-Torrance BRDF → 方向光 + **点光源数组** + **SSAO** + 阴影 + 天空 + 雾 → 线性 HDR；天空含**程序化大气渐变 / 晨昏 / 太阳月亮盘 / 星空 / FBM 云层**，日夜循环同步驱动方向光与雾色。**v4.5 贴花**：scene JSON `decals` 数组（位置/半尺寸/法线/颜色）在光照阶段按法线过滤混入 albedo，UE DecalRendering 缩小版，最多 32 个、无贴花零开销 |
 | **Particle Pass** | `src/shaders/particles.wgsl` + `src/particles.rs` | **GPU billboard 粒子**：CPU 按 time 确定性求值（无跨帧状态，视频逐帧连续）→ storage buffer → 面向相机四边形 → 软光点/火星/烟雾/星芒四种衰减，加法混合进 HDR，读深度被几何体遮挡；`particles` 场景数组，5 个语义预设 |
 | **Motion Blur Pass** | `src/shaders/motion_blur.wgsl` | **屏幕空间运动模糊**：深度重投影求屏幕速度 → 沿速度 gather 采样 + 深度权重防前后景串色；用稳定矩阵的 `time-dt` 重建上一视频帧相机，离屏逐帧视频同样有效；默认关闭，速度 <1px 自动直通 |
 | **TAA Pass** | `src/shaders/taa.wgsl` | **时序抗锯齿**：Halton jitter + 深度重投影 + 3×3 邻域 clamp（防 ghosting）+ 指数混合；离屏 8 帧累积、窗口跨帧累积 |

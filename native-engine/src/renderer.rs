@@ -69,6 +69,16 @@ struct RtShadowUniforms {
     params: [f32; 4], // x=最大阴影距离
 }
 
+/// v4.5 贴花 GPU 数据（对齐 lighting.wgsl 的 Decal，64 bytes）
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct DecalGpu {
+    center: [f32; 4], // xyz=中心, w=intensity
+    half: [f32; 4],   // xyz=半尺寸, w=fade
+    normal: [f32; 4],
+    color: [f32; 4],
+}
+
 /// Particle pass uniform —— billboard 展开基 + 全局强度
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -918,6 +928,9 @@ pub struct Renderer {
     // v4.0 硬件光追（ray query）：静态场景 BLAS/TLAS。feature 不支持或构建失败时为 None。
     ray_scene: Option<crate::raytracing::RayScene>,
     rt_shadow_uniform: wgpu::Buffer,
+    // v4.5 贴花
+    decal_buffer: wgpu::Buffer,
+    decal_count_buffer: wgpu::Buffer,
     rt_shadow_pipeline: Option<wgpu::RenderPipeline>,
     rt_shadow_bgl: Option<wgpu::BindGroupLayout>,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1191,6 +1204,21 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // v4.5 贴花：storage buffer（32 × 64B）+ 数量 uniform（16B）。
+        let decal_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Decal Storage"),
+            size: (32 * 64) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let decal_count_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Decal Count"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // 无贴花时绑定 1 项全 0（count=0），shader 循环不执行。
+        queue.write_buffer(&decal_count_buffer, 0, &[0u8; 16]);
         let motion_blur_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Motion Blur Uniform Buffer"),
             size: std::mem::size_of::<MotionBlurUniforms>() as u64,
@@ -1818,6 +1846,18 @@ impl Renderer {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
                     }, count: None,
+                },
+                // binding 14: v4.5 贴花 storage buffer（最多 32 项 × 64 bytes）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false, min_binding_size: None }, count: None,
+                },
+                // binding 15: 贴花数量 uniform（vec4<u32>，x=count）
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false, min_binding_size: None }, count: None,
                 },
             ],
         });
@@ -2933,6 +2973,7 @@ impl Renderer {
             &device, width, height, hdr_format, ldr_format,
             &post_bgl, &post_buffer, &fxaa_buffer, &linear_sampler, &lut_view, &identity_lut_view,
             &lighting_bgl, &light_buffer, &gpu_light_buffer, &cluster_texture, &csm_full_view, &ssao_bgl, &ao_buffer, &exposure_bgl, &exposure_buffer, &shadow_view, &shadow_sampler, &env_view,
+            &decal_buffer, &decal_count_buffer,
         );
 
         // HZB 纹理：R32Float mip 链，每级 2×2 max 下采样
@@ -3049,6 +3090,7 @@ impl Renderer {
             env_strength: env_intensity, use_env,
             meshes,
             ray_scene, rt_shadow_uniform, rt_shadow_pipeline, rt_shadow_bgl,
+            decal_buffer, decal_count_buffer,
             shadow_pipeline, gbuffer_pipeline, ssao_pipeline, taa_pipeline, exposure_lum_pipeline,
             ssr_pipeline, ssgi_raw_pipeline, ssgi_atrous_pipeline, ssgi_composite_pipeline, glass_pipeline,
             fog_pipeline, motion_blur_pipeline, dof_pipeline, exposure_adapt_pipeline, lighting_pipeline,
@@ -3081,6 +3123,7 @@ impl Renderer {
         exposure_bgl: &wgpu::BindGroupLayout, exposure_buffer: &wgpu::Buffer,
         shadow_view: &wgpu::TextureView, shadow_sampler: &wgpu::Sampler,
         env_view: &wgpu::TextureView,
+        decal_buffer: &wgpu::Buffer, decal_count_buffer: &wgpu::Buffer,
     ) -> Targets {
         let ct = |label: &str, w: u32, h: u32, fmt: wgpu::TextureFormat, copy_src: bool| {
             let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
@@ -3228,6 +3271,8 @@ impl Renderer {
                     })) },
                 wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(csm_full_view) },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&rt_shadow_view) },
+                wgpu::BindGroupEntry { binding: 14, resource: decal_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 15, resource: decal_count_buffer.as_entire_binding() },
             ],
         });
 
@@ -3286,6 +3331,7 @@ impl Renderer {
             &self.device, width, height, self.hdr_format, self.ldr_format,
             &self.post_bgl, &self.post_buffer, &self.fxaa_buffer, &self.linear_sampler, &self.lut_view, &self.identity_lut_view,
             &self.lighting_bgl, &self.light_buffer, &self.gpu_light_buffer, &self.cluster_texture, &self.csm_full_view, &self.ssao_bgl, &self.ao_buffer, &self.exposure_bgl, &self.exposure_buffer, &self.shadow_view, &self.shadow_sampler, &self.env_view,
+            &self.decal_buffer, &self.decal_count_buffer,
         );
         // 历史纹理随 resize 重建：重置 TAA 历史，避免采样未初始化的旧纹理
         self.frame_index = 0;
@@ -3717,6 +3763,22 @@ impl Renderer {
             };
             self.queue.write_buffer(&self.rt_shadow_uniform, 0, bytemuck::bytes_of(&rt_u));
         }
+
+        // v4.5 贴花：填充 storage buffer + 数量。无贴花时只写 count=0（零画面影响）。
+        let n = self.scene.decals.len().min(32);
+        if n > 0 {
+            let mut gpu = Vec::with_capacity(n);
+            for d in self.scene.decals.iter().take(n) {
+                gpu.push(DecalGpu {
+                    center: [d.center[0], d.center[1], d.center[2], d.intensity],
+                    half: [d.half[0], d.half[1], d.half[2], d.fade],
+                    normal: [d.normal[0], d.normal[1], d.normal[2], 0.0],
+                    color: [d.color[0], d.color[1], d.color[2], 0.0],
+                });
+            }
+            self.queue.write_buffer(&self.decal_buffer, 0, bytemuck::cast_slice(&gpu));
+        }
+        self.queue.write_buffer(&self.decal_count_buffer, 0, &(n as u32).to_le_bytes());
     }
 
     /// 渲染所有 pass。final_view 是最终 LDR 输出目标（surface texture 或离屏纹理）。
@@ -4491,6 +4553,7 @@ mod tests {
             sky_horizon: [0.72,0.80,0.86], sky_zenith: [0.16,0.34,0.60],
             ambient_sky: [0.45,0.58,0.72], ambient_ground: [0.18,0.15,0.12],
             point_lights: vec![],
+            decals: vec![],
             entities: vec![],
         };
         let mut c = test_camera();

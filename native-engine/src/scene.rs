@@ -42,6 +42,19 @@ pub struct PointLight {
     pub intensity: f32,
 }
 
+/// v4.5 贴花（UE DecalRendering 缩小版）：世界空间 box 投影，在 Lighting 里混入 albedo。
+/// center/half 定义盒子，normal 是投影主轴（贴花贴在法线方向相反的面），
+/// fade 控制边缘软化；color+intensity 决定叠加色。无 decal 时零开销。
+#[derive(Clone, Debug)]
+pub struct Decal {
+    pub center: [f32; 3],
+    pub half: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub fade: f32,
+}
+
 /// 粒子发射器：确定性 CPU 模拟（粒子相位由 id hash 固定），因此离屏逐帧渲染
 /// 与窗口实时渲染看到的是同一套粒子，不依赖累积帧状态。
 #[derive(Clone, Debug)]
@@ -286,6 +299,8 @@ pub struct Scene {
     pub motion_blur_samples: u32,
     pub motion_blur_dt: f32,
     pub point_lights: Vec<PointLight>,
+    /// v4.5 贴花：scene JSON 顶层 `decals` 数组，最多 32 个。
+    pub decals: Vec<Decal>,
     pub entities: Vec<Entity>,
 }
 
@@ -543,6 +558,17 @@ impl Scene {
                     let intensity = f32_val(v, "intensity", 5.0);
                     if radius <= 0.0 { return None; }
                     Some(PointLight { position: pos, radius, color, intensity })
+                }).collect()).unwrap_or_default(),
+            decals: root.get("decals").and_then(Value::as_array)
+                .map(|arr| arr.iter().take(32).filter_map(|v| {
+                    let center = f32_arr(v, "center", [0.0; 3]);
+                    let half = f32_arr(v, "half", [1.0; 3]);
+                    let normal = f32_arr(v, "normal", [0.0, 1.0, 0.0]);
+                    let color = f32_arr(v, "color", [1.0, 1.0, 1.0]);
+                    let intensity = f32_val(v, "intensity", 1.0);
+                    let fade = f32_val(v, "fade", 0.15);
+                    if half.iter().any(|&h| h <= 0.0) { return None; }
+                    Some(Decal { center, half, normal, color, intensity, fade })
                 }).collect()).unwrap_or_default(),
             entities,
         })
