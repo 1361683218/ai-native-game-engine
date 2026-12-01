@@ -866,8 +866,23 @@ pub fn skin_vertices(
 mod tests {
     use super::*;
 
+    /// 资产测试守卫：公开仓库不含 assets/，此时跳过而非失败。
+    /// 本地有资产时正常全测；CI/外部 clone 缺资产时优雅跳过。
+    fn assets_root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("assets/models")
+    }
+    macro_rules! require_assets {
+        () => {
+            if !assets_root().exists() {
+                eprintln!("SKIP: assets/models 不存在（公开仓库不含资产），跳过资产依赖测试");
+                return;
+            }
+        };
+    }
+
     #[test]
     fn joint_matrices_match_skin_vertices_source() {
+        require_assets!();
         // GPU 蒙皮路径：joint_matrices 抽出的矩阵应与 CPU skin_vertices 使用的一致。
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
             .join("assets/models/Fox/Fox.gltf");
@@ -889,6 +904,7 @@ mod tests {
 
     #[test]
     fn parses_all_bundled_models() {
+        require_assets!();
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().join("assets/models");
         let mut count = 0;
         for entry in std::fs::read_dir(&base).unwrap() {
@@ -913,6 +929,7 @@ mod tests {
 
     #[test]
     fn parses_fox_skeletal_animation() {
+        require_assets!();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
             .join("assets/models/Fox/Fox.gltf");
         if !path.exists() { return; }
@@ -941,6 +958,7 @@ mod tests {
 
     #[test]
     fn parses_damaged_helmet() {
+        require_assets!();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets/models/DamagedHelmet/DamagedHelmet.gltf");
         if !path.exists() { return; }
@@ -957,6 +975,7 @@ mod tests {
 
     #[test]
     fn parses_glb_with_embedded_textures() {
+        require_assets!();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets/models/EiffelTower/eiffel-light.glb");
         if !path.exists() { return; }
@@ -975,6 +994,7 @@ mod tests {
 
     #[test]
     fn glb_roundtrip_matches_extracted_gltf() {
+        require_assets!();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/models/EiffelTower");
         let (glb, gltf) = (dir.join("eiffel-light.glb"), dir.join("EiffelTower.gltf"));
         if !glb.exists() || !gltf.exists() { return; }

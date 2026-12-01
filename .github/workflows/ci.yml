@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    # macOS 与本地开发环境一致（wgpu Metal 后端），避免 CI 上 GPU 后端不确定
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-engine/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native-engine/Cargo.lock') }}
+
+      - name: CI gate
+        working-directory: native-engine
+        run: python3 tools/ci_check.py

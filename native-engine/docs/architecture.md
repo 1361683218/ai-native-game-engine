@@ -1,0 +1,96 @@
+# 引擎架构地图
+
+> 给维护者和 AI 看的"往哪加代码"指南。13 个独立 crate，依赖单向无环。
+> 本文只讲结构，不重复 README 的特性清单。
+
+## 一句话
+
+`native-engine/` 是一个 **Cargo workspace**：根 package 只做 CLI 入口，引擎核心在 `crates/engine-*` 的 13 个独立 crate 里。每个 crate 可单独 `cargo check -p`，改一个模块不用重编整个引擎。
+
+## 依赖分层（箭头指向依赖，单向向下）
+
+```
+                    ┌─────────────────────┐
+                    │  native-engine      │  CLI 入口（main.rs + bin/*）
+                    │  （根 package）      │
+                    └──────────┬──────────┘
+                               │ 依赖全部
+        ┌──────────────────────┼──────────────────────┐
+        │                      │                      │
+   ┌────▼────┐            ┌────▼────┐            ┌────▼────┐
+   │ agx     │            │ window  │            │renderer │
+   │ 编译器  │            │ 窗口层  │            │ 16 pass │
+   │ + VM    │            │ winit   │            │ 编排    │
+   └─────────┘            └────┬────┘            └────┬────┘
+   独立，不依赖渲染栈           │ 依赖                  │ 依赖
+                               │                      │
+        ┌──────────────────────┴──────────────────────┤
+        │  算法层                                      │
+        │  geometry · gltf · particles · clusters      │
+        │  adaptive · profiler · raytracing · capabilities
+        └──────────────────────┬───────────────────────┘
+                               │ 依赖
+        ┌──────────────────────┴───────────────────────┐
+        │  基础层                                       │
+        │  math（Vec3/Mat4/Frustum，零内部依赖）        │
+        │  scene（场景数据结构，零内部依赖）             │
+        └───────────────────────────────────────────────┘
+```
+
+**规则**：依赖只能向下。底层 crate 不能 `use` 上层 crate。`tests/test_module_boundaries.py` 自动守这条。
+
+## 13 个 crate 的职责
+
+| crate | 职责 | 内部依赖 | 主要外部依赖 |
+|---|---|---|---|
+| `engine-math` | Vec3/Mat4/Frustum | 无 | bytemuck |
+| `engine-scene` | 场景 JSON 数据模型、加载/校验 | 无 | serde_json |
+| `engine-agx` | AGX 语言 lexer/parser/codegen/VM | 无 | serde_json |
+| `engine-capabilities` | GPU 能力探测、质量档位 | 无 | wgpu |
+| `engine-profiler` | GPU pass 计时 | 无 | wgpu, bytemuck |
+| `engine-geometry` | 程序化几何体（cube/sphere/…） | math | bytemuck |
+| `engine-clusters` | clustered lighting 分簇 | math | bytemuck |
+| `engine-particles` | CPU 粒子确定性模拟 | scene | bytemuck |
+| `engine-adaptive` | 自适应质量降级 | scene | — |
+| `engine-gltf` | glTF 2.0 解析（含骨骼动画、GLB） | math, geometry | draco-core, serde_json |
+| `engine-raytracing` | ray query BLAS/TLAS 阴影 | 场景数据 | wgpu |
+| `engine-renderer` | 16 pass 延迟管线编排、22 个 wgsl | 上面全部 | wgpu, ktx2, image |
+| `engine-window` | winit 窗口、键鼠交互 | renderer, adaptive, agx, math, scene | winit |
+
+## 新功能往哪加
+
+- **新的数学类型/图形算法** → `engine-math`
+- **新的场景字段**（如 decals、新后处理参数）→ `engine-scene` + 对应 shader 的 renderer
+- **新的程序化几何** → `engine-geometry`
+- **新的资产格式** → `engine-gltf`
+- **新的渲染 pass** → `engine-renderer`（shader 放 `crates/engine-renderer/src/shaders/`）
+- **新的 AI 工具/编译器特性** → `engine-agx` 或 `tools/mcp_server.py`
+- **新的独立子系统** → 新建 `crates/engine-<name>/`，在根 `Cargo.toml` 加 dependency + `lib.rs` 加 `pub use`
+
+加新 crate 后必须更新 `tests/test_module_boundaries.py` 的 crate 列表。
+
+## 兼容层
+
+根 `src/lib.rs` 用 `pub use engine_xxx as xxx;` re-export 所有 crate，所以外部代码仍可写 `native_engine::math::Vec3`、`native_engine::renderer::Renderer`。**新代码应直接依赖具体 crate**（`engine_math::Vec3`），re-export 只为兼容存量 bin。
+
+## 资产与测试
+
+- **assets/ 不在公开仓库**（CC0 模型 116 MB，本地保留）
+- 依赖资产的 Rust 测试用 `require_assets!()` 守卫，无资产时优雅跳过
+- `tools/ci_check.py` 是 CI 子集：跑 Rust workspace 全测 + 16 个无资产 Python 测试
+- `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
+
+## 双份 shader
+
+`src/shaders/`（诊断 bin rt_probe/rt_demo 用）和 `crates/engine-renderer/src/shaders/`（主渲染器用）是两份副本。改 shader 必须同时改两处，`tests/test_module_boundaries.py::test_shader_copies_in_sync` 用 SHA256 守着。
+
+## 验证命令
+
+```bash
+cd native-engine
+cargo check -p engine-math                 # 单 crate，2 秒
+cargo check --workspace                    # 全 workspace
+cargo test --workspace                     # 全部 Rust 测试
+python3 tools/ci_check.py                  # CI 子集（无资产可跑）
+python3 tools/verify_all.py --html          # 本地全量（需资产）
+```
