@@ -25,6 +25,17 @@ jobs:
             native-engine/target
           key: ${{ runner.os }}-cargo-${{ hashFiles('native-engine/Cargo.lock') }}
 
-      - name: CI gate
+      # 拆成独立 step：失败时 GitHub UI 能直接看到哪一步红，不用翻日志
+      - name: Build release binaries
         working-directory: native-engine
-        run: python3 tools/ci_check.py
+        run: |
+          cargo build --release -p agxc
+          cargo build --release --bin native-engine
+
+      - name: Rust tests
+        working-directory: native-engine
+        run: cargo test --workspace
+
+      - name: Python tests (no-asset subset)
+        working-directory: native-engine
+        run: python3 tools/ci_check.py --skip-build

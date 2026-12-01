@@ -38,13 +38,15 @@ def run(cmd: list[str]) -> tuple[int, str]:
 def main() -> int:
     checks: list[dict] = []
 
-    # 0. 先编译 release 二进制：全新 clone 没有 target/release/{agxc,native-engine}，
+    # 0. 编译 release 二进制：全新 clone 没有 target/release/{agxc,native-engine}，
     #    AGX/考试/文档测试直接引用 agxc；渲染测试靠 native-engine 存在才不 skip。
-    rc1, out1 = run(["cargo", "build", "--release", "-p", "agxc"])
-    rc2, out2 = run(["cargo", "build", "--release", "--bin", "native-engine"])
-    rc = 0 if (rc1 == 0 and rc2 == 0) else 1
-    checks.append({"name": "编译 release 二进制", "ok": rc == 0,
-                   "detail": "agxc + native-engine" if rc == 0 else (out1 + out2)[-300:]})
+    #    workflow 里已分步编译时传 --skip-build 避免重复。
+    if "--skip-build" not in sys.argv:
+        rc1, out1 = run(["cargo", "build", "--release", "-p", "agxc"])
+        rc2, out2 = run(["cargo", "build", "--release", "--bin", "native-engine"])
+        rc = 0 if (rc1 == 0 and rc2 == 0) else 1
+        checks.append({"name": "编译 release 二进制", "ok": rc == 0,
+                       "detail": "agxc + native-engine" if rc == 0 else (out1 + out2)[-300:]})
 
     # 1. Rust 全 workspace 单测（资产依赖测试已内置优雅跳过）
     rc, out = run(["cargo", "test", "--workspace"])
