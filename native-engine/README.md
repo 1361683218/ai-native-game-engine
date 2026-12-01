@@ -14,6 +14,8 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 **管线结构参考 Epic 公开文档，但不提取代码。**
 
+**模块分层（v4.7）**：引擎核心全在 `lib.rs`，`main.rs` 只做 CLI 入口——各模块可独立编译检查、被测试/工具直接 import，这是"模块可单独迭代"的基础设施。依赖单向无环：`math`/`scene` 零依赖 → `geometry`/`gltf`/`particles`/`clusters`/`adaptive`/`profiler`/`raytracing` 独立算法层 → `renderer` 顶层编排 → `window` 窗口层；`agx` 语言栈独立于渲染。`tests/test_module_boundaries.py` 钉住该边界。`cargo check --lib` 可单独验证核心，不必编整个 bin。
+
 ---
 
 ## 当前实现（多 pass 管线 + AGX 验收体系）

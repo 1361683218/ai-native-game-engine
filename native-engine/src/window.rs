@@ -5,8 +5,8 @@
 use crate::adaptive::AdaptiveQuality;
 use crate::renderer::Renderer;
 use crate::scene::Scene;
-use native_engine::agx::vm::{self, Runtime};
-use native_engine::agx::parser::Stmt;
+use crate::agx::vm::{self, Runtime};
+use crate::agx::parser::Stmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;

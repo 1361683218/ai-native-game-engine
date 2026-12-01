@@ -4,21 +4,10 @@
 //!   - 窗口：macOS 原生窗口 + 实时交互（--window）
 //! 所有渲染代码自主可控，pass 顺序提炼自 UE5.6 / Filament 源码。
 
-mod adaptive;
-mod capabilities;
-mod clusters;
-mod geometry;
-mod gltf;
-mod math;
-mod particles;
-mod profiler;
-mod raytracing;
-mod renderer;
-mod scene;
-mod window;
-
-use renderer::Renderer;
-use scene::Scene;
+// v4.7：引擎核心已提到 lib.rs，bin 只保留 CLI 入口。
+// 模块可独立编译检查、被测试和工具直接 import —— 模块可单独迭代的基础设施。
+use native_engine::renderer::Renderer;
+use native_engine::scene::Scene;
 use std::path::Path;
 
 const DEFAULT_WIDTH: u32 = 1280;
@@ -71,7 +60,7 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
         .await
         .expect("找不到 GPU adapter");
     // 平台能力探测 → 决定 features / 档位 / 特性开关
-    let caps = capabilities::GpuCapabilities::detect(&adapter);
+    let caps = native_engine::capabilities::GpuCapabilities::detect(&adapter);
     println!("GPU_CAPS_JSON:{}", caps.to_json());
     let want_profile = std::env::var_os("AGX_PROFILE").is_none() && caps.supports_timestamp;
     let mut features = if want_profile { caps.device_features() } else { wgpu::Features::empty() };
@@ -160,7 +149,7 @@ fn main() {
         }
         let explicit = args.get(1).filter(|s| !s.starts_with('-'));
         let scene_path = resolve_scene(explicit.map(String::as_str));
-        window::run(&scene_path);
+        native_engine::window::run(&scene_path);
         return;
     }
 

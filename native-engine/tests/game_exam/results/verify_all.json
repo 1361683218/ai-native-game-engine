@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-01T20:34:22+08:00",
+  "timestamp": "2026-12-01T20:42:05+08:00",
   "all_ok": true,
   "passed_gates": 8,
   "total_gates": 8,
@@ -10,15 +10,15 @@
       "detail": "134 passed / 0 failed",
       "raw": "     Running unittests src/bin/rt_demo.rs (target/debug/build/native-engine/6d03af3077e2297f/out/rt_demo-6d03af3077e2297f)\n     Running unittests src/bin/rt_probe.rs (target/debug/build/native-engine/9be78a7f784d8037/out/rt_probe-9be78a7f784d8037)\n     Running unittests src/bin/studio/main.rs (target/debug/build/native-engine/61c55cfc16253e7f/out/studio-61c55cfc16253e7f)\n   Doc-tests native_engine",
       "key": "rust",
-      "seconds": 0.96
+      "seconds": 6.53
     },
     {
-      "name": "Python 测试套件（24 文件）",
+      "name": "Python 测试套件（25 文件）",
       "ok": true,
       "detail": "全部通过",
       "raw": "",
       "key": "python",
-      "seconds": 55.52
+      "seconds": 57.8
     },
     {
       "name": "正式考试（20 题）",
@@ -1435,7 +1435,7 @@
       ],
       "score": "235/235",
       "key": "exam",
-      "seconds": 1.54
+      "seconds": 1.63
     },
     {
       "name": "裸考生答案（20 份）",
@@ -1443,7 +1443,7 @@
       "detail": "20/20 全 PASS（只凭文档写出）",
       "raw": "",
       "key": "bare",
-      "seconds": 1.55
+      "seconds": 1.65
     },
     {
       "name": "考生答案回归（11 份）",
@@ -1509,7 +1509,7 @@
       },
       "regressions": [],
       "key": "candidates",
-      "seconds": 1.32
+      "seconds": 1.29
     },
     {
       "name": "渲染基线",
@@ -1517,7 +1517,7 @@
       "detail": "全部渲染结果与基线一致",
       "raw": "977c3fa3aca6bf... luma=141.81\ncontact_shadow_demo  sha256=c774f923bb1a17c7... luma=69.66\nlut_cinematic        sha256=c8d55300a98e3b68... luma=67.92\nhzb_debug            sha256=1d97075609e85ddf... luma=92.05\ncull_stress          sha256=dac81b64bb7ac248... luma=153.95\ncsm-near-showcase    sha256=266421dab8a46432... luma=144.8\nao-disabled-demo     sha256=d9bc6fd56b703799... luma=152.65\n\n✓ 全部渲染结果与基线一致",
       "key": "render",
-      "seconds": 3.56
+      "seconds": 3.2
     },
     {
       "name": "文档代码块门禁",
@@ -1525,7 +1525,7 @@
       "detail": "文档代码块自检: 26/26 通过",
       "raw": "/AGX_LANG.md:480 (snippet)\nPASS agx/AGX_LANG.md:492 (full)\nPASS agx/AGX_LANG.md:508 (snippet+runtime)\nPASS agx/AGX_LANG.md:523 (snippet)\nPASS agx/AGX_LANG.md:568 (snippet)\nPASS agx/AGX_LANG.md:579 (snippet)\nPASS agx/AGX_LANG.md:597 (snippet)\nPASS agx/AGX_LANG.md:619 (snippet)\nPASS agx/AGX_LANG.md:639 (snippet)\nPASS agx/AGX_LANG.md:654 (snippet)\nPASS agx/AGX_LANG.md:691 (snippet)\n\n文档代码块自检: 26/26 通过",
       "key": "docs",
-      "seconds": 0.23
+      "seconds": 0.25
     },
     {
       "name": "全量 .agx 样例（44 文件）",
@@ -1533,7 +1533,7 @@
       "detail": "全部通过",
       "raw": "",
       "key": "samples",
-      "seconds": 0.31
+      "seconds": 0.4
     }
   ]
 }
