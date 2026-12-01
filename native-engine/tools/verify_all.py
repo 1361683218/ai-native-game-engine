@@ -416,7 +416,9 @@ def main() -> int:
     args = ap.parse_args()
 
     # 确保二进制就绪
-    rc, out = run(["cargo", "build", "--release", "--bin", "agxc", "--bin", "native-engine"])
+    rc1, out1 = run(["cargo", "build", "--release", "-p", "agxc"])
+    rc2, out2 = run(["cargo", "build", "--release", "--bin", "native-engine"])
+    rc, out = (0 if rc1 == 0 and rc2 == 0 else 1), out1 + out2
     if rc != 0:
         print("构建失败:\n" + out[-800:], file=sys.stderr)
         return 1

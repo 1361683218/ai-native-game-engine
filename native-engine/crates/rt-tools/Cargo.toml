@@ -1,0 +1,21 @@
+[package]
+name = "rt-tools"
+version = "0.1.0"
+edition = "2021"
+description = "硬件光追诊断工具（rt_probe / rt_demo）"
+
+[[bin]]
+name = "rt_probe"
+path = "src/rt_probe.rs"
+
+[[bin]]
+name = "rt_demo"
+path = "src/rt_demo.rs"
+
+[dependencies]
+engine-raytracing = { path = "../engine-raytracing" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+image = "0.25"
+serde_json = "1"

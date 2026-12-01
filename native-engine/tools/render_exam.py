@@ -141,7 +141,7 @@ def main() -> int:
 
     for tool in (AGXC, ENGINE):
         if not tool.exists():
-            print(f"缺少二进制 {tool}，请先 cargo build --release --bin agxc --bin native-engine", file=sys.stderr)
+            print(f"缺少二进制 {tool}，请先 cargo build --release -p agxc && cargo build --release --bin native-engine", file=sys.stderr)
             return 2
 
     print(f"[1/3] 跑 VM: {agx.name} × {args.frames} 帧 dt={args.dt}")

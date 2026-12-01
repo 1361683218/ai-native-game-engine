@@ -39,7 +39,17 @@
 
 **规则**：依赖只能向下。底层 crate 不能 `use` 上层 crate。`tests/test_module_boundaries.py` 自动守这条。
 
-## 13 个 crate 的职责
+## 3 个工具 crate（独立于引擎库）
+
+| crate | 产物 | 职责 | 依赖 |
+|---|---|---|---|
+| `agxc` | `target/release/agxc` | AGX 编译器 CLI（.agx → scene JSON） | engine-agx |
+| `studio` | `target/release/studio` | egui 三栏桌面工作台（AI 对话 + 预览 + 工程树） | engine-agx, engine-renderer, eframe, egui_dock, reqwest |
+| `rt-tools` | `rt_probe` / `rt_demo` | 硬件光追诊断工具 + 自有 shader | engine-raytracing, wgpu |
+
+工具 bin 拆出来之后，根 package 的依赖从 30+ 精简到主程序真正需要的 13 个 engine crate + wgpu/bytemuck/pollster/image。`src/bin/` 已清空，`src/shaders/` 已删除（诊断 shader 归 rt-tools，渲染 shader 归 engine-renderer）——原来的"双份 shader 副本"隐患从根上消失。
+
+## 13 个 engine crate 的职责
 
 | crate | 职责 | 内部依赖 | 主要外部依赖 |
 |---|---|---|---|

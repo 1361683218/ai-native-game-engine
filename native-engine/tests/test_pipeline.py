@@ -89,13 +89,13 @@ class TestRenderPipeline(unittest.TestCase):
                           "Bright+BlurH Pass", "Blur V Pass", "Composite Pass"):
             self.assertIn(pass_name, main_src, f"缺少 pass: {pass_name}")
         # 延迟渲染的核心结构：GBuffer MRT + 从深度重建世界坐标
-        self.assertIn("textureLoad(gbuffer_a", (ROOT / "src" / "shaders" / "lighting.wgsl").read_text())
+        self.assertIn("textureLoad(gbuffer_a", (ROOT / "crates" / "engine-renderer" / "src" / "shaders" / "lighting.wgsl").read_text())
         self.assertIn("inverse", (ROOT / "crates" / "engine-math" / "src" / "lib.rs").read_text())
 
     def test_rt_shadow_integrated_into_lighting(self):
         """v4.1：RT 阴影必须参与 BRDF 合成，且与 shadow map 取更暗者。
         直接替换会丢掉投射到地面的阴影（出图实测过），所以钉住 min 合成。"""
-        lighting = (ROOT / "src" / "shaders" / "lighting.wgsl").read_text()
+        lighting = (ROOT / "crates" / "engine-renderer" / "src" / "shaders" / "lighting.wgsl").read_text()
         self.assertIn("rt_shadow_tex", lighting, "Lighting 未绑定 RT visibility 纹理")
         self.assertIn("min(shadow_vis", lighting, "RT 阴影应与传统阴影取更暗者，不是替换")
         self.assertIn("u.csm_params.w", lighting, "缺少 RT 阴影开关（默认 0 零回归）")

@@ -4,7 +4,7 @@
 
 use wgpu::util::DeviceExt;
 
-const SHADER: &str = include_str!("../shaders/rt_probe.wgsl");
+const SHADER: &str = include_str!("shaders/rt_probe.wgsl");
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]

@@ -8,39 +8,26 @@ version = "0.1.0"
 edition = "2021"
 description = "AI-native 3D engine built from scratch with Rust + wgpu"
 
+# 根 package 只保留主程序（离屏渲染 + 窗口模式）真正需要的依赖。
+# 工具 bin 已拆到独立 crate：agxc / studio / rt-tools（各自管理依赖）。
 [dependencies]
-engine-capabilities = { path = "crates/engine-capabilities" }
+engine-math = { path = "crates/engine-math" }
+engine-scene = { path = "crates/engine-scene" }
+engine-geometry = { path = "crates/engine-geometry" }
+engine-gltf = { path = "crates/engine-gltf" }
+engine-particles = { path = "crates/engine-particles" }
+engine-clusters = { path = "crates/engine-clusters" }
 engine-profiler = { path = "crates/engine-profiler" }
 engine-raytracing = { path = "crates/engine-raytracing" }
 engine-agx = { path = "crates/engine-agx" }
-engine-geometry = { path = "crates/engine-geometry" }
-engine-clusters = { path = "crates/engine-clusters" }
-engine-particles = { path = "crates/engine-particles" }
-engine-adaptive = { path = "crates/engine-adaptive" }
-engine-gltf = { path = "crates/engine-gltf" }
 engine-renderer = { path = "crates/engine-renderer" }
 engine-window = { path = "crates/engine-window" }
-engine-math = { path = "crates/engine-math" }
-engine-scene = { path = "crates/engine-scene" }
+engine-capabilities = { path = "crates/engine-capabilities" }
+engine-adaptive = { path = "crates/engine-adaptive" }
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
-serde_json = "1"
-winit = "0.30"
 image = "0.25"
-# 高模资产格式支持：Draco 几何压缩（Sketchfab/Khronos 高模普遍使用）
-draco-core = { version = "2.5", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
-# KTX2/Basis Universal 纹理：glTF 高模普遍用 KTX2 压缩贴图
-ktx2-rw = "0.2"
-# AI Game Studio 桌面端：egui 工具 UI + HTTP 调 LLM（API key 只存内存）
-eframe = "0.36.2"
-egui = "0.36.2"
-egui_dock = "0.21.0"  # UE/VSCode 式可拖动停靠面板
-reqwest = { version = "0.11", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-
-[[bin]]
-name = "studio"
-path = "src/bin/studio/main.rs"
 
 [profile.release]
 opt-level = 3

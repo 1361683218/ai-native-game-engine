@@ -7,7 +7,7 @@
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
-const SHADER: &str = include_str!("../shaders/rt_demo.wgsl");
+const SHADER: &str = include_str!("shaders/rt_demo.wgsl");
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]

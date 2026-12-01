@@ -33,7 +33,7 @@ def _run_compiler(src_path: str | Path, registry: str | Path | None = None) -> d
     """调 Rust 编译器，返回完整结果（ok + scene + scripts 或 ok=false + 错误）。"""
     if not AGXC.exists():
         return {"ok": False, "error": f"编译器不存在: {AGXC}",
-                "next": "cd 项目根 && cargo build --release --bin agxc"}
+                "next": "cd 项目根 && cargo build --release -p agxc"}
     cmd = [str(AGXC), str(src_path)]
     if registry is not None:
         cmd += ["--registry", str(registry)]
@@ -42,7 +42,7 @@ def _run_compiler(src_path: str | Path, registry: str | Path | None = None) -> d
         return json.loads(proc.stdout.strip())
     except Exception as exc:
         return {"ok": False, "error": f"编译器调用失败: {exc}",
-                "next": "检查 .agx 语法；cargo build --release --bin agxc"}
+                "next": "检查 .agx 语法；cargo build --release -p agxc"}
 
 
 def compile_source(src: str, registry: str | Path | None = None) -> dict[str, Any]:
@@ -83,7 +83,7 @@ def run_vm(source: str | None = None, *, path: str | None = None,
     """
     if not AGXC.exists():
         return {"ok": False, "error": f"编译器不存在: {AGXC}",
-                "next": "cd 项目根 && cargo build --release --bin agxc"}
+                "next": "cd 项目根 && cargo build --release -p agxc"}
     if source:
         p = Path(tempfile.mkstemp(suffix=".agx")[1])
         p.write_text(source, encoding="utf-8")
@@ -115,7 +115,7 @@ def capabilities() -> dict[str, Any]:
     """引擎真实能力清单——从 Rust 编译器单一数据源读，AI 不用猜/读文档。"""
     if not AGXC.exists():
         return {"ok": False, "error": f"编译器不存在: {AGXC}",
-                "next": "cd 项目根 && cargo build --release --bin agxc"}
+                "next": "cd 项目根 && cargo build --release -p agxc"}
     try:
         proc = subprocess.run([str(AGXC), "--capabilities"], capture_output=True,
                               text=True, cwd=str(ROOT), timeout=10)
@@ -124,7 +124,7 @@ def capabilities() -> dict[str, Any]:
         return r
     except Exception as exc:
         return {"ok": False, "error": f"能力查询失败: {exc}",
-                "next": "cargo build --release --bin agxc"}
+                "next": "cargo build --release -p agxc"}
 
 
 def compile(path: str | Path, registry: str | Path | None = None) -> dict[str, Any]:

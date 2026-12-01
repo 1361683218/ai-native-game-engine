@@ -28,6 +28,15 @@ class TestModuleBoundaries(unittest.TestCase):
             self.assertTrue((d / "Cargo.toml").exists(), f"缺 crate: engine-{mod}")
             self.assertTrue((d / "src" / "lib.rs").exists(), f"缺 lib.rs: engine-{mod}")
 
+    def test_tool_crates_are_separate(self):
+        """工具 bin 必须独立成 crate，不能挤在根 package 里。"""
+        crates = ROOT / "crates"
+        for name in ("agxc", "studio", "rt-tools"):
+            d = crates / name
+            self.assertTrue((d / "Cargo.toml").exists(), f"缺工具 crate: {name}")
+        self.assertFalse((ROOT / "src" / "bin").exists(),
+                         "src/bin 应为空——所有 bin 已拆到独立 crate")
+
     def test_bin_does_not_declare_modules(self):
         main = (ROOT / "src" / "main.rs").read_text(encoding="utf-8")
         for mod in ("adaptive", "clusters", "geometry", "gltf", "math",
@@ -53,21 +62,6 @@ class TestModuleBoundaries(unittest.TestCase):
         self.assertIn("scene", renderer_deps)
         self.assertNotIn("window", renderer_deps,
                          "renderer 不应依赖 window（窗口是更上层）")
-
-    def test_shader_copies_in_sync(self):
-        """src/shaders（诊断 bin 用）与 renderer crate 内的副本必须一致。"""
-        import hashlib
-        old = ROOT / "src" / "shaders"
-        new = ROOT / "crates" / "engine-renderer" / "src" / "shaders"
-        if not old.exists() or not new.exists():
-            self.skipTest("shader 目录不完整")
-        for f in old.glob("*.wgsl"):
-            twin = new / f.name
-            if not twin.exists():
-                continue
-            h1 = hashlib.sha256(f.read_bytes()).hexdigest()
-            h2 = hashlib.sha256(twin.read_bytes()).hexdigest()
-            self.assertEqual(h1, h2, f"{f.name} 两处副本不同步——请同时更新")
 
 
 if __name__ == "__main__":

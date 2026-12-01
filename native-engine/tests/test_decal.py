@@ -49,7 +49,7 @@ class TestDecal(unittest.TestCase):
 
     def test_shader_has_decal_logic(self):
         """shader 静态检查：decal storage + 法线过滤 + albedo 混合必须都在。"""
-        lighting = (ROOT / "src" / "shaders" / "lighting.wgsl").read_text(encoding="utf-8")
+        lighting = (ROOT / "crates" / "engine-renderer" / "src" / "shaders" / "lighting.wgsl").read_text(encoding="utf-8")
         self.assertIn("var<storage, read> decals", lighting)
         self.assertIn("decal_count.x", lighting)
         self.assertIn("facing", lighting, "缺少法线过滤")
