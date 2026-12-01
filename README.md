@@ -4,6 +4,12 @@
 
 引擎是回答这个问题的载体——要客观验收 AI 写的游戏，你得先有一个能跑、能看、能逐像素比对的底座。于是有了下面这套东西。
 
+**渲染能力实拍**（Khronos Sponza，19 万顶点 / 26 万三角形，自研 glTF 解析器 + 16 pass 延迟管线）：
+
+![Sponza 拱廊渲染](native-engine/docs/screenshots/sponza_hero.png)
+
+**20 道考题的画面证据总览**（评分器逐像素比对的真实输出）：
+
 ![20 道考题的画面证据总览](native-engine/docs/screenshots/exam_contact_sheet.png)
 
 ## 核心：一套不哄人的验收体系

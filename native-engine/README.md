@@ -391,7 +391,7 @@ cargo test                                     # 4 项相机交互单测
 当前状态：**管线骨架与验收体系完整，资产与高级特性仍是主要差距**：
 - ✅ 管线层：16 pass（阴影→GBuffer→SSAO→延迟光照→粒子→SSR→SSGI→玻璃→体积雾→运动模糊→景深→TAA→自动曝光→bloom→tonemap），点光源解耦，HDR 中间目标，数据驱动场景
 - ✅ 交付层：原生窗口 + 实时交互 + dmg 双击启动（120 FPS 实测）
-- ✅ 内容层：8 个 CC0 PBR 模型（含 CC0 铁塔地标）+ 22 组件城堡模块 + Fox 骨骼动画；程序化天空（日夜/云/星空）+ 粒子；但无草地/水面，多数旧模型仍偏摆件级
+- ✅ 内容层：19 个 PBR 资产（含 Khronos Sponza 19 万顶点巨构宫殿 + Fox 骨骼动画 + 雕像柱廊）；程序化天空（日夜/云/星空）+ 粒子；`docs/screenshots/sponza_hero.png` 是真实渲染门面图。但多数小模型（水果/头盔/瓶子）偏摆件级，无草地/水面
 - ⚠️ 高级特性：Nanite / 完整 Lumen 未实现；SSGI 无时域累积 / HiZ / PMREM，噪点高于 Lumen；屏幕空间玻璃中心有单层折射暗核；粒子无软粒子深度差混合；运动模糊无 per-object velocity（靠深度重投影近似）
 - ✅ 硬件光追（v4.0~v4.3）：M4 Pro/Metal 上 ray query 真跑——静态几何烘世界空间顶点建 BLAS/TLAS，`rt_shadow_debug=true` 时查 TLAS 得逐像素 visibility，**与 shadow map 取更暗者**进入 BRDF 阴影合成（不替换，否则丢地面投影）；`AGX_NO_RT=1` 优雅回退；`tests/test_rt.py` 运行时门禁守住 limits/BLAS_INPUT/回退路径
 - ⚠️ RT 边界：**二值阴影**（无软阴影，见下方已关闭方向）；骨骼动画 mesh 不进 AS（顶点每帧变，BLAS 不重建会出错）；无时域累积；CPU 端逐实体提交的 draw call 上限仍未解除（见 docs/engine-ceiling.md）
