@@ -46,3 +46,4 @@ web-engine/projects/*/final.png
 native-engine/tests/game_exam/results/dev_loop.json
 native-engine/tests/game_exam/results/material_contract.json
 native-engine/llm_config.json
+native-engine/crates/studio/studio/
