@@ -91,6 +91,20 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## AI 能力闭环验证（裸考生实测）
+
+2026-12-02 让隔离子代理只凭文档用三个新能力搭场景，结果发现**能力割裂**：
+`add_component` 和 `post.pass_order` 当时只存在于 MCP/JSON 层，AI 写 `.agx` 够不着；
+`yield_wait` 存在但 AGX_LANG.md 零覆盖。子代理如实报告"做不到"而非硬编假语法。
+
+修复：把两个能力下沉到 AGX 语言层（`add_component` 编译期展开到 entities[].components；
+`post.pass_order` 是唯一接受字符串数组的属性），并补齐 AGX_LANG.md 第 15/16 章 +
+BRIEF.md 能力说明。`tests/test_ai_newcap_loop.py` 把闭环固化：AI 写的 .agx 必须能编译、
+编译产物含组件/pass_order、且能真渲染出图。
+
+**经验**：能力"能编译"≠"AI 能用"。新能力必须（1）在 AI 实际写的那一层可用、
+（2）在 AI 实际读的文档里写明、（3）由裸考生实测验证。
+
 ## AGX 协程（yield_wait）
 
 `yield_wait(sec)` 让 AI 写顺序时序脚本，不用把逻辑拆成每帧 if：

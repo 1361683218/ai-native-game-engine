@@ -49,6 +49,8 @@ AGX 是本项目自研的场景+运行时语言：
 
 ## 核心能力（务必按真实语义写）
 - `scene "name":` 头 + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=...)`、`add_model`、`add_light`
+  - **v2.3 组件**：`add_component("hero", "light", color=Vector3(1,0,0), radius=8, intensity=12)`——给实体挂光源/粒子组件，编译期写进场景，引擎加载时真展开（不是死元数据）。type 只允许 `light`/`emitter`；参数必须关键字形式；位置缺省继承宿主中心，想照亮实体表面要显式给 `position=`
+  - **v2.3 后处理编排**：`post.pass_order = ["fog", "ssr"]`——合法项 `ssr/ssgi/glass/fog/motion_blur/dof`；不写=默认顺序；没列出的 pass 不跑；TAA 不在此列表（用 `post.taa_enabled`）
 - `func _update(dt):` 运行时每帧：
   - `persist x = 0` 跨帧持久状态（分数、速度、方向）；`var x = expr` 每帧重算
   - 实体读写：`player.position.x = player.position.x + ...`（x/y/z 分量）、`gem.color.r`
@@ -71,6 +73,7 @@ AGX 是本项目自研的场景+运行时语言：
   - **v1.2 运行时自由相机**：`camera.position = Vector3(x,y,z)` + `camera.look_at = Vector3(x,y,z)`（两者同时设才生效，逐帧驱动穿越运镜）；`camera.far/near/shadow_extent` 可设
   - **v1.2 真缩放**：`add_model("id", "model.gltf", scale=12)`——`target_height` 只用于取景不算真缩放
   - **v1.3 运行时属性校验**：`_update` 里 `camera.nope = 1` / `p.position.w = 3` 也当场报错（带拼写建议）；只有白名单内的属性和 x/y/z、r/g/b 轴可写
+  - **v1.4 协程**：`yield_wait(sec)` 挂起函数体——本帧停在这，sec 秒后从下一句继续，一次性脚本跑完不再重跑。要"等2秒再做B"用它；"每3秒触发"用 `every(3)`。dt=0.1 下 yield_wait(0.3) 约在第4帧恢复（逐帧离散）
   - 数组/字典：`var a = [1,2,3]`、`persist cache = {}`；**v0.4 运行时可写**：`a[i] = x` / `cache["k"] = v` / `cache[k] = v`；`len(x) / has(d,k) / keys(d)`
   - v0.6 容器方法：`arr.append(x)` / `arr.pop_back()` / `arr.erase(i)` / `d.erase(k)` / `arr.clear()`（LRU/队列基础）
   - 字符串：`str(x)` 与 `"chunk_" + str(i)` 拼接（数字加法仍是数字）

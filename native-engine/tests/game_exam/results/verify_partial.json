@@ -1,16 +1,16 @@
 {
-  "timestamp": "2026-12-02T13:00:18+08:00",
+  "timestamp": "2026-12-02T13:34:39+08:00",
   "all_ok": true,
   "passed_gates": 1,
   "total_gates": 1,
   "gates": [
     {
-      "name": "文档代码块门禁",
+      "name": "裸考生答案（20 份）",
       "ok": true,
-      "detail": "文档代码块自检: 26/26 通过",
-      "raw": "/AGX_LANG.md:480 (snippet)\nPASS agx/AGX_LANG.md:492 (full)\nPASS agx/AGX_LANG.md:508 (snippet+runtime)\nPASS agx/AGX_LANG.md:523 (snippet)\nPASS agx/AGX_LANG.md:568 (snippet)\nPASS agx/AGX_LANG.md:579 (snippet)\nPASS agx/AGX_LANG.md:597 (snippet)\nPASS agx/AGX_LANG.md:619 (snippet)\nPASS agx/AGX_LANG.md:639 (snippet)\nPASS agx/AGX_LANG.md:654 (snippet)\nPASS agx/AGX_LANG.md:691 (snippet)\n\n文档代码块自检: 26/26 通过",
-      "key": "docs",
-      "seconds": 0.24
+      "detail": "20/20 全 PASS（只凭文档写出）",
+      "raw": "",
+      "key": "bare",
+      "seconds": 2.52
     }
   ]
 }

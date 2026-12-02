@@ -24,12 +24,12 @@ pub(crate) const OBJ_PROPS: &[(&str, &[&str])] = &[
     ("sky", &["procedural", "time_of_day", "cycle_speed", "cloud_cover", "cloud_speed", "star_intensity", "turbidity"]),
     ("fog", &["density", "color", "height_falloff", "scatter_g", "inscatter", "start", "max_distance", "steps"]),
     ("light", &["direction", "color", "intensity", "sun_disc"]),
-    ("post", &["exposure", "bloom_threshold", "bloom_intensity", "particle_intensity", "glass_ior", "glass_dispersion", "glass_blur", "glass_thickness", "ssr_intensity", "ssgi_intensity", "motion_blur_enabled", "motion_blur_intensity", "motion_blur_samples"]),
+    ("post", &["exposure", "bloom_threshold", "bloom_intensity", "particle_intensity", "glass_ior", "glass_dispersion", "glass_blur", "glass_thickness", "ssr_intensity", "ssgi_intensity", "motion_blur_enabled", "motion_blur_intensity", "motion_blur_samples", "pass_order"]),
 ];
 
 const METHODS: &[&str] = &[
     "add_model", "add_entity", "add_light", "frame_subject", "apply_camera_path",
-    "add_particles",
+    "add_particles", "add_component",
 ];
 const SHAPES: &[&str] = &["plane", "cube", "sphere", "cylinder", "cone", "torus"];
 
@@ -191,6 +191,23 @@ fn eval_vec3(e: &Expr, line: usize) -> Result<[f64; 3], CompileError> {
     }
 }
 
+/// v2.3: add_component 关键字参数的值 → JSON（有限子集，避免把运行时表达式塞进场景）
+fn eval_param_value(e: &Expr, line: usize) -> Result<Value, CompileError> {
+    match e {
+        Expr::Num(n) => Ok(json!(n)),
+        Expr::Str(s) => Ok(json!(s)),
+        Expr::Bool(b) => Ok(json!(b)),
+        Expr::Vector3(a, b, c) => Ok(json!([eval_num(a, line)?, eval_num(b, line)?, eval_num(c, line)?])),
+        Expr::Array(items) => {
+            let mut out = Vec::new();
+            for it in items { out.push(eval_param_value(it, line)?); }
+            Ok(json!(out))
+        }
+        _ => Err(err(line, "E_EXPR", "组件参数只支持数字/字符串/Vector3/数组".into(),
+            "如 color=Vector3(1,0,0), radius=8".into())),
+    }
+}
+
 pub struct Output {
     pub scene: Value,
     pub scripts: Vec<(f64, String, String)>, // (time, path, func)
@@ -348,9 +365,22 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                     Expr::Index(_, _) => return Err(err(line, "E_INDEX",
                         "下标访问求不出值（越界或 key 不存在）".into(),
                         "检查数组长度或字典 key；下标必须编译期可确定".into())),
+                    // v2.3: post.pass_order 是唯一接受字符串数组的属性（后处理链编排）
+                    Expr::Array(items) if obj == "post" && prop == "pass_order" => {
+                        let mut arr = Vec::new();
+                        for it in items {
+                            match it {
+                                Expr::Str(s) => arr.push(json!(s)),
+                                _ => return Err(err(line, "E_EXPR",
+                                    "pass_order 只接受字符串数组".into(),
+                                    "post.pass_order = [\"fog\", \"ssr\"]".into())),
+                            }
+                        }
+                        json!(arr)
+                    }
                     Expr::Array(_) | Expr::Dict(_) => return Err(err(line, "E_EXPR",
                         "数组/字典不能直接赋给对象属性".into(),
-                        "用 a[i] 或 d[\"k\"] 取出单个值再赋值".into())),
+                        "用 a[i] 或 d[\"k\"] 取出单个值再赋值（pass_order 除外）".into())),
                     _ => return Err(err(line, "E_EXPR", "这个表达式还不能用于属性赋值".into(),
                         "用数字/字符串/Vector3/已定义实体名".into())),
                 };
@@ -541,6 +571,60 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                             "position": pos, "color": color,
                             "radius": radius, "intensity": intensity,
                         }));
+                    }
+                    "add_component" => {
+                        // v2.3: add_component("entity_id", "light"|"emitter", key=value...)
+                        // 编译期展开到 scene.entities[].components[]；引擎加载时再展开成
+                        // 场景级粒子/光源——AI 在 .agx 里就能挂组件，不必跳出语言用 MCP。
+                        if args.len() < 2 {
+                            return Err(err(line, "E_ARGS",
+                                "add_component 需要宿主 id 和组件类型".into(),
+                                "add_component(\"hero\", \"light\", color=Vector3(1,0,0), radius=8)".into()));
+                        }
+                        let eid = match &args[0] {
+                            Expr::Str(s) => s.clone(),
+                            _ => return Err(err(line, "E_TYPE", "宿主 id 要是字符串".into(),
+                                "add_component(\"hero\", \"light\", ...)".into())),
+                        };
+                        let ctype = match &args[1] {
+                            Expr::Str(s) if s == "light" || s == "emitter" => s.clone(),
+                            Expr::Str(s) => return Err(err(line, "E_ARGS",
+                                format!("未知组件类型 '{}'", s),
+                                "可选: light / emitter".into())),
+                            _ => return Err(err(line, "E_TYPE", "组件类型要是字符串".into(),
+                                "add_component(\"hero\", \"light\", ...)".into())),
+                        };
+                        let mut comp = json!({"type": ctype});
+                        for a in &args[2..] {
+                            if let Expr::Call(f, kv) = a {
+                                if f == "__kw" {
+                                    let key = match kv.first() {
+                                        Some(Expr::Str(s)) => s.clone(),
+                                        _ => continue,
+                                    };
+                                    let v = kv.get(1).ok_or_else(||
+                                        err(line, "E_ARGS", format!("组件参数 {} 缺值", key),
+                                            "color=Vector3(1,0,0)".into()))?;
+                                    comp[key] = eval_param_value(v, line)?;
+                                }
+                            } else {
+                                return Err(err(line, "E_ARGS",
+                                    "组件参数必须写关键字形式".into(),
+                                    "用 color=Vector3(1,0,0) 而不是裸 Vector3".into()));
+                            }
+                        }
+                        let entities = scene.get("entities").and_then(|v| v.as_array())
+                            .ok_or_else(|| err(line, "E_ARGS",
+                                "还没有实体可挂组件".into(),
+                                "先 add_entity(\"hero\", ...) 再 add_component".into()))?;
+                        let idx = entities.iter().position(|e|
+                            e.get("id").and_then(|v| v.as_str()) == Some(eid.as_str()))
+                            .ok_or_else(|| err(line, "E_ARGS",
+                                format!("没有实体 '{}'", eid),
+                                "用 add_entity 先建实体，或检查 id 拼写".into()))?;
+                        let ent = &mut scene["entities"][idx];
+                        if ent.get("components").is_none() { ent["components"] = json!([]); }
+                        ent["components"].as_array_mut().unwrap().push(comp);
                     }
                     "frame_subject" => {
                         // 编译期取景：优先用 add_model 的 target_height，

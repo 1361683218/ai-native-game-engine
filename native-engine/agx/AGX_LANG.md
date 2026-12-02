@@ -10,6 +10,8 @@
 > v1.0：真正的类型系统（注解生效并校验）+ 错误恢复（try/except）——补上最后两块核心架构。
 > v1.2：运行时自由相机（VM 逐帧写 camera.position/look_at）+ add_model scale 真缩放——让考试答案直接出穿越视频。
 > v1.3：运行时赋值也严格校验属性名/轴名（压幻觉补洞）+ 文档代码块门禁升级。
+> v1.4：`yield_wait(sec)` 协程——挂起函数体，到期从下一句继续；一次性脚本跑完不再重跑。
+> v2.3：`add_component()` 挂组件 + `post.pass_order` 编排后处理链——AI 写 .agx 就能用，不必跳出语言调 MCP 工具。
 > v1.4~v1.9：视觉评分 / 像素指纹 / 防作弊隐藏帧 / 阈值泛化 / mood 真生效 / 方法签名可发现性。
 > v3.0：考场统一入口（`tools/exam_cli.py`）——题单与评分器同源，考生不会再漏看题目。
 > v3.1：压轴题（布料模拟 / SDF 步进）逼出的真语言补洞——**数组变量的分量读写**
@@ -710,3 +712,76 @@ func _update(dt):
 现在双路径验证：编译期失败改走 VM；VM 报「未定义变量/越界」视为片段上下文缺失而放行，
 报「没有属性/未知方法/语法错」仍判 FAIL——门禁能力不降级。同时修了 5 个原本不能独立解析的
 文档示例（`...` 占位、裸表达式当语句、函数定义混在片段里）。24/24 通过。
+
+## 15. v1.4：协程 yield_wait（2026-12-02）
+
+`yield_wait(sec)` 让 AI 写**顺序时序脚本**，不用把逻辑拆成每帧 if 判断：
+
+```gdscript
+scene "yield-demo":
+    mood day
+func _update(dt):
+    print("start")
+    yield_wait(0.5)
+    print("after-half-second")
+```
+
+语义：
+- 执行到 `yield_wait` 时**挂起函数体**：本帧后续语句不执行，下一帧从挂起点继续判断
+- 累计 `sec` 秒后（绝对时间比较，带 1e-9 容差消浮点误差）从**下一句**恢复
+- 一次性脚本：恢复并跑完剩余语句后，后续帧不再从头重跑（避免 `start` 反复打印）
+- 负秒数报 `E_ARGS`；`yield_wait(0)` 表示下一帧继续
+
+**与定时器的区别**：`after(sec)` / `timer_done(name)` 只是查询——逻辑仍每帧跑完整个 body；
+`yield_wait` 真挂起后续语句。要"等 2 秒再做 B"用 yield_wait，要"每 3 秒触发一次"用 `every(3)`。
+
+时序是逐帧离散的：dt=0.1、yield_wait(0.3) 在 t≈0.4 恢复（第 4 帧），不是精确 t=0.3。
+
+## 16. v2.3：组件与后处理链编排（2026-12-02）
+
+两个能力都在 `.agx` 语言层——AI 只写场景文件就够，**不必跳出语言去调 MCP 工具**。
+
+### 16.1 add_component：给实体挂组件
+
+```gdscript
+scene "neon":
+    mood night
+func _ready():
+    add_entity("hero", "cube", Vector3(0, 0, 0))
+    add_component("hero", "light", color=Vector3(1, 0, 0), radius=8, intensity=12)
+```
+
+- 第一个参数：宿主实体 id（字符串，必须先用 `add_entity` 建好）
+- 第二个：组件类型，只允许 `light` / `emitter`
+- 其余必须写关键字形式：`color=` / `radius=` / `intensity=`（light）、`count=` / `lifetime=` / `speed=` 等（emitter）
+- 值只支持数字 / 字符串 / `Vector3` / 数组；运行时表达式不行（编译期要写进 JSON）
+- 编译期展开到 `scene.entities[].components[]`，引擎加载时再展开成场景级光源/粒子——**真生效，不是死元数据**
+
+**坑**：组件位置缺省继承宿主实体中心。灯挂在实体中心可能被实体自己挡住看不见——
+想照亮实体表面，显式给个偏移位置（如 `position=Vector3(2, 3, 2)`），或把灯挂到旁边的空实体上。
+
+### 16.2 post.pass_order：编排后处理链
+
+```gdscript
+scene "ordered":
+    mood night
+func _ready():
+    post.ssr_intensity = 0.6
+    post.pass_order = ["fog", "ssr"]
+```
+
+- 合法项：`ssr` / `ssgi` / `glass` / `fog` / `motion_blur` / `dof`
+- 不写或空数组 = 默认顺序（`ssr→ssgi→glass→fog→motion_blur→dof`），零回归
+- 没列出的 pass 不跑；前置条件不满足的（如 `ssr_intensity=0`）自动跳过
+- TAA 是链尾历史累积阶段，**不在此列表**——用 `post.taa_enabled` 控制
+- 这是唯一接受字符串数组的属性；其它对象属性仍不支持数组赋值
+
+### 16.3 三层能力别搞混
+
+| 层 | 怎么调 | 例子 |
+|---|---|---|
+| AGX 语言层 | 写进 `.agx`，编译进 scene JSON | `add_light` / `add_component` / `post.pass_order` / `yield_wait` |
+| MCP 工具层 | AI 通过工具调用，操作内存场景 | `add_component` 工具 / `reflect` / `render_video` |
+| scene JSON 字段 | 直接写场景文件 | `entities[].components` / `post.pass_order` |
+
+同一能力可能在多层都有入口（如 `add_component`），但写 `.agx` 时用语言层写法即可。
