@@ -105,6 +105,12 @@ visual_probe(png="projects/x/render.png", region=[0.42,0.48,0.10,0.20],
 关键指标是 **chroma**（RGB 通道均值差）——纯灰面即使有光照渐变（方差 74）色度也约 5，
 修好材质后约 13。`not_flat` 按色度判定，不会被光照渐变骗过。
 
+**v5.9 材质视觉契约**：`verify_visuals(png, scene)` 一条命令全场景体检——引擎内置每种
+material 的视觉指纹（brick 偏红 r-g≥8 / wood 暖棕 / marble 偏冷有纹理 / terrazzo 高方差彩点），
+自动定位每个实体、采样、比对，**AI 不用写 expect**。阈值从黄金渲染提取，不拍脑袋。
+关键设计：terrazzo 色度只有 2（跟灰面一样）靠方差判据通过——契约按材质定制而非一刀切。
+退化图实测：精确抓到 brick（r-g=-2.8、chroma=3.3），其它三个材质零误报。
+
 **v5.8 自动定位**：不用再人工给坐标——传 `entity_id` + `scene`，工具从实体 AABB +
 相机参数反投影算出屏幕 region（与 `engine-math::Mat4::look_at` 约定完全一致：
 `z=eye-target`、`x=up×z`，注意不是 `forward` 方向，否则左右会反）。默认 `shrink=0.15`

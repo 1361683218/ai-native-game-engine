@@ -441,6 +441,16 @@
     ],
     "required": []
   },
+  "verify_visuals": {
+    "params": [
+      "png",
+      "scene",
+      "shrink"
+    ],
+    "required": [
+      "png"
+    ]
+  },
   "reflect": {
     "params": [
       "entity_id",

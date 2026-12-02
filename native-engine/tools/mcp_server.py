@@ -94,8 +94,10 @@ WORKFLOW = [
     "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
     "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
     "6) validate 查结构 → scene_doctor 查语义（穿模/埋地/灯失效/出画）→ render 看画面；"
-    "★ 别只靠肉眼：visual_probe(png, entity_id='hero', scene=场景, expect={min_chroma:10}) "
-    "自动定位实体的屏幕区域做机器断言（不用猜 region 坐标；也可传 region=[x,y,w,h]）——"
+    "★ 别只靠肉眼：verify_visuals(png, scene=场景) 全场景材质体检——引擎内置每种 material 的"
+    "视觉指纹，自动定位+采样+比对，不用 AI 写 expect 就能抓「材质退化成纯灰」（v5.9）；"
+    "要查单个区域用 visual_probe(png, entity_id='hero', scene=场景, expect={min_chroma:10}) "
+    "自动定位（不用猜 region 坐标；也可传 region=[x,y,w,h]）——"
     "全图 STATS_JSON 抓不到「某个面纯灰/材质退化」（v5.6 brick 正面 bug 就是这么抓的）；"
     "suggested_patch 可直接喂 patch_scene",
     "7) 交付：produce(deliver='video') 或 render_video(name) 出 MP4（出片自带裁切门禁+黑帧抽查）；"
@@ -116,7 +118,7 @@ TOOL_GROUPS = {
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
              "particle_presets", "apply_particle_preset", "add_particles", "generate_lut"],
     "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
-    "delivery": ["validate", "scene_doctor", "render", "visual_probe", "render_video", "save_scene",
+    "delivery": ["validate", "scene_doctor", "render", "visual_probe", "verify_visuals", "render_video", "save_scene",
                  "load_scene", "list_scenes", "scene_state", "launch_window", "package"],
 }
 
@@ -863,6 +865,18 @@ TOOLS = [
             "shrink": {"type": "number", "description": "自动定位时边缘收缩比例，默认 0.15"},
             "expect": {"type": "object", "description": "可选断言：min_chroma（色度下限，抓灰面退化，最关键）/ min_variance / max_variance / not_flat / mean_rgb_near + tolerance / min_dominant_ratio"},
         }, "required": []},
+    },
+    {
+        "name": "verify_visuals",
+        "description": ("材质视觉契约体检（v5.9）：渲染后一条命令全场景体检。内置每种 material 的"
+                        "视觉指纹（brick 偏红/wood 暖棕/marble 偏冷有纹理/terrazzo 高方差彩点），"
+                        "自动定位每个实体、采样、比对——AI 不用知道该断言什么就能抓到"
+                        "「材质退化成纯灰」这类 bug（v5.6 brick 正面）。传 scene + png。"),
+        "parameters": {"type": "object", "properties": {
+            "png": {"type": "string", "description": "渲染 PNG 路径（render 返回的 png 字段）"},
+            "scene": {"type": "object", "description": "场景 JSON；不传用当前场景"},
+            "shrink": {"type": "number", "description": "实体区域边缘收缩，默认 0.15"},
+        }, "required": ["png"]},
     },
     {
         "name": "reflect",
@@ -2462,6 +2476,14 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         "next": "用 reflect() 不带 entity_id 看全部实体"}
             return reflect_entity(found)
         return reflect_scene(_current)
+
+    if name == "verify_visuals":
+        from visual_contract import verify_visuals
+        sc = args.get("scene") or _current
+        if not sc:
+            return {"ok": False, "error": "需要场景：传 scene 或先 new_scene/load_scene",
+                    "next": "传 scene=<当前场景 JSON>"}
+        return verify_visuals(sc, args.get("png", ""), float(args.get("shrink", 0.15)))
 
     if name == "visual_probe":
         from visual_probe import assert_region, probe_region
