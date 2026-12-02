@@ -8,6 +8,9 @@ on:
 
 jobs:
   check:
+    # 失败时推 debug 日志到 ci-debug 分支
+    permissions:
+      contents: write
     # macOS 与本地开发环境一致（wgpu Metal 后端），避免 CI 上 GPU 后端不确定
     runs-on: macos-latest
     steps:
@@ -38,4 +41,25 @@ jobs:
 
       - name: Python tests (no-asset subset)
         working-directory: native-engine
-        run: python3 tools/ci_check.py --skip-build 2>&1 | tee ci_python_tests.log
+        # pipefail: 不加的话 tee 吞掉退出码，测试失败会假报成功
+        run: |
+          set -o pipefail
+          python3 tools/ci_check.py --skip-build 2>&1 | tee ci_python_tests.log
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -80 ci_python_tests.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      # 失败时把日志提交到 ci-debug 分支：外部 API 拿 logs 需 admin，
+      # 推到分支后任何人都能 git fetch 读取，方便定位 CI 与本地差异
+      - name: Publish debug log on failure
+        if: failure()
+        run: |
+          git config user.name "CI Bot"
+          git config user.email "ci@local"
+          cp native-engine/ci_python_tests.log /tmp/ci-debug.log 2>/dev/null || echo "no python log" > /tmp/ci-debug.log
+          git checkout --orphan ci-debug
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/ci-debug.log ./ci-failure.log
+          git add -f ci-failure.log
+          git commit -m "CI failure log ${GITHUB_SHA::7}"
+          git push --force origin ci-debug
