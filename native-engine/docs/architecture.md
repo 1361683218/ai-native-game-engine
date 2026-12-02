@@ -99,9 +99,21 @@
 
 ```bash
 cd native-engine
+# 单文件测试（最轻，改哪测哪）
+python3 -m unittest tests.test_components -v    # 1 秒
+python3 -m unittest tests.test_reflect -v       # 0.1 秒
+
+# 分级门禁（--only 不构建二进制、不渲染；机器吃紧时用这档）
+python3 tools/verify_all.py --only docs                 # 0.2 秒
+python3 tools/verify_all.py --only rust                 # 2.5 秒
+python3 tools/verify_all.py --only rust,python,docs     # 轻量全自检
+
+# 重门禁（按需单独跑，别叠在一起）
+python3 tools/verify_all.py --only render               # 渲染基线
+python3 tools/verify_all.py --only exam                 # 考试
+python3 tools/verify_all.py --html                      # 全量（构建+渲染+考试，很重）
+
+# 模块级编译检查
 cargo check -p engine-math                 # 单 crate，2 秒
 cargo check --workspace                    # 全 workspace
-cargo test --workspace                     # 全部 Rust 测试
-python3 tools/ci_check.py                  # CI 子集（无资产可跑）
-python3 tools/verify_all.py --html          # 本地全量（需资产）
 ```

@@ -35,6 +35,7 @@ from camera_path import (  # noqa: E402
     CAMERA_PATH_PRESETS, CHANNELS, EASINGS, build_camera_path,
     camera_at_time, camera_path_preset_names, describe_path,
 )
+from reflect import reflect_entity, reflect_scene, schema as reflect_schema  # noqa: E402
 from asset_info import describe as describe_asset  # noqa: E402
 from model_doctor import examine as examine_model  # noqa: E402
 from scene_doctor import examine as examine_scene  # noqa: E402
@@ -519,6 +520,22 @@ TOOLS = [
         },
     },
     {
+        "name": "add_component",
+        "description": ("给实体挂组件——真生效，不是死元数据。引擎在加载时把组件展开成场景级"
+                        "粒子/光源，位置缺省继承宿主实体。type=light 加发光（color/radius/intensity）；"
+                        "type=emitter 加粒子发射器（count/lifetime/speed/color 等）。"
+                        "挂完用 reflect(entity_id) 能看见组件。"),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "entity_id": {"type": "string", "description": "宿主实体 id"},
+                "type": {"type": "string", "enum": ["light", "emitter"], "description": "组件类型"},
+                "params": {"type": "object", "description": "组件参数；light: color/radius/intensity；emitter: count/lifetime/speed/direction/color/size 等"},
+            },
+            "required": ["entity_id", "type"],
+        },
+    },
+    {
         "name": "add_model",
         "description": "加载 glTF PBR 模型（真实纹理/法线/金属度）。model 用内置名字或自定义 .gltf/.glb 路径——引擎原生支持 GLB 二进制与内嵌贴图，无需拆包。陌生模型先用 asset_info 查尺寸算 scale。",
         "parameters": {
@@ -823,6 +840,17 @@ TOOLS = [
         "name": "scene_state",
         "description": "返回当前场景完整 JSON 与渲染历史。",
         "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "reflect",
+        "description": ("运行时反射自查：schema 从 Rust 结构体源码抽取（不是手抄的第二份表），"
+                        "返回当前场景每个实体的真实字段、类型、当前值；"
+                        "scene JSON 里有但引擎不认的字段会报 dead_metadata_warning。"
+                        "AI 不确定实体有什么能改时先调这个，别猜。"),
+        "parameters": {"type": "object", "properties": {
+            "entity_id": {"type": "string", "description": "只反射这个 id 的实体；不传则反射整个场景"},
+            "schema_only": {"type": "boolean", "description": "true 只返回字段 schema（不读当前值），默认 false"},
+        }},
     },
     {
         "name": "save_scene",
@@ -2187,6 +2215,24 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         scene["entities"].append(ent)
         return {"ok": True, "entity": ent, "count": len(scene["entities"])}
 
+    if name == "add_component":
+        eid = args.get("entity_id")
+        found = next((e for e in scene["entities"] if e.get("id") == eid), None)
+        if not found:
+            return {"ok": False, "error": f"无实体 {eid}",
+                    "suggest": [e["id"] for e in scene["entities"]][:5],
+                    "next": "用 scene_state 看现有实体 id"}
+        kind = args.get("type")
+        if kind not in ("light", "emitter"):
+            return {"ok": False, "error": f"未知组件类型 {kind}", "suggest": ["light", "emitter"]}
+        params = dict(args.get("params") or {})
+        params["type"] = kind
+        _snapshot()
+        found.setdefault("components", []).append(params)
+        return {"ok": True, "entity": eid, "component": params,
+                "component_count": len(found["components"]),
+                "next": "渲染时组件真生效（引擎加载时展开为光源/粒子）；用 reflect(entity_id) 自查"}
+
     if name == "add_model":
         if len(scene["entities"]) >= MAX_ENTITIES:
             return {"ok": False, "error": f"实体数已达上限 {MAX_ENTITIES}"}
@@ -2377,6 +2423,22 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     if name == "scene_state":
         return {"ok": True, "scene": _current, "history": _history, "last_diagnosis": _last_diagnosis}
+
+    if name == "reflect":
+        if args.get("schema_only"):
+            return {"ok": True, "schema": reflect_schema(),
+                    "next": "schema 来自 Rust 源码；当前值用 reflect() 不带 schema_only"}
+        if _current is None:
+            return {"ok": False, "error": "当前无场景", "next": "先 new_scene 或 load_scene"}
+        eid = args.get("entity_id")
+        if eid:
+            found = next((e for e in _current.get("entities", []) if e.get("id") == eid), None)
+            if not found:
+                return {"ok": False, "error": f"无实体 {eid}",
+                        "suggest": [e.get("id", "?") for e in _current.get("entities", [])][:5],
+                        "next": "用 reflect() 不带 entity_id 看全部实体"}
+            return reflect_entity(found)
+        return reflect_scene(_current)
 
     if name in ("save_scene", "load_scene", "list_scenes"):
         saved_dir = PROJECTS / "saved"

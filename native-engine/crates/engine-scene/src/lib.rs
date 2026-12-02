@@ -1,7 +1,7 @@
 //! 场景数据模型 —— AI 通过写 JSON 来搭场景，不改 Rust 代码。
 //! 这是"为 AI 而生"的关键：场景是数据，引擎是解释器。
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 #[derive(Clone, Debug)]
@@ -331,6 +331,47 @@ fn vec3_val(v: &Value, key: &str) -> Option<[f32; 3]> {
     ])
 }
 
+/// v5.0 组件展开：实体上的 `components` 数组 → 场景级 particles / lights。
+///
+/// 每个组件形如 {"type": "emitter"|"light", ...参数}。
+/// - emitter：参数同顶层 particle emitter；缺省 position 继承宿主实体
+/// - light：参数同顶层 light；缺省 position 继承宿主实体
+/// 返回 None 表示场景没有组件（调用方零拷贝）。
+///
+/// 这是"真组件"而非死元数据：展开后渲染器读的顶层数组里就有它，画面会变。
+fn expand_components(root: &Value) -> Option<Value> {
+    let entities = root.get("entities")?.as_array()?;
+    let mut additions: Vec<(String, Value)> = Vec::new(); // ("particles"/"lights", 条目)
+    let mut has_components = false;
+    for e in entities {
+        let Some(comps) = e.get("components").and_then(Value::as_array) else { continue };
+        let owner_pos = e.get("position").cloned().unwrap_or_else(|| json!([0.0, 0.0, 0.0]));
+        for c in comps {
+            let Some(kind) = c.get("type").and_then(Value::as_str) else { continue };
+            let mut item = c.clone();
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("type");
+                // 位置缺省继承宿主：组件挂在实体上就该跟着实体走
+                obj.entry("position").or_insert_with(|| owner_pos.clone());
+            }
+            match kind {
+                "emitter" => additions.push(("particles".into(), item)),
+                "light" => additions.push(("lights".into(), item)),
+                _ => {} // 未知组件类型：忽略（反射工具会报出来）
+            }
+            has_components = true;
+        }
+    }
+    if !has_components { return None; }
+    let mut out = root.clone();
+    let obj = out.as_object_mut()?;
+    for (bucket, item) in additions {
+        let arr = obj.entry(bucket).or_insert_with(|| json!([]));
+        if let Some(a) = arr.as_array_mut() { a.push(item); }
+    }
+    Some(out)
+}
+
 impl Scene {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
@@ -342,6 +383,11 @@ impl Scene {
 
     /// 从已解析的 JSON Value 构造 Scene —— VM/编译器直接用，不必写临时文件
     pub fn from_value(root: &Value) -> Result<Self, String> {
+        // v5.0 组件系统：把实体上声明的 components 展开成场景级 particles/lights。
+        // 渲染器仍读顶层数组（零改动），但组件随实体走——挂上就真生效，不是死元数据。
+        // 无组件时零拷贝，直接用原 root。
+        let expanded = expand_components(root);
+        let root = expanded.as_ref().unwrap_or(root);
         let camera = root.get("camera").cloned().unwrap_or(Value::Null);
         let light = root.get("light").cloned().unwrap_or(Value::Null);
         let fog = root.get("fog").cloned().unwrap_or(Value::Null);

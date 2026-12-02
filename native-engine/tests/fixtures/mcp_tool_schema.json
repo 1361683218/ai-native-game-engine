@@ -209,6 +209,17 @@
       "shape"
     ]
   },
+  "add_component": {
+    "params": [
+      "entity_id",
+      "params",
+      "type"
+    ],
+    "required": [
+      "entity_id",
+      "type"
+    ]
+  },
   "add_model": {
     "params": [
       "id",
@@ -416,6 +427,13 @@
   },
   "scene_state": {
     "params": [],
+    "required": []
+  },
+  "reflect": {
+    "params": [
+      "entity_id",
+      "schema_only"
+    ],
     "required": []
   },
   "save_scene": {

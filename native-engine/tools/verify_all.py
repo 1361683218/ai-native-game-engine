@@ -10,12 +10,19 @@
 考生答案门禁用基线快照：首次记录每份考生答案的 grade/score，之后只在状态退化
 时报警——参考答案全绿是"作者自评"，考生答案稳定才是系统真正有效的证据。
 
-用法：
-  python3 tools/verify_all.py                 # 跑全部，终端摘要
-  python3 tools/verify_all.py --html           # 另外生成单文件 HTML 报告
-  python3 tools/verify_all.py --quick          # 跳过耗时的渲染基线（快速自检）
-  python3 tools/verify_all.py --json out.json  # 指定 JSON 输出路径
-  python3 tools/verify_all.py --reset-candidate-baseline  # 显式重建考生基线（会接受当前状态）
+用法（推荐先跑分级，别动不动全量——全量会构建两个 release 二进制 + 渲染 20 题，很重）：
+  python3 tools/verify_all.py --only docs                  # 0.2s，纯文本检查
+  python3 tools/verify_all.py --only rust                  # 2.5s，Rust 单测
+  python3 tools/verify_all.py --only rust,python,docs      # 轻量全自检，不构建、不渲染
+  python3 tools/verify_all.py --only render                # 只跑渲染基线（按需构建 native-engine）
+  python3 tools/verify_all.py --only exam                  # 只跑考试（按需构建 agxc）
+  python3 tools/verify_all.py --html                       # 全量 + HTML 报告（重，机器吃紧时别跑）
+  python3 tools/verify_all.py --quick                      # 全量但跳过渲染基线
+  python3 tools/verify_all.py --json out.json              # 指定 JSON 输出路径
+  python3 tools/verify_all.py --reset-candidate-baseline   # 显式重建考生基线（会接受当前状态）
+
+--only 时只构建该门禁真正需要的二进制；不带 --only 保持旧的全量行为。
+开发环境机器吃紧时，永远先跑 --only rust,python,docs，确认后再单独跑 render/exam。
 
 退出码：全绿 0，任一门禁失败 1（可直接接 CI）。
 """
@@ -291,9 +298,13 @@ GATES = [
 ]
 
 
-def verify(quick: bool = False, reset_candidate_baseline: bool = False) -> dict:
+def verify(quick: bool = False, reset_candidate_baseline: bool = False,
+           only: set[str] | None = None) -> dict:
     gates = []
     for key, fn in GATES:
+        # --only：只跑指定门禁，其余不执行（避免全量叠加载荷）
+        if only is not None and key not in only:
+            continue
         if quick and key == "render":
             gates.append({"key": key, "name": "渲染基线", "ok": True,
                           "detail": "跳过（--quick）", "raw": "", "skipped": True,
@@ -409,24 +420,44 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="AGX 一键验收")
     ap.add_argument("--html", action="store_true", help="生成单文件 HTML 报告")
     ap.add_argument("--quick", action="store_true", help="跳过渲染基线")
-    ap.add_argument("--json", default=str(DEFAULT_JSON), help="JSON 输出路径")
+    ap.add_argument("--only", default="", metavar="GATE[,GATE...]",
+                    help="只跑指定门禁（rust/python/exam/bare/candidates/render/docs/samples），"
+                         "逗号分隔。轻量自检用 --only rust,python,docs —— 不构建二进制、不渲染")
+    ap.add_argument("--json", default=None,
+                    help="JSON 输出路径（--only 时默认写 verify_partial.json，不覆盖全量报告）")
     ap.add_argument("--html-out", default=str(DEFAULT_HTML), help="HTML 输出路径")
     ap.add_argument("--reset-candidate-baseline", action="store_true",
                     help="显式重建考生答案基线（会接受当前状态为新基线，仅限有意更新）")
     args = ap.parse_args()
 
-    # 确保二进制就绪
-    rc1, out1 = run(["cargo", "build", "--release", "-p", "agxc"])
-    rc2, out2 = run(["cargo", "build", "--release", "--bin", "native-engine"])
-    rc, out = (0 if rc1 == 0 and rc2 == 0 else 1), out1 + out2
-    if rc != 0:
-        print("构建失败:\n" + out[-800:], file=sys.stderr)
-        return 1
+    only = {s.strip() for s in args.only.split(",") if s.strip()} or None
+    valid = {k for k, _ in GATES}
+    if only and (only - valid):
+        print(f"未知门禁: {sorted(only - valid)}（可选: {sorted(valid)}）", file=sys.stderr)
+        return 2
 
-    report = verify(quick=args.quick, reset_candidate_baseline=args.reset_candidate_baseline)
+    # 按需构建：只有真的要跑依赖二进制的门禁时才构建（--only rust,python,docs 不构建）
+    need_agxc = only is None or bool(only & {"exam", "bare", "candidates", "samples"})
+    need_engine = only is None or "render" in only
+    build_out = ""
+    if need_agxc:
+        rc, out = run(["cargo", "build", "--release", "-p", "agxc"])
+        build_out += out
+        if rc != 0:
+            print("agxc 构建失败:\n" + out[-800:], file=sys.stderr)
+            return 1
+    if need_engine:
+        rc, out = run(["cargo", "build", "--release", "--bin", "native-engine"])
+        build_out += out
+        if rc != 0:
+            print("native-engine 构建失败:\n" + out[-800:], file=sys.stderr)
+            return 1
+
+    report = verify(quick=args.quick, reset_candidate_baseline=args.reset_candidate_baseline,
+                    only=only)
     print_summary(report)
 
-    jp = Path(args.json)
+    jp = Path(args.json or (RESULTS / ("verify_partial.json" if only else "verify_all.json")))
     jp.parent.mkdir(parents=True, exist_ok=True)
     jp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"  JSON: {jp.relative_to(ROOT) if jp.is_relative_to(ROOT) else jp}")
