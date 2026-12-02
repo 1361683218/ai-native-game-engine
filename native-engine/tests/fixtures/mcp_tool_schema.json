@@ -441,6 +441,14 @@
     ],
     "required": []
   },
+  "field_info": {
+    "params": [
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
   "verify_visuals": {
     "params": [
       "png",

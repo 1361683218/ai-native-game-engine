@@ -71,3 +71,22 @@ class TestVisualContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFieldInfoTool(unittest.TestCase):
+    """AI 验收反馈：文档引用 field_info 8 次但 MCP 没有这个工具（幽灵工具）。"""
+
+    def test_field_info_tool_exists(self):
+        names = [t["name"] for t in mcp_server.TOOLS]
+        self.assertIn("field_info", names, "文档 8 处引用 field_info，工具必须存在")
+
+    def test_field_info_returns_material_choices(self):
+        r = mcp_server.handle_tool("field_info", {"key": "entity.material"})
+        self.assertTrue(r["ok"])
+        self.assertIn("marble", r["allowed"])
+        self.assertIn("terrazzo", r["allowed"])
+
+    def test_field_info_unknown_gives_suggestion(self):
+        r = mcp_server.handle_tool("field_info", {"key": "entity.materail"})
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("suggest") or r.get("next"))

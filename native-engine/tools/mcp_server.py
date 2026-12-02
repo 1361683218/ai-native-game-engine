@@ -111,7 +111,7 @@ TOOL_GROUPS = {
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
-                 "sky_presets", "fog_presets", "particle_presets"],
+                 "sky_presets", "fog_presets", "particle_presets", "field_info"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
@@ -865,6 +865,15 @@ TOOLS = [
             "shrink": {"type": "number", "description": "自动定位时边缘收缩比例，默认 0.15"},
             "expect": {"type": "object", "description": "可选断言：min_chroma（色度下限，抓灰面退化，最关键）/ min_variance / max_variance / not_flat / mean_rgb_near + tolerance / min_dominant_ratio"},
         }, "required": []},
+    },
+    {
+        "name": "field_info",
+        "description": ("查场景字段元数据：类型、合法值、默认值、说明。AI 自查能力用——"
+                        "如 field_info(\"entity.material\") 看材质合法值，"
+                        "field_info(\"post.pass_order\") 看后处理链合法项。未知字段给拼写建议。"),
+        "parameters": {"type": "object", "properties": {
+            "key": {"type": "string", "description": "字段名，如 entity.material / post.pass_order / fog.density"},
+        }, "required": ["key"]},
     },
     {
         "name": "verify_visuals",
@@ -2476,6 +2485,10 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         "next": "用 reflect() 不带 entity_id 看全部实体"}
             return reflect_entity(found)
         return reflect_scene(_current)
+
+    if name == "field_info":
+        from scene_model import field_info as _field_info
+        return _field_info(str(args.get("key", "")))
 
     if name == "verify_visuals":
         from visual_contract import verify_visuals

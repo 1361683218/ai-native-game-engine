@@ -25,12 +25,12 @@ ANSWER = '''scene "four-materials":
     quality final
     height 3
 func _ready():
-    add_entity("m_marble", "cube", Vector3(-6, 1.5, 0), material="marble")
-    add_entity("m_brick", "cube", Vector3(-2, 1.5, 0), material="brick")
-    add_entity("m_wood", "cube", Vector3(2, 1.5, 0), material="wood")
-    add_entity("m_terrazzo", "cube", Vector3(6, 1.5, 0), material="terrazzo")
-    camera.distance = 16
-    camera.height = 11
+    add_entity("m_marble", "cube", Vector3(-3, 1.5, 0), scale=Vector3(1.5,1.5,1.5), material="marble")
+    add_entity("m_brick", "cube", Vector3(-1, 1.5, 0), scale=Vector3(1.5,1.5,1.5), material="brick")
+    add_entity("m_wood", "cube", Vector3(1, 1.5, 0), scale=Vector3(1.5,1.5,1.5), material="wood")
+    add_entity("m_terrazzo", "cube", Vector3(3, 1.5, 0), scale=Vector3(1.5,1.5,1.5), material="terrazzo")
+    camera.distance = 10
+    camera.height = 6.9
     camera.target_y = 1.5
 '''
 
@@ -78,6 +78,15 @@ class TestMaterialLoop(unittest.TestCase):
                 self.assertEqual(rr.returncode, 0, f"{mat}: {rr.stderr[-300:]}")
                 hashes.append(png.read_bytes())
             self.assertEqual(len(set(hashes)), 4, "四种材质应产生四种不同画面")
+            # v6.1：哈希不同 ≠ 视觉正确。必须过材质视觉契约（AI 验收实测过的坑）。
+            full_png = Path(td) / "full.png"
+            sj_full = Path(td) / "full.json"
+            sj_full.write_text(json.dumps(scene), encoding="utf-8")
+            subprocess.run([str(ENGINE), str(full_png), str(sj_full), "1.0"],
+                           capture_output=True, text=True, timeout=120, cwd=ROOT)
+            from visual_contract import verify_visuals
+            vr = verify_visuals(scene, full_png)
+            self.assertTrue(vr["ok"], f"材质视觉契约失败: {vr['failures']}")
 
     @unittest.skipUnless(AGXC.exists(), "未编译 agxc")
     def test_unknown_material_rejected(self):

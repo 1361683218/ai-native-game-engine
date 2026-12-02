@@ -91,6 +91,13 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## AI 自查入口
+
+- `field_info("entity.material")` 等字段自查：MCP 工具已接线（包装 `scene_model.field_info`），
+  返回 type/default/allowed/note。v6.1 前文档引用它 8 次但工具不存在（幽灵工具），已补。
+- `mcp_server.TOOLS` 是 **list** 不是 dict——按名字查要遍历：
+  `next(t for t in m.TOOLS if t["name"] == "xxx")`。
+
 ## 区域级视觉断言（v5.7）
 
 全图 `STATS_JSON` 抓不到"某个面纯色"——v5.6 的 brick 正面退化时全图统计仍正常。
