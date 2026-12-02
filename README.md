@@ -38,9 +38,10 @@
 
 ```bash
 cd native-engine
+python3 tools/dev_loop.py              # 改完引擎先跑这条：自动只测改动相关的部分
 cargo test --workspace                 # 单测（无需资产即可跑）
 python3 tools/ci_check.py              # CI 门禁子集（无需资产）
-python3 tools/verify_all.py --html     # 本地全量 8 道门禁（需资产 + release 二进制）
+python3 tools/verify_all.py --html     # 本地全量 8 道门禁（需资产 + release 二进制，很重）
 ```
 
 要实际出图（`cargo run --release -- output/render.png scenes/...`）需自备 CC0 素材放到 `assets/models/`——模型贴图不在公开仓库里。

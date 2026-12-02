@@ -138,6 +138,17 @@ func _update(dt):
 
 ## 验证命令
 
+**改完引擎第一条命令**（AI 自举回路）：
+
+```bash
+python3 tools/dev_loop.py           # 自动定位改动 → 只跑相关 check/test；不构建不渲染
+python3 tools/dev_loop.py --dry-run # 先看会跑什么，不执行
+python3 tools/dev_loop.py --full    # 加轻量门禁；渲染相关改动才重编+跑渲染基线
+```
+
+它从 `git diff` 映射改动到 crate/工具/文档，精准选检查项；改了验收体系本身
+（评分器/基线/门禁测试）会醒目警告；输出 JSON 带 `next[]` 告诉 AI 下一步。
+
 ```bash
 cd native-engine
 # 单文件测试（最轻，改哪测哪）
