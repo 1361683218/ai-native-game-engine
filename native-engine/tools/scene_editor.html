@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native Engine · 场景编辑器</title>
+<style>
+  :root {
+    --bg: #f5f7fa; --panel: #ffffff; --ink: #182230; --muted: #64748b;
+    --line: #e2e8f0; --accent: #2563eb; --accent-soft: #dbeafe;
+    --warm: #f59e0b; --cyan: #0891b2; --danger: #dc2626; --ok: #059669;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 20px;
+           display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  header .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+                border-radius: 999px; padding: 2px 9px; }
+  header .spacer { flex: 1; }
+  .wrap { display: grid; grid-template-columns: 220px 1fr 420px; gap: 14px;
+          padding: 14px 20px 28px; max-width: 1680px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 13px 15px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  .card h2 { font-size: 12px; margin: 0 0 9px; color: var(--muted); font-weight: 650;
+             letter-spacing: .03em; text-transform: uppercase; }
+  button { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
+           border-radius: 7px; padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 13px; }
+  button:hover { filter: brightness(.96); }
+  button.primary { background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--muted); }
+  button.danger { background: #fee2e2; color: var(--danger); }
+  button.sm { padding: 3px 8px; font-size: 11px; }
+  input, select, textarea { font: inherit; }
+  input[type=number], select { border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px;
+           width: 100%; background: #fff; color: var(--ink); font-size: 12px; }
+  input[type=text] { border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px;
+           width: 100%; background: #fff; color: var(--ink); font-size: 12px; }
+  textarea { width: 100%; min-height: 100px; border: 1px solid var(--line); border-radius: 8px;
+             padding: 9px; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+             resize: vertical; color: var(--ink); background: #fcfdff; }
+  .entity { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line);
+            border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; cursor: pointer; background: #fff; }
+  .entity.active { border-color: var(--accent); background: var(--accent-soft); }
+  .entity .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .entity b { font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entity small { font-size: 10px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px 9px; }
+  .grid.two { grid-template-columns: repeat(2, 1fr); }
+  .field label { font-size: 10px; color: var(--muted); display: block; margin-bottom: 2px; }
+  .sec { border-top: 1px solid var(--line); margin-top: 11px; padding-top: 10px; }
+  #preview { width: 100%; aspect-ratio: 16/9; border-radius: 8px; background: #0f172a;
+             border: 1px solid var(--line); object-fit: contain; display: block; }
+  #preview.empty { background: #f8fafc; }
+  .row { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 7px; line-height: 1.6; }
+  .status { font-size: 11px; min-height: 16px; margin-top: 6px; color: var(--muted); }
+  .status.ok { color: var(--ok); } .status.err { color: var(--danger); }
+  pre.diag { font: 10px/1.5 ui-monospace, Menlo, monospace; background: #f8fafc;
+             border: 1px solid var(--line); border-radius: 6px; padding: 7px; max-height: 130px;
+             overflow: auto; white-space: pre-wrap; margin: 6px 0 0; }
+  .pill { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px;
+          background: #eef2f7; color: var(--muted); }
+  code { background: #eef2f7; border-radius: 4px; padding: 1px 5px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎨 场景编辑器</h1>
+  <span class="tag">Native Engine v0.0.1</span>
+  <span class="tag" id="connTag">连接中…</span>
+  <span class="spacer"></span>
+  <button class="ghost" id="btnImport">载入场景 JSON</button>
+  <button class="ghost" id="btnExample">示例场景</button>
+  <button class="primary" id="btnRender">▶ 渲染预览</button>
+  <button class="primary" id="btnExport">导出给 AI ↓</button>
+</header>
+
+<div class="wrap">
+  <!-- 左：实体列表 + 全局 -->
+  <div>
+    <div class="card">
+      <h2>实体 <span class="pill" id="entCount">0</span></h2>
+      <div id="entities"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="sm" id="btnAddCube">+ 立方体</button>
+        <button class="sm ghost" id="btnDel">删除</button>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>全局</h2>
+      <div class="grid two">
+        <div class="field"><label>曝光</label><input type="number" id="g_exposure" step="0.1"></div>
+        <div class="field"><label>光强</label><input type="number" id="g_light" step="0.1"></div>
+        <div class="field"><label>雾浓度</label><input type="number" id="g_fog" step="0.005"></div>
+        <div class="field"><label>相机距离</label><input type="number" id="g_dist" step="0.5"></div>
+        <div class="field"><label>相机高度</label><input type="number" id="g_height" step="0.5"></div>
+        <div class="field"><label>焦距</label><input type="number" id="g_fov" step="1"></div>
+      </div>
+      <button class="sm" id="btnGlobal" style="margin-top:9px">应用全局</button>
+    </div>
+  </div>
+
+  <!-- 中：属性编辑 -->
+  <div class="card">
+    <h2>属性 <span class="pill" id="selName">未选中</span></h2>
+    <div id="props">
+      <div class="hint">从左侧选一个实体来编辑。修改后点「▶ 渲染预览」看效果。</div>
+    </div>
+    <div class="sec">
+      <h2>场景 JSON（粘贴载入 / 查看导出）</h2>
+      <textarea id="sceneJson" spellcheck="false" placeholder="粘贴 scene.json 后点顶部「载入场景 JSON」"></textarea>
+    </div>
+  </div>
+
+  <!-- 右：预览 + 诊断 -->
+  <div>
+    <div class="card">
+      <h2>实时预览</h2>
+      <img id="preview" class="empty" alt="点「渲染预览」出图">
+      <div class="status" id="status"></div>
+      <pre class="diag" id="diag" style="display:none"></pre>
+      <div class="hint">
+        渲染用引擎本体（<code>native-engine</code>），所见即所得。
+        改完点「导出给 AI」，让 AI <code>load_scene(路径)</code> 接着改。
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>AI 协作</h2>
+      <div class="hint">
+        1. AI 用 MCP <code>save_scene</code> 存场景 → 你把 JSON 粘到左侧载入<br>
+        2. 人在这里改数字/下拉参数 → 导出给 AI<br>
+        3. AI <code>load_scene(导出路径)</code> 继续 — 双向闭环
+      </div>
+      <div class="status" id="aiPath"></div>
+      <button class="sm ghost" id="btnCopyPath" style="margin-top:6px">复制导出路径</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let scene=null, selected=null, caps=null;
+
+function status(msg, kind="") {
+  const s=$("status"); s.textContent=msg; s.className="status "+kind;
+}
+async function api(path, opts) {
+  const r=await fetch(path, opts); return await r.json();
+}
+async function call(tool, args={}) {
+  status("调用 "+tool+"…");
+  const r=await api("/api/call", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({tool,args})});
+  if(r.ok) status(tool+" ✓", "ok"); else status((r.error||tool+" 失败"), "err");
+  return r;
+}
+
+function refreshState() {
+  if(!scene) return;
+  $("entCount").textContent=(scene.entities||[]).length;
+  const list=$("entities"); list.innerHTML="";
+  (scene.entities||[]).forEach((e,i)=>{
+    const d=document.createElement("div");
+    d.className="entity"+(selected===i?" active":"");
+    const dot=document.createElement("span"); dot.className="dot";
+    dot.style.background=e.material&&e.material!=="none"?"#2563eb":(e.recipe!=="none"?"#f59e0b":"#94a3b8");
+    const b=document.createElement("b"); b.textContent=e.id||"entity";
+    const sm=document.createElement("small"); sm.textContent=e.shape||"cube";
+    d.append(dot,b,sm); d.onclick=()=>{selected=i; renderEntities(); renderProps();};
+    list.appendChild(d);
+  });
+  // 全局字段
+  const c=scene.camera||{}, l=scene.light||{};
+  $("g_exposure").value=(scene.post&&scene.post.exposure)??1.0;
+  $("g_light").value=l.intensity??4.2;
+  $("g_fog").value=scene.fog_density??0.018;
+  $("g_dist").value=c.distance??13;
+  $("g_height").value=c.height??6;
+  $("g_fov").value=c.fov??50;
+  $("selName").textContent=selected!=null&&scene.entities[selected]?scene.entities[selected].id:"未选中";
+}
+function renderEntities(){refreshState();}
+function num(v,d=0){const n=Number(v);return Number.isFinite(n)?n:d;}
+
+function field(label, key, val, step=0.1) {
+  return `<div class="field"><label>${label}</label><input type="number" step="${step}" data-k="${key}" value="${val??0}"></div>`;
+}
+function renderProps() {
+  const box=$("props");
+  if(selected==null||!scene||!scene.entities[selected]) {
+    box.innerHTML='<div class="hint">从左侧选一个实体来编辑。修改后点「▶ 渲染预览」看效果。</div>'; return;
+  }
+  const e=scene.entities[selected];
+  const p=e.position||[0,0,0], s=e.scale||[1,1,1];
+  const mats=caps?caps.materials:["none","marble","brick","wood","terrazzo"];
+  const recs=caps?caps.recipes:["none","noise","stripe","gradient","cells"];
+  const opt=(arr,v)=>arr.map(x=>`<option ${x===v?"selected":""}>${x}</option>`).join("");
+  box.innerHTML=`
+    <div class="grid">
+      ${field("位置 X","position.0",p[0])}${field("位置 Y","position.1",p[1])}${field("位置 Z","position.2",p[2])}
+      ${field("缩放 X","scale.0",s[0])}${field("缩放 Y","scale.1",s[1])}${field("缩放 Z","scale.2",s[2])}
+    </div>
+    <div class="sec grid two">
+      <div class="field"><label>形状</label><select data-k="shape">${opt(["cube","plane","sphere","cylinder"],e.shape||"cube")}</select></div>
+      <div class="field"><label>材质预设</label><select data-k="material">${opt(mats,e.material||"none")}</select></div>
+      <div class="field"><label>配方图案</label><select data-k="recipe">${opt(recs,e.recipe||"none")}</select></div>
+      <div class="field"><label>频率</label><input type="number" step="0.1" data-k="pattern_scale" value="${e.pattern_scale??1}"></div>
+      <div class="field"><label>色相 1°</label><input type="number" step="30" data-k="recipe_hue1" value="${e.recipe_hue1??0}"></div>
+      <div class="field"><label>色相 2°</label><input type="number" step="30" data-k="recipe_hue2" value="${e.recipe_hue2??180}"></div>
+      <div class="field"><label>粗糙度</label><input type="number" step="0.05" data-k="roughness" value="${e.roughness??0.5}"></div>
+      <div class="field"><label>自发光</label><input type="number" step="0.1" data-k="emissive" value="${e.emissive??0}"></div>
+    </div>
+    <div class="hint">字段与 <code>scene.json → entities[]</code> 一致；改完点顶部「▶ 渲染预览」。配方与材质预设互斥，配方优先。</div>`;
+  box.querySelectorAll("[data-k]").forEach(inp=>{
+    inp.onchange=()=>{
+      const e=scene.entities[selected], k=inp.dataset.k;
+      let v=inp.value;
+      if(k.startsWith("position.")||k.startsWith("scale.")) {
+        const [root,i]=k.split("."); const arr=[...(e[root]||[0,0,0])]; arr[+i]=num(v); e[root]=arr;
+      } else if(k==="shape"||k==="material"||k==="recipe") e[k]=v;
+      else e[k]=num(v,0);
+      syncToServer();
+    };
+  });
+}
+async function syncToServer() {
+  $("sceneJson").value=JSON.stringify(scene,null,2);
+  await api("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({text:JSON.stringify(scene)})});
+}
+function setScene(s) {
+  scene=s; selected=(s.entities&&s.entities.length)?0:null;
+  $("sceneJson").value=JSON.stringify(s,null,2);
+  refreshState(); renderProps();
+}
+const EXAMPLE={
+  name:"editor-demo", mood:"studio",
+  camera:{distance:14,height:7.5,target_y:1.5,fov:50},
+  light:{direction:[0.5,0.85,0.3],intensity:2.5},
+  fog_density:0.0,
+  post:{exposure:1.3},
+  entities:[
+    {id:"a",shape:"cube",position:[-3.5,1.5,0],scale:[2,2,2],recipe:"noise",recipe_hue1:200,recipe_hue2:30,pattern_scale:2},
+    {id:"b",shape:"cube",position:[3.5,1.5,0],scale:[2,2,2],recipe:"cells",recipe_hue1:120,recipe_hue2:280,pattern_scale:2}
+  ]
+};
+
+// 数字框点进去全选——避免 280 变 60280 这种数量级错误
+document.addEventListener("focusin", e=>{
+  if(e.target && e.target.type==="number") e.target.select();
+});
+// 属性面板是动态生成的，用 focusin 委托也能覆盖
+
+$("btnExample").onclick=async()=>{
+  if(scene && !confirm("载入示例会覆盖当前场景，确定吗？")) return;
+  await api("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:JSON.stringify(EXAMPLE)})});setScene(EXAMPLE);status("示例场景已载入","ok");};
+$("btnImport").onclick=async()=>{
+  if(scene && !confirm("载入会覆盖当前场景，确定吗？")) return;
+  const text=$("sceneJson").value.trim();
+  if(!text){status("先粘贴场景 JSON","err");return;}
+  try{
+    const r=await api("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
+    if(!r.ok) throw new Error(r.error);
+    setScene(JSON.parse(text)); status("场景已载入","ok");
+  }catch(e){status("载入失败: "+e.message,"err");}
+};
+$("btnExport").onclick=async()=>{
+  syncToServer();
+  const r=await api("/api/export",{method:"POST"});
+  if(r.ok){$("sceneJson").value=JSON.stringify(r.scene,null,2);
+    $("aiPath").textContent="导出路径: "+r.path; status("已导出 — 复制路径给 AI load_scene()","ok");}
+};
+$("btnCopyPath").onclick=async()=>{
+  const t=$("aiPath").textContent.replace("导出路径: ","").trim();
+  if(!t){status("先点「导出给 AI」","err");return;}
+  try{await navigator.clipboard.writeText(t);status("路径已复制","ok");}
+  catch(e){status("复制失败，请手动选中: "+t,"err");}
+};
+$("btnRender").onclick=async()=>{
+  if(!scene){status("先载入场景","err");return;}
+  await syncToServer();
+  status("渲染中…");
+  const r=await api("/api/call",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({tool:"render",args:{name:"editor"}})});
+  if(r.ok&&r.png){
+    const v="/png/"+r.png.split("/projects/")[1];
+    $("preview").src=v+"?t="+Date.now(); $("preview").classList.remove("empty");
+    $("preview").alt="场景渲染预览";
+    status("渲染完成 ✓","ok");
+    const d=r.suggestions||r.diagnosis||r.stats;
+    if(d){$("diag").style.display="block";$("diag").textContent=Array.isArray(d)?d.join("\n"):JSON.stringify(d,null,2);}
+  }else{status(r.error||"渲染失败","err");if(r.error){$("diag").style.display="block";$("diag").textContent=r.error;}}
+};
+$("btnAddCube").onclick=async()=>{
+  if(!scene){status("先载入场景","err");return;}
+  const i=(scene.entities||[]).length;
+  const e={id:"entity_"+i,shape:"cube",position:[0,1.5,0],scale:[1.5,1.5,1.5],material:"none",recipe:"none"};
+  scene.entities=scene.entities||[]; scene.entities.push(e);
+  selected=i; await syncToServer(); refreshState(); renderProps(); status("已加立方体","ok");
+};
+$("btnDel").onclick=async()=>{
+  if(selected==null){status("先选实体","err");return;}
+  scene.entities.splice(selected,1); selected=null;
+  await syncToServer(); refreshState(); renderProps(); status("已删除","ok");
+};
+$("btnGlobal").onclick=async()=>{
+  if(!scene){status("先载入场景","err");return;}
+  scene.post=scene.post||{}; scene.post.exposure=num($("g_exposure").value,1);
+  scene.light=scene.light||{}; scene.light.intensity=num($("g_light").value,4);
+  scene.fog_density=num($("g_fog").value,0);
+  scene.camera=scene.camera||{};
+  scene.camera.distance=num($("g_dist").value,13);
+  scene.camera.height=num($("g_height").value,6);
+  scene.camera.fov=num($("g_fov").value,50);
+  await syncToServer(); status("全局参数已应用","ok");
+};
+
+(async()=>{
+  try{
+    caps=await api("/api/capabilities");
+    $("connTag").textContent="已连接 · "+caps.tools.length+" 工具";
+    const st=await api("/api/state");
+    if(st.ok&&st.scene) setScene(st.scene);
+    else setScene(JSON.parse(JSON.stringify(EXAMPLE)));
+  }catch(e){$("connTag").textContent="连接失败: "+e.message;}
+})();
+</script>
+</body>
+</html>

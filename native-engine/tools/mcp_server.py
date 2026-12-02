@@ -112,7 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
-    "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
+    "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
@@ -865,6 +865,16 @@ TOOLS = [
             "shrink": {"type": "number", "description": "自动定位时边缘收缩比例，默认 0.15"},
             "expect": {"type": "object", "description": "可选断言：min_chroma（色度下限，抓灰面退化，最关键）/ min_variance / max_variance / not_flat / mean_rgb_near + tolerance / min_dominant_ratio"},
         }, "required": []},
+    },
+    {
+        "name": "set_entity",
+        "description": ("改已有实体的字段（人/AI 对等）：set_entity(id, set={position:[x,y,z], material:'brick', "
+                        "recipe:'noise', recipe_hue1:200, ...})。字段路径支持 'scale.0' 这种索引写法。"
+                        "自动快照可 undo。改完 render 看效果。"),
+        "parameters": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "实体 id"},
+            "set": {"type": "object", "description": "字段→新值，如 {position:[1,2,3], recipe_hue1:200, 'scale.0':2}"},
+        }, "required": ["id", "set"]},
     },
     {
         "name": "field_info",
@@ -2485,6 +2495,41 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         "next": "用 reflect() 不带 entity_id 看全部实体"}
             return reflect_entity(found)
         return reflect_scene(_current)
+
+    if name == "set_entity":
+        # v7.0：人和编辑器改实体字段的对等入口——patch_scene 只能改全局字段，
+        # 之前 AI 改不了实体属性（只能重建实体）。支持 position.0 这类索引路径。
+        if _current is None:
+            return {"ok": False, "error": "当前无场景", "next": "先 load_scene 或 new_scene"}
+        eid = str(args.get("id", ""))
+        ent = next((e for e in _current.get("entities", []) if e.get("id") == eid), None)
+        if not ent:
+            return {"ok": False, "error": f"无实体 {eid}",
+                    "suggest": [e.get("id", "?") for e in _current.get("entities", [])][:8],
+                    "next": "用 scene_state 看实体 id"}
+        changes = args.get("set") or {}
+        if not isinstance(changes, dict) or not changes:
+            return {"ok": False, "error": "set 必须是非空对象", "next": "set_entity(id, set={position:[1,2,3]})"}
+        _snapshot()
+        applied = {}
+        for k, v in changes.items():
+            parts = str(k).split(".")
+            if len(parts) == 1:
+                ent[parts[0]] = v
+                applied[k] = v
+            elif len(parts) == 2 and parts[0] in ent and isinstance(ent[parts[0]], list):
+                idx = int(parts[1]) if parts[1].lstrip("-").isdigit() else -1
+                if 0 <= idx < len(ent[parts[0]]):
+                    ent[parts[0]][idx] = v
+                    applied[k] = v
+                else:
+                    return {"ok": False, "error": f"索引越界: {k}", "applied": applied}
+            else:
+                return {"ok": False, "error": f"不支持的字段路径: {k}",
+                        "applied": applied,
+                        "next": "用 position / scale / material / recipe 等实体字段，或 position.0 索引"}
+        return {"ok": True, "entity_id": eid, "applied": applied,
+                "next": "render 看效果；undo 可回退"}
 
     if name == "field_info":
         from scene_model import field_info as _field_info

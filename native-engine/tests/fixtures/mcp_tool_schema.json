@@ -441,6 +441,16 @@
     ],
     "required": []
   },
+  "set_entity": {
+    "params": [
+      "id",
+      "set"
+    ],
+    "required": [
+      "id",
+      "set"
+    ]
+  },
   "field_info": {
     "params": [
       "key"

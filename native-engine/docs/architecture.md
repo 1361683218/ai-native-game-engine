@@ -118,6 +118,21 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## 人类场景编辑器（v7.0）
+
+之前"工具层是 Python MCP、人不需要 GUI"的判断是错的——好工具同时服务人和 AI。
+`tools/scene_editor.py`（本地 HTTP bridge）+ `tools/scene_editor.html`（浏览器三栏 UI）：
+实体列表 / 属性编辑（position/scale/材质/配方/色相）/ 全局光照相机 / 实时渲染预览 / 导出。
+
+bridge 与 MCP 同进程（`import mcp_server`），前端请求直接转 `handle_tool`，所有校验诊断自动复用。
+场景状态通过 `projects/.editor/edited_scene.json` 落盘实现人机交接：
+- 人导出 → AI `load_scene(path)` 读入
+- AI `set_entity(id, set={...})` 改实体字段 → 保存 → 人载入
+
+补 `set_entity` 的原因：原来 `patch_scene` 只能改全局字段，AI 根本改不了实体属性
+（只能删了重建）。现在人和 AI 对等地改同一个场景。渲染图走 `/png/` 只读服务，带目录穿越防护。
+`tests/test_scene_editor.py` 固化。
+
 ## AI 自查入口
 
 - `field_info("entity.material")` 等字段自查：MCP 工具已接线（包装 `scene_model.field_info`），

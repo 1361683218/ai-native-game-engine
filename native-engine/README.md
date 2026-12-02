@@ -6,6 +6,22 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 ---
 
+## 人类场景编辑器（v7.0）
+
+AI 用 MCP，人也该有 GUI。浏览器里改场景 → 实时渲染 → 导出给 AI 接手：
+
+```bash
+python3 tools/scene_editor.py          # 打开 http://127.0.0.1:8765
+```
+
+三栏：左（实体列表 + 全局光照/相机）、中（实体属性：位置/缩放/形状/材质/配方/色相）、
+右（实时预览 + AI 协作）。渲染用引擎本体（`native-engine`），所见即所得。
+
+**人机双向闭环**：人导出 `projects/.editor/edited_scene.json` → AI `load_scene(路径)` 继续改；
+AI `set_entity(id, set={...})` 改完保存 → 人在浏览器载入。两边对等，不是 AI 专属工具。
+
+---
+
 ## 为什么要从零
 
 - UE5.6 有 189 个 Runtime 模块，Lumen 单文件依赖 17 个内部模块，无法剥离移植
