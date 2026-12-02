@@ -899,3 +899,38 @@ func _update(dt):
 **批量**：`move_all(prefix,dx,dy,dz)` / `hide_all(prefix)` / `show_all(prefix)` / `reset_all(prefix)`
 按 id 前缀匹配（"enemy" 匹配 enemy0/enemy1/...）。`count_alive(prefix, yLine)` 统计 y >= yLine 的实体数。
 写 tetris（整行下移）、invaders（整排移动）、弹幕（批量隐藏）不再需要逐实体手搓。
+
+
+## v7.9 实体池（运行时堆叠 / 增长 / 刷怪）
+
+实体数仍编译期固定（渲染管线依赖），但可以用**预分配 + 激活/回收**模拟动态实体：
+
+```gdscript
+signal spawned
+
+scene "tetris-like":
+    quality draft
+
+func _ready():
+    # 预分配 20 个隐藏方块（y=-100 = 场外）
+    for i in range(20):
+        add_entity("stack"+str(i), "cube", Vector3(0,-100,0), color=Vector3(0.2,0.8,0.9))
+    add_entity("player", "cube", Vector3(0,1,0))
+
+func _update(dt):
+    persist fallen = 0
+    if input_space == 1:
+        pool_spawn("stack", 0, 1 + fallen, 0)   # 激活一个堆到 y=1+fallen
+        fallen = fallen + 1
+        emit("spawned", fallen)
+    if input_w == 1:
+        pool_free("stack", 0)                    # 回收第 0 个
+    var active = pool_active("stack")            # 当前活跃数
+```
+
+`pool_spawn(prefix,x,y,z)` 找第一个隐藏实体移到目标位置，激活 index 写到 `__last_spawn`；
+`pool_free(prefix,i)` 把第 i 个移回 y=-100；`pool_clear(prefix)` 全回收；
+`pool_active(prefix)` 返回 y>=-50 的实体数。
+
+**确定性随机 + 实体池 + persist 数组**三件套解锁了经典玩法：俄罗斯方块真实堆叠、
+贪吃蛇增长、弹幕刷怪、掉落物生成——这些原先答案里都标注"语言做不到"。

@@ -88,7 +88,8 @@ pub fn capabilities() -> Value {
             "v7.5 物理: overlap(idA,idB) AABB碰撞0/1", "dist(idA,idB) 实体距离",
             "fall_y(y,vy,dt,floor) 重力积分+落地", "landed(y,floor) 是否着地",
             "v7.8 随机: rand()/rand_range(lo,hi)/rand_int(lo,hi)，_ready 里 random_seed(n) 设种子(可复现)",
-            "v7.8 批量: move_all(prefix,dx,dy,dz)/hide_all(prefix)/show_all(prefix)/count_alive(prefix,yLine)"
+            "v7.8 批量: move_all(prefix,dx,dy,dz)/hide_all(prefix)/show_all(prefix)/count_alive(prefix,yLine)",
+            "v7.9 实体池: pool_spawn(prefix,x,y,z)/pool_free(prefix,i)/pool_clear(prefix)/pool_active(prefix) 真堆叠/增长/刷怪"
         ],
         "syntax": [
             "scene \"name\":", "func NAME(p1, p2):", "return expr", "var x = expr",

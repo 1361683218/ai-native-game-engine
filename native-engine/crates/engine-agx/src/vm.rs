@@ -401,6 +401,59 @@ impl Runtime {
                             "frame": self.frame, "time": self.time
                         }));
                     }
+                    // v7.9 实体池：从预分配的隐藏实体(y=-100)里激活/回收，
+                    // 不破坏"实体数编译期固定"约束，AI 能写真实堆叠/增长/刷怪。
+                    "pool_spawn" => {
+                        let prefix = vals.first().and_then(|v| v.as_str()).ok_or_else(||
+                            verr(s.line, "pool_spawn 需要 id 前缀".into(),
+                                 "pool_spawn(\"enemy\", 0, 1, 0)".into()))?;
+                        let get = |i: usize| vals.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let pos = [get(1), get(2), get(3)];
+                        let mut spawned = -1.0;
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            for (i, e) in ents.iter_mut().enumerate() {
+                                if !e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false) { continue; }
+                                let hidden = e["position"].as_array().and_then(|p| p.get(1))
+                                    .and_then(|v| v.as_f64()).map(|y| y < -50.0).unwrap_or(false);
+                                if hidden {
+                                    if let Some(p) = e["position"].as_array_mut() {
+                                        for k in 0..3.min(p.len()) { p[k] = json!(pos[k]); }
+                                    }
+                                    spawned = i as f64;
+                                    break;
+                                }
+                            }
+                        }
+                        self.vars.insert("__last_spawn".into(), json!(spawned));
+                    }
+                    "pool_free" => {
+                        let prefix = vals.first().and_then(|v| v.as_str()).unwrap_or("");
+                        let idx = vals.get(1).and_then(|v| v.as_f64()).unwrap_or(-1.0) as isize;
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            let mut n = 0isize;
+                            for e in ents.iter_mut() {
+                                if !e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false) { continue; }
+                                if n == idx {
+                                    if let Some(p) = e["position"].as_array_mut() {
+                                        if p.len() > 1 { p[1] = json!(-100.0); }
+                                    }
+                                    break;
+                                }
+                                n += 1;
+                            }
+                        }
+                    }
+                    "pool_clear" => {
+                        let prefix = vals.first().and_then(|v| v.as_str()).unwrap_or("");
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            for e in ents.iter_mut() {
+                                if !e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false) { continue; }
+                                if let Some(p) = e["position"].as_array_mut() {
+                                    if p.len() > 1 { p[1] = json!(-100.0); }
+                                }
+                            }
+                        }
+                    }
                     // v7.8 批量实体：按 id 前缀操作，AI 写 tetris/invaders 不用逐个手搓
                     "move_all" | "hide_all" | "show_all" | "reset_all" => {
                         let prefix = vals.first().and_then(|v| v.as_str()).ok_or_else(||
@@ -1315,6 +1368,19 @@ fn eval_call(
             let dt = vars.get("dt").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let fire = (now / sec).floor() > ((now - dt) / sec).floor();
             return Ok(json!(fire));
+        }
+        // v7.9 实体池活跃数：pool_active(prefix) → 未隐藏(y>=-50)的实体数
+        "pool_active" => {
+            if vals.len() != 1 {
+                return Err(verr(line, "pool_active 需要 id 前缀".into(), "pool_active(\"enemy\")".into()));
+            }
+            let prefix = vals[0].as_str().unwrap_or("");
+            let n = _scene["entities"].as_array().map(|es| es.iter().filter(|e| {
+                let idok = e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false);
+                let y = e["position"].as_array().and_then(|p| p.get(1)).and_then(|v| v.as_f64()).unwrap_or(-100.0);
+                idok && y >= -50.0
+            }).count()).unwrap_or(0);
+            return Ok(json!(n));
         }
         // v7.8 批量统计：count_alive(prefix, yLine) → 场上实体数（y >= yLine 算存活）
         "count_alive" => {

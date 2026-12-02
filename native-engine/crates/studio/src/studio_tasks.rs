@@ -31,6 +31,11 @@ const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输�
   - **批量实体（v7.8，写 tetris/弹幕必用）**：`move_all("enemy", dx,dy,dz)` 按 id 前缀批量平移；
     `hide_all("enemy0")` 移出场外(y=-100)；`show_all("enemy")` 回场；
     `count_alive("enemy", -50)` 数还活着的。实体数编译期固定，用隐藏模拟删除。
+  - **实体池（v7.9，真堆叠/增长/刷怪！）**：`_ready` 里预分配隐藏实体：
+    `for i in range(20): add_entity("stack"+str(i), "cube", Vector3(0,-100,0))`。
+    `_update` 里 `pool_spawn("stack", x,y,z)` 激活一个（返回 index 到 `__last_spawn`），
+    `pool_free("stack", i)` 回收第 i 个，`pool_clear("stack")` 全回收，`pool_active("stack")` 数活跃数。
+    这样能写真实俄罗斯方块堆叠、贪吃蛇增长、刷怪——不再只能覆盖最近一个。
   - **状态机/事件（UE 风格）**：顶层 `signal hit` 声明事件；`_update` 里 `emit("hit", 伤害值)`
     触发（payload 自动进 `sig_hit` 变量、进 trace 可评分）；`timer("burst", 0.5)` 设定时器，
     `timer_done("burst")` 查是否到期。做技能冷却/刷怪节奏/连击窗口用这套，不要手搓时间比较。

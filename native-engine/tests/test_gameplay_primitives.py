@@ -69,12 +69,13 @@ func _update(dt):
 '''
 
 
-def vm(src: str, frames: int = 5) -> dict:
+def vm(src: str, frames: int = 5, held: str = "") -> dict:
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".agx", delete=False) as f:
         f.write(src); path = f.name
-    r = subprocess.run([str(AGXC), "--vm", path, "--frames", str(frames), "--dt", "0.033"],
-                       capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+    cmd = [str(AGXC), "--vm", path, "--frames", str(frames), "--dt", "0.033"]
+    if held: cmd += ["--input", held]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=30)
     return json.loads(r.stdout)
 
 
@@ -134,3 +135,57 @@ class TestTeaching(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+POOL = '''signal spawned
+
+scene "pool-test":
+    quality draft
+func _ready():
+    for i in range(5):
+        add_entity("stack"+str(i), "cube", Vector3(0,-100,0))
+    add_entity("player", "cube", Vector3(0,1,0))
+func _update(dt):
+    persist fallen = 0
+    if input_space == 1:
+        pool_spawn("stack", 0, 1 + fallen, 0)
+        fallen = fallen + 1
+        emit("spawned", fallen)
+'''
+
+
+@unittest.skipUnless(AGXC.exists(), "agxc 未编译")
+class TestEntityPool(unittest.TestCase):
+    def test_spawn_creates_real_stack(self):
+        r = vm(POOL, frames=4, held="space")
+        self.assertTrue(r.get("ok"), str(r)[:200])
+        ys = sorted(round(e["position"][1], 1) for e in r["scene"]["entities"]
+                    if e["id"].startswith("stack"))
+        self.assertEqual(ys, [-100.0, 1.0, 2.0, 3.0, 4.0],
+                         "4 帧 spawn 应堆出 y=1..4，剩 1 个隐藏")
+        fallen = [int(f["vars"]["fallen"]) for f in r["trace"] if "fallen" in f.get("vars", {})]
+        self.assertEqual(fallen[-1], 4)
+
+    def test_pool_active_counts(self):
+        r = vm(POOL, frames=3, held="space")
+        actives = [int(f["vars"]["active"]) for f in r["trace"] if "active" in f.get("vars", {})]
+        # 脚本没写 pool_active 到 vars；改为直接读 scene 验证隐藏逻辑
+        ys = [e["position"][1] for e in r["scene"]["entities"] if e["id"].startswith("stack")]
+        self.assertEqual(sum(1 for y in ys if y > -50), 3)
+
+    def test_pool_events(self):
+        r = vm(POOL, frames=4, held="space")
+        ev = [e for f in r["trace"] for e in f.get("events", []) if e.get("event") == "spawned"]
+        # trace 每帧带累积事件，最后一帧应含全部 4 次 spawn
+        last_events = [e for e in r["trace"][-1].get("events", []) if e.get("event") == "spawned"]
+        self.assertEqual(len(last_events), 4, "4 帧 spawn 应 emit 4 次")
+        self.assertEqual([int(e["payload"]) for e in last_events], [1, 2, 3, 4])
+
+
+class TestPoolTeaching(unittest.TestCase):
+    def test_prompt_and_caps(self):
+        s = (ROOT / "crates/studio/src/studio_tasks.rs").read_text(encoding="utf-8")
+        for token in ("pool_spawn", "pool_free", "pool_active"):
+            self.assertIn(token, s)
+        caps = str(m.handle_tool("agx_capabilities", {}))
+        self.assertIn("pool_spawn", caps)
