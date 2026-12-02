@@ -16,6 +16,9 @@ const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输�
   - 实体读写：`player.position.x = player.position.x + ...`、`gem.color.r`
   - 按键 `input_w/a/s/d/space/shift`（按住=1）；内置 `dt`、`time`
   - 数学 `sin/cos/sqrt/abs/floor/ceil/round/min/max/pow`；`if/else`、`while`、只读数组 `a[i]`
+  - **物理（v7.5，优先用！）**：`overlap("a","b")` AABB碰撞返回0/1（吃金币判定）；
+    `dist("a","b")` 两实体距离；`fall_y(y,vy,dt,floor)` 重力积分+落地夹紧；`landed(y,floor)` 是否着地。
+    重力模式：`persist vy = 0` → `vy = vy - 9.8 * dt` → `player.position.y = fall_y(player.position.y, vy, dt, 1)` → `if landed(player.position.y, 1): vy = 0`
   - 用户函数 `func f(a,b): return a+b`（内联，递归≤16）
 - **边界（别写错）**：不能运行时增删实体（数量编译期固定，用"移出场外 z=100"模拟消失）；数组只读不可写；无 random()（用坐标表伪随机）；相机 `camera.distance/height/target_y`、雾 `fog.density`、天空 `sky.time_of_day`
 - 每个游戏都要有：移动、碰撞/判定、计分（persist score）、重置、视觉反馈（camera.height 随分数）
@@ -37,9 +40,7 @@ func _update(dt):
     var pz = player.position.z
     player.position.x = px + (input_d - input_a) * dt * 7
     player.position.z = pz + (input_s - input_w) * dt * 7
-    var dx = px - gem.position.x
-    var dz = pz - gem.position.z
-    if sqrt(dx * dx + dz * dz) < 1.3:
+    if overlap("player", "gem") == 1:
         score = score + 1
         gem.position.x = 0 - (score % 3) * 4
     camera.height = 18 + score
@@ -61,7 +62,11 @@ fn extract_agx(text: &str) -> String {
     text.trim().to_string()
 }
 
-fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf() }
+/// 项目根（CARGO_MANIFEST_DIR 是 crates/studio，要往上两级才是 workspace 根）
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent().and_then(|p| p.parent()).unwrap_or_else(|| Path::new(".")).to_path_buf()
+}
 
 pub fn work_dir_cli() -> PathBuf {
     let p = root().join("studio").join("work");
@@ -175,7 +180,14 @@ pub fn preview(tx: Sender<TaskResult>, source: String, frames: usize) {
         .current_dir(root()).output();
     match out {
         Ok(o) if o.status.success() => { let _ = tx.send(TaskResult::Preview(Ok(png))); }
-        Ok(o) => { let _ = tx.send(TaskResult::Preview(Err(format!("渲染失败: {}", String::from_utf8_lossy(&o.stdout)[..200].to_string())))); }
+        Ok(o) => {
+            // 安全截断：stdout 可能为空（错误在 stderr），直接 [..200] 会 panic
+            let so = String::from_utf8_lossy(&o.stdout);
+            let se = String::from_utf8_lossy(&o.stderr);
+            let msg = if so.trim().is_empty() { se } else { so };
+            let msg: String = msg.chars().take(200).collect();
+            let _ = tx.send(TaskResult::Preview(Err(format!("渲染失败: {}", msg))));
+        }
         Err(e) => { let _ = tx.send(TaskResult::Preview(Err(e.to_string()))); }
     }
 }

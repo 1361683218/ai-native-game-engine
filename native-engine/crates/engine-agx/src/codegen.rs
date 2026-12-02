@@ -84,7 +84,9 @@ pub fn capabilities() -> Value {
             "rad", "deg", "min", "max", "pow", "pi",
             "v0.4 球面/LOD: atan2(y,x)", "asin", "acos", "log2", "log10", "ln", "exp",
             "clamp(x,lo,hi)", "lerp(a,b,t)", "sign", "hypot(x,y)",
-            "f32(x) 模拟 float32 量化（验证原点重定位）"
+            "f32(x) 模拟 float32 量化（验证原点重定位）",
+            "v7.5 物理: overlap(idA,idB) AABB碰撞0/1", "dist(idA,idB) 实体距离",
+            "fall_y(y,vy,dt,floor) 重力积分+落地", "landed(y,floor) 是否着地"
         ],
         "syntax": [
             "scene \"name\":", "func NAME(p1, p2):", "return expr", "var x = expr",

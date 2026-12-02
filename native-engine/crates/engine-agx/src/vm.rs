@@ -1255,6 +1255,74 @@ fn eval_call(
             let fire = (now / sec).floor() > ((now - dt) / sec).floor();
             return Ok(json!(fire));
         }
+        // v7.5 重力辅助（纯函数）：AI 维护 persist vy，用这两个函数做积分+落地
+        "fall_y" => {
+            if vals.len() != 4 {
+                return Err(verr(line, "fall_y 需要 4 个参数".into(),
+                                "fall_y(y, vy, dt, floor)".into()));
+            }
+            let y = num(0)?; let vy = num(1)?; let dt = num(2)?; let floor = num(3)?;
+            let next = y + vy * dt;
+            return Ok(json!(if next < floor { floor } else { next }));
+        }
+        "landed" => {
+            if vals.len() != 2 {
+                return Err(verr(line, "landed 需要 2 个参数".into(), "landed(y, floor)".into()));
+            }
+            return Ok(json!(num(0)? <= num(1)? + 1e-4));
+        }
+        // v7.5 物理查询（只读 scene，纯函数）：碰撞/距离，AI 写玩法不用手搓包围盒
+        "overlap" | "dist" => {
+            if vals.len() != 2 {
+                return Err(verr(line, format!("{} 需要 2 个实体 id", f),
+                                format!("{}(\"player\", \"item1\")", f)));
+            }
+            let id_a = vals[0].as_str().ok_or_else(||
+                verr(line, format!("{} 第一个参数要是实体 id 字符串", f),
+                     format!("{}(\"player\", \"item1\")", f)))?;
+            let id_b = vals[1].as_str().ok_or_else(||
+                verr(line, format!("{} 第二个参数要是实体 id 字符串", f),
+                     format!("{}(\"player\", \"item1\")", f)))?;
+            let ents = _scene["entities"].as_array();
+            let a = ents.and_then(|es| es.iter().find(|e| e["id"].as_str() == Some(id_a)));
+            let b = ents.and_then(|es| es.iter().find(|e| e["id"].as_str() == Some(id_b)));
+            if a.is_none() || b.is_none() {
+                return Err(verr(line,
+                    format!("找不到实体 {} 或 {}", id_a, id_b),
+                    "用 scene_state 看实体 id；先 add_entity 再 overlap".into()));
+            }
+            let (a, b) = (a.unwrap(), b.unwrap());
+            let ap = a["position"].as_array().and_then(|v| {
+                Some([v.first()?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?])
+            }).unwrap_or([0.0; 3]);
+            let bp = b["position"].as_array().and_then(|v| {
+                Some([v.first()?.as_f64()?, v.get(1)?.as_f64()?, v.get(2)?.as_f64()?])
+            }).unwrap_or([0.0; 3]);
+            let dx = ap[0] - bp[0]; let dy = ap[1] - bp[1]; let dz = ap[2] - bp[2];
+            if f == "dist" {
+                return Ok(json!((dx*dx + dy*dy + dz*dz).sqrt()));
+            }
+            // AABB 半尺寸：cube/sphere 用 scale×0.5，与渲染包围盒同源
+            let half = |e: &Value| -> [f64; 3] {
+                let sc = e["scale"].as_array();
+                let base = |i: usize| sc.and_then(|v| v.get(i)).and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let kind = e["shape"].as_str().unwrap_or("cube");
+                if kind == "plane" {
+                    let sz = e["size"].as_f64().unwrap_or(10.0);
+                    [sz, 0.1, sz]
+                } else if kind == "sphere" {
+                    let r = e["radius"].as_f64().unwrap_or(base(0) * 0.5);
+                    [r, r, r]
+                } else {
+                    [base(0) * 0.5, base(1) * 0.5, base(2) * 0.5]
+                }
+            };
+            let ha = half(a); let hb = half(b);
+            let hit = dx.abs() <= ha[0] + hb[0]
+                   && dy.abs() <= ha[1] + hb[1]
+                   && dz.abs() <= ha[2] + hb[2];
+            return Ok(json!(if hit { 1.0 } else { 0.0 }));
+        }
         _ => {}
     }
     let scalar = match f {

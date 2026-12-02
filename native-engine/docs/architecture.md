@@ -118,6 +118,19 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## 桌面端 Rust GUI + 物理（v7.5）
+
+用户指出前端该用 Rust（web 系列成熟方案、Electron 太臃肿）——项目里其实早有
+`crates/studio`（eframe/egui 三栏 697 行，12MB），之前绕过它做了浏览器 HTML，本轮回归。
+本轮修三个真 bug：root() 路径错（CARGO_MANIFEST_DIR 是 crates/studio 不是 workspace 根，
+导致 CLI 找不到 agxc）；preview 错误分支空 stdout 切片 panic；二进制重编遗漏
+（agxc 重编但 native-engine 没重编 → 物理函数"不支持"）。
+
+物理作为 AGX VM 纯函数（eval_call 拿 &Value 只读 scene，不改签名）：
+`overlap/dist` 查实体包围盒，`fall_y/landed` 配合 AI 维护的 persist vy 做重力。
+`synctool studio_tasks.rs` 的 SYSTEM_PROMPT 教 AI 用新函数，实测生成代码全用上。
+`tests/test_physics.py` + `tests/test_studio_desktop.py` 固化。
+
 ## AI 自迭代闭环 Game Maker（v7.4）
 
 把对话/生成/校验/试玩/复盘接成环：tools/game_maker.py + game_maker.html。

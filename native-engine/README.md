@@ -4,6 +4,10 @@
 
 Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控，AI 能读、能改、能迭代。
 
+**桌面端用 Rust（egui/eframe），不是浏览器/Electron**：`crates/studio` 三栏工作台，
+12MB 单文件，中文界面，AI 配置 + 生成 → 编译 → VM → 预览 → 原生窗口试玩。
+也可无头 CLI：`./target/release/studio --cli --prompt "游戏描述" --name 名字 [--provider mock]`
+
 ---
 
 ## AI 自迭代闭环 Game Maker（v7.4）
@@ -21,6 +25,17 @@ VM 跑 3 帧无错。抓到的真 bug：func 缩进在 scene 块里会编出空�
 AI 用未定义变量会卡 frame 0。失败自动回滚到上一个能跑的版本。
 
 ---
+
+## 物理（v7.5）：AGX 内置纯函数
+
+AI 写玩法直接用，不用手搓包围盒：
+- `overlap("player","gem")` → AABB 碰撞 0/1（吃金币判定）
+- `dist("a","b")` → 实体距离
+- `fall_y(y, vy, dt, floor)` → 重力积分 + 落地夹紧
+- `landed(y, floor)` → 是否着地（清零 persist vy）
+
+重力模式：`persist vy=0` → `vy = vy - 9.8*dt` → `player.position.y = fall_y(...)` → `if landed(...): vy=0`。
+studio 的 AI prompt 已教这些函数，实测 AI 生成的跳跃游戏全用上了。
 
 ## 真能玩的游戏（v7.3）
 
