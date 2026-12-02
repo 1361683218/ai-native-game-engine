@@ -9,6 +9,15 @@
       "preset"
     ]
   },
+  "evolution_archive": {
+    "params": [
+      "action",
+      "bins",
+      "generations",
+      "source"
+    ],
+    "required": []
+  },
   "playability_check": {
     "params": [
       "frames",

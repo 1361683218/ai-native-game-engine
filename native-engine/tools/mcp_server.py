@@ -112,7 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
-    "ai_fitness": ["playability_check", "learning_curve"],
+    "ai_fitness": ["playability_check", "learning_curve", "evolution_archive"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -253,6 +253,18 @@ TOOLS = [
             },
             "required": ["preset"],
         },
+    },
+    {
+        "name": "evolution_archive",
+        "description": ("MAP-Elites 游戏档案：把'生成一个游戏'变成'培育一群游戏'。"
+                        "action=status 看覆盖率/热力图/精英榜；action=evolve 跑 N 代参数变异进化；"
+                        "action=elite 取当前最佳精英源码。这是 GAVEL 论文的核心机制。"),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["status", "evolve", "elite"], "description": "操作"},
+            "source": {"type": "string", "description": "种子 AGX 源码（evolve 时用）"},
+            "generations": {"type": "integer", "description": "进化代数，默认 20"},
+            "bins": {"type": "integer", "description": "档案网格大小，默认 8"},
+        }},
     },
     {
         "name": "playability_check",
@@ -2485,6 +2497,32 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out.write_text(generate_cube(preset, size))
         return {"ok": True, "path": str(out.relative_to(ROOT)),
                 "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "evolution_archive":
+        from map_elites import Archive, evolve
+        action = args.get("action", "status")
+        af = ROOT / "projects/.evolution/archive.json"
+        if action == "evolve":
+            src = args.get("source")
+            if not src:
+                return {"ok": False, "error": "evolve 需要 source"}
+            a = evolve(src, generations=int(args.get("generations", 20)),
+                       bins=int(args.get("bins", 8)))
+            a.save(af)
+        elif af.exists():
+            a = Archive.load(af)
+        else:
+            return {"ok": True, "status": "empty",
+                    "hint": "还没有档案——用 action=evolve 传 source 启动进化"}
+        elites = a.elites()
+        return {"ok": True, "coverage": round(a.coverage(), 3),
+                "qd_score": round(a.qd_score(), 1), "elite_count": len(a.grid),
+                "heatmap": a.heatmap(),
+                "top": [{"fitness": round(e["fitness"], 1), "bd": e["bd"],
+                         "generation": e.get("meta", {}).get("generation")}
+                        for e in elites[:5]],
+                "best_source": elites[0]["source"] if elites else "",
+                "archive_path": str(af)}
 
     if name == "playability_check":
         from playability import evaluate as _eval

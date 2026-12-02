@@ -70,7 +70,16 @@ MCP 工具 `playability_check` / `learning_curve`，game_maker 写完/复盘**�
 3. 算 learning gain = 后3局均分 − 前3局均分，slope = OLS 斜率
 4. 验证区分度：收集方块 gain≈0，有坡度的游戏 gain>0
 
-**MVP-2（1 周）**：MAP-Elites 档案
+**MVP-2（已完成 2026-12-03）**：MAP-Elites 档案
+
+已落地：`tools/map_elites.py`——2D 行为档案（机制多样性 × 动态性），8×8 网格，
+每格留 fitness 最高 AGX；UCB 选父代；参数变异（纵向扩展）+ LLM 变异（横向加机制）；
+编译/VM 失败硬过滤（GAVEL 式约束，坏变异不占格）；档案可存盘/热力图/精英榜。
+MCP `evolution_archive` 工具（status/evolve/elite）。
+实测：30 代参数变异覆盖 7 格、QD 449；LLM 变异真加出了跳跃机制；
+但 LLM 变异约半数产出编译/VM 失败（GAVEL 用 fine-tuned FIM 降这个，我们将来可蒸馏）。
+
+原计划（留作下一步参考）：
 1. 行为描述符用 2 维：事件类型覆盖数 × 得分方差（都能从 trace 直接算）
 2. 8×8 档案，每格留 fitness 最高的 AGX
 3. Generator 用现有 LLM：给一个种子游戏 + "只改 _update 的第 N 行"的局部变异指令
