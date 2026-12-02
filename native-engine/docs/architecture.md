@@ -91,6 +91,15 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 语义材质预设（v5.6）
+
+v5.5 图案要 AI 调 `pattern_scale`；v5.6 一个名字出完整材质：
+`add_entity(..., material="marble"|"brick"|"wood"|"terrazzo")`。
+编码复用保留的 pattern 通道（4..7），零新增 uniform；gbuffer/gpu_driven 两条路径
+共享同一份噪声 + 材质函数（hash31/value_noise/fbm/brick 三平面投影）。
+brick 正面纯灰的 bug 由 AI 自查发现，修法是按法线选主导平面（地面 XZ / 正面 XY / 侧面 YZ）。
+`tests/test_material_loop.py` 固化 AI 只凭能力查询搭出的四材质场景。
+
 ## 程序化材质图案（v5.5）
 
 公开仓库没有模型贴图，AI 想提升画面质感需要不依赖外部资产的能力。

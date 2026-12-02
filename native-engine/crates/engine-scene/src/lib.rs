@@ -30,6 +30,9 @@ pub struct Entity {
     /// 0=无 / 1=棋盘 / 2=条纹 / 3=噪点；pattern_scale=世界坐标下的重复密度。
     pub pattern: u32,
     pub pattern_scale: f32,
+    /// v5.6 语义材质预设：一个名字出完整材质（颜色+纹理+粗糙度），AI 不用猜参数。
+    /// 0=无 / 1=marble / 2=brick / 3=wood / 4=terrazzo。与 pattern 互斥，优先 material。
+    pub material: u32,
     // glTF 骨骼动画：指定动画名（如 Fox 的 "Run"）；未指定用第一个
     pub animation: Option<String>,
     pub animation_speed: f32,
@@ -430,6 +433,10 @@ impl Scene {
                         "checker" => 1, "stripe" => 2, "noise" => 3, _ => 0,
                     },
                     pattern_scale: f32_val(e, "pattern_scale", 1.0).max(0.01),
+                    // 语义材质预设：marble/brick/wood/terrazzo → 1..4
+                    material: match e.get("material").and_then(Value::as_str).unwrap_or("") {
+                        "marble" => 1, "brick" => 2, "wood" => 3, "terrazzo" => 4, _ => 0,
+                    },
                     animation: e.get("animation").and_then(Value::as_str).map(str::to_string),
                     animation_speed: e.get("animation_speed").and_then(Value::as_f64).unwrap_or(1.0) as f32,
                     glass: f32_val(e, "glass", 0.0),

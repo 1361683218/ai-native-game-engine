@@ -3481,7 +3481,8 @@ impl Renderer {
                 tex_params: [
                     if mesh.use_textures && e.model.is_none() { 1.0 } else { 0.0 },
                     0.5,
-                    e.pattern as f32,          // z: 程序化图案类型 0=无/1=棋盘/2=条纹/3=噪点
+                    // z: 0=无 1..3=简单图案 4..7=语义材质(marble/brick/wood/terrazzo)
+                    (if e.material > 0 { 3 + e.material } else { e.pattern }) as f32,
                     e.pattern_scale,           // w: 世界坐标重复密度
                 ],
             };
@@ -3518,7 +3519,8 @@ impl Renderer {
                     // y=1 表示程序化几何 → shader 用世界三平面投影避免贴图拉伸
                     tex_layer: [self.gpu_tex_layer[k] as f32,
                                 if e.model.is_none() { 1.0 } else { 0.0 },
-                                e.pattern as f32, e.pattern_scale],
+                                (if e.material > 0 { 3 + e.material } else { e.pattern }) as f32,
+                                e.pattern_scale],
                 });
             }
             self.queue.write_buffer(&self.gpu_instance_buffer, 0, bytemuck::cast_slice(&inst_data));

@@ -805,3 +805,25 @@ func _ready():
 - 图案按**世界坐标**生成，在纹理采样之后叠加——即使实体有外部贴图也会叠上图案
 - 棋盘用三平面投影（x+y+z 格点奇偶），条纹沿 X 轴，噪点用格点哈希
 - 自查：`field_info("entity.pattern")` 看合法值；编译后场景 JSON 的实体会带 `pattern` 字段
+
+## 18. v5.6：语义材质预设（2026-12-02）
+
+v5.5 的 `pattern` 要 AI 自己调 `pattern_scale`；v5.6 进一步：**一个名字出完整材质**——
+颜色、纹理、粗糙度都配好，AI 不用猜任何参数。
+
+```gdscript
+scene "four-materials":
+    mood studio
+func _ready():
+    add_entity("m_marble", "cube", Vector3(-6, 1.5, 0), material="marble")
+    add_entity("m_brick", "cube", Vector3(-2, 1.5, 0), material="brick")
+    add_entity("m_wood", "cube", Vector3(2, 1.5, 0), material="wood")
+    add_entity("m_terrazzo", "cube", Vector3(6, 1.5, 0), material="terrazzo")
+```
+
+- `material`：`none`（默认）/ `marble`（白底灰纹大理石）/ `brick`（错缝红砖）
+  / `wood`（年轮木纹）/ `terrazzo`（彩点水磨石）
+- 与 `pattern` 互斥，`material` 优先（都填时忽略 pattern）
+- 全部按**世界坐标三平面投影**生成——地面和竖直墙面都有纹理
+  （brick 的正面/侧面不会退化成纯色，这是 v5.6 实测修过的 bug）
+- 自查：`field_info("entity.material")`；四种材质必须产生四种不同画面（`tests/test_material_loop.py`）

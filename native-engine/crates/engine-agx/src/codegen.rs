@@ -111,7 +111,8 @@ pub fn capabilities() -> Value {
             "v1.4: yield_wait(sec)（协程挂起：本帧停在这，sec 秒后从下一句继续；一次性脚本跑完不再重跑）",
             "v2.3: add_component(\"id\", \"light\"|\"emitter\", key=value...)（组件挂在实体上，引擎加载时真展开）",
             "v2.3: post.pass_order = [\"fog\", \"ssr\"]（后处理链编排，合法项 ssr/ssgi/glass/fog/motion_blur/dof）",
-            "v5.5: add_entity(..., pattern=\"checker\"|\"stripe\"|\"noise\", pattern_scale=2)（程序化材质图案，不用外部贴图）"
+            "v5.5: add_entity(..., pattern=\"checker\"|\"stripe\"|\"noise\", pattern_scale=2)（程序化材质图案，不用外部贴图）",
+            "v5.6: add_entity(..., material=\"marble\"|\"brick\"|\"wood\"|\"terrazzo\")（语义材质预设：一个名字出完整材质，不用猜参数）"
         ],
         "operators": ["+", "-", "*", "/", "%", ">", "<", ">=", "<=", "==", "!=", "and", "or", "not",
                       "v0.4: 字符串 + 拼接、Vector3 + - *（向量/标量）",
@@ -525,6 +526,17 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                                         _ => return Err(err(line, "E_TYPE",
                                             "pattern 要写字符串".into(),
                                             "pattern=\"checker\"".into())),
+                                    },
+                                    // v5.6: 语义材质预设——一个名字出完整材质，AI 不用猜参数
+                                    "material" => match &kv[1] {
+                                        Expr::Str(s) if matches!(s.as_str(),
+                                            "marble" | "brick" | "wood" | "terrazzo") => json!(s),
+                                        Expr::Str(s) => return Err(err(line, "E_VALUE",
+                                            format!("未知 material '{}'", s),
+                                            "可选: marble / brick / wood / terrazzo".into())),
+                                        _ => return Err(err(line, "E_TYPE",
+                                            "material 要写字符串".into(),
+                                            "material=\"marble\"".into())),
                                     },
                                     _ => json!(eval_num(&kv[1], line)?),
                                 };

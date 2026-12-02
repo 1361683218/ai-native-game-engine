@@ -70,6 +70,74 @@ struct GBufferOut {
     @location(2) gbuffer_c: vec4<f32>,  // albedo.rgb + ao
 };
 
+// --- v5.6 语义材质预设：轻量 3D 值噪声 + fbm（与 lighting.wgsl 同源） ---
+fn hash31(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.3183099 + vec3<f32>(0.11, 0.27, 0.43));
+    q = q + vec3<f32>(dot(q, q.yzx + vec3<f32>(19.19)));
+    return fract((q.x + q.y) * q.z);
+}
+fn value_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (vec3<f32>(3.0) - vec3<f32>(2.0) * f);
+    let a = mix(mix(hash31(i), hash31(i + vec3<f32>(1.0, 0.0, 0.0)), w.x),
+                mix(hash31(i + vec3<f32>(0.0, 1.0, 0.0)), hash31(i + vec3<f32>(1.0, 1.0, 0.0)), w.x), w.y);
+    let b = mix(mix(hash31(i + vec3<f32>(0.0, 0.0, 1.0)), hash31(i + vec3<f32>(1.0, 0.0, 1.0)), w.x),
+                mix(hash31(i + vec3<f32>(0.0, 1.0, 1.0)), hash31(i + vec3<f32>(1.0, 1.0, 1.0)), w.x), w.y);
+    return mix(a, b, w.z);
+}
+fn mat_fbm(q: vec3<f32>) -> f32 {
+    var s = 0.0;
+    var a = 0.5;
+    var p = q;
+    for (var i = 0; i < 4; i++) {
+        s += a * value_noise(p);
+        p = p * 2.03;
+        a *= 0.5;
+    }
+    return s;
+}
+
+/// 语义材质：返回调制后的 albedo。pat 4..7 = marble/brick/wood/terrazzo。
+fn material_albedo(pat: u32, pos: vec3<f32>, nrm: vec3<f32>, scale: f32, base: vec3<f32>) -> vec3<f32> {
+    let p = pos * scale;
+    if (pat == 4u) {
+        // 大理石：fbm 扭曲的斜向纹脉，白底灰纹
+        let t = p.x * 0.7 + p.y * 0.3 + mat_fbm(p * 1.5) * 3.0;
+        let vein = smoothstep(0.35, 0.65, abs(sin(t * 2.0)));
+        return mix(vec3<f32>(0.82, 0.83, 0.86), vec3<f32>(0.28, 0.30, 0.35), vein);
+    } else if (pat == 5u) {
+        // 砖墙：错缝砖块 + 灰缝
+        // 三平面投影：按法线权重混合 XY/YZ/XZ，地面和竖直墙面都有砖纹
+        let an = abs(nrm);
+        // 选主导平面：地面(Y)用 XZ，正面(Z)用 XY，侧面(X)用 YZ
+        var uv = p.xz;
+        if (an.z > an.y && an.z > an.x) { uv = p.xy; }
+        else if (an.x > an.y && an.x > an.z) { uv = p.yz; }
+        let row = floor(uv.y * 2.0);
+        let stagger = select(0.0, 0.5, i32(row) % 2 == 0);
+        let bx = fract(uv.x + stagger);
+        let by = fract(uv.y * 2.0);
+        let mortar = select(0.0, 1.0, bx < 0.06 || by < 0.08);
+        let brick = vec3<f32>(0.62, 0.26, 0.18) * (0.85 + 0.3 * hash31(vec3<f32>(floor(p.x + stagger), row, 0.0)));
+        return mix(brick, vec3<f32>(0.72, 0.70, 0.66), mortar);
+    } else if (pat == 6u) {
+        // 木纹：沿 X 的年轮 + 细噪声扰动
+        let rings = sin((p.y * 0.6 + p.z * 0.3 + mat_fbm(p * 0.8) * 2.0) * 8.0);
+        let g = 0.5 + 0.5 * rings;
+        return mix(vec3<f32>(0.34, 0.19, 0.09), vec3<f32>(0.68, 0.44, 0.22), g);
+    } else if (pat == 7u) {
+        // 水磨石：浅灰底 + 多频碎石点
+        let grain = hash31(floor(p * 6.0));
+        let r = 0.35 + 0.5 * hash31(floor(p * 6.0) + vec3<f32>(7.0));
+        let g = 0.45 + 0.45 * hash31(floor(p * 6.0) + vec3<f32>(3.0));
+        let b = 0.55 + 0.4 * hash31(floor(p * 6.0) + vec3<f32>(11.0));
+        let chips = select(vec3<f32>(0.86, 0.87, 0.85), vec3<f32>(r, g, b), grain > 0.82);
+        return chips;
+    }
+    return base;
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> GBufferOut {
     let use_tex = u.params.w;
@@ -103,7 +171,10 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     // 必须在纹理采样之后叠加，否则会被贴图覆盖。tex_params.zw = (类型, 密度)。
     let pat = u32(u.tex_params.z + 0.5);
     let pat_scale = max(u.tex_params.w, 0.01);
-    if (pat > 0u) {
+    if (pat >= 4u) {
+        // v5.6 语义材质：一个名字出完整颜色，不用 AI 猜参数
+        albedo = material_albedo(pat, in.world_pos, N, pat_scale, albedo);
+    } else if (pat > 0u) {
         let q = floor(in.world_pos * pat_scale);
         var shade = 1.0;
         if (pat == 1u) {

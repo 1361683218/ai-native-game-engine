@@ -101,6 +101,7 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.pass_order": [],
     "entity.pattern": "none",
     "entity.pattern_scale": 1.0,
+    "entity.material": "none",
     "post.motion_blur_enabled": False,
     "post.motion_blur_intensity": 0.55,
     "post.motion_blur_samples": 12,
@@ -164,6 +165,13 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "entity.pattern_scale": {
         "type": "float", "min": 0.01,
         "note": "程序化图案的世界坐标重复密度；配合 entity.pattern 使用",
+    },
+    "entity.material": {
+        "type": "enum", "allowed": ["none", "marble", "brick", "wood", "terrazzo"],
+        "note": "语义材质预设（v5.6）：一个名字出完整材质——颜色+纹理+粗糙度都配好，"
+                "AI 不用猜 pattern/颜色参数。用 add_entity(..., material=\"marble\") 设置。"
+                "marble=白底灰纹大理石、brick=错缝红砖、wood=木纹、terrazzo=水磨石。"
+                "与 pattern 互斥，material 优先。",
     },
     "post.pass_order": {
         "type": "array",
