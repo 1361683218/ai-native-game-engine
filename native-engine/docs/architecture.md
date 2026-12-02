@@ -105,6 +105,12 @@ visual_probe(png="projects/x/render.png", region=[0.42,0.48,0.10,0.20],
 关键指标是 **chroma**（RGB 通道均值差）——纯灰面即使有光照渐变（方差 74）色度也约 5，
 修好材质后约 13。`not_flat` 按色度判定，不会被光照渐变骗过。
 
+**v5.8 自动定位**：不用再人工给坐标——传 `entity_id` + `scene`，工具从实体 AABB +
+相机参数反投影算出屏幕 region（与 `engine-math::Mat4::look_at` 约定完全一致：
+`z=eye-target`、`x=up×z`，注意不是 `forward` 方向，否则左右会反）。默认 `shrink=0.15`
+收边避免采到相邻物体。AI 反馈"不猜坐标了"后实测四个立方体定位顺序正确、
+砖面退化断言修复前 FAIL / 修复后 PASS。前提：传入 scene 要与实际渲染一致。
+
 闭环实证：AI 用工具断言修复前后两张图，抓到三个真 bug（min_chroma 没进 schema、
 is_flat 被渐变骗、dominant 4 档量化无法区分）并全部修掉。`tests/test_visual_probe.py` 固化。
 

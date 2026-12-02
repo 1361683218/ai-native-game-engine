@@ -431,14 +431,15 @@
   },
   "visual_probe": {
     "params": [
+      "entity_id",
       "expect",
       "name",
       "png",
-      "region"
+      "region",
+      "scene",
+      "shrink"
     ],
-    "required": [
-      "region"
-    ]
+    "required": []
   },
   "reflect": {
     "params": [

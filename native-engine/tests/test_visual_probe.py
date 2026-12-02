@@ -9,6 +9,7 @@ fixture 来自两轮真实 AI 测试：
 轻量：纯 Pillow 读 PNG + 统计，不启动引擎。
 """
 import sys
+import json
 import unittest
 from pathlib import Path
 
@@ -78,3 +79,44 @@ class TestVisualProbe(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAutoLocate(unittest.TestCase):
+    """v5.8：AI 不用猜坐标——从场景几何自动定位实体的屏幕区域。"""
+
+    @unittest.skipUnless(Path("/tmp/ai_material_scene.json").exists(), "缺场景 fixture")
+    def test_locate_entity_order_and_region(self):
+        from visual_probe import locate_entity
+        sc = json.loads(Path("/tmp/ai_material_scene.json").read_text())
+        got = {eid: locate_entity(sc, eid)["region"][0] for eid in
+               ("m_marble", "m_brick", "m_wood", "m_terrazzo")}
+        # 世界 x 从小到大 = 画面从左到右（验证投影约定与 Rust look_at 一致）
+        self.assertLess(got["m_marble"], got["m_brick"])
+        self.assertLess(got["m_brick"], got["m_wood"])
+        self.assertLess(got["m_wood"], got["m_terrazzo"])
+
+    @unittest.skipUnless(Path("/tmp/ai_material_scene.json").exists(), "缺场景 fixture")
+    def test_auto_region_detects_regression(self):
+        from visual_probe import locate_entity
+        sc = json.loads(Path("/tmp/ai_material_scene.json").read_text())
+        region = locate_entity(sc, "m_brick")["region"]
+        expect = {"not_flat": True, "min_chroma": 10}
+        self.assertFalse(assert_region(BROKEN, region, expect)["pass"])
+        self.assertTrue(assert_region(FIXED, region, expect)["pass"])
+
+    @unittest.skipUnless(Path("/tmp/ai_material_scene.json").exists(), "缺场景 fixture")
+    def test_mcp_auto_locate_no_manual_region(self):
+        sc = json.loads(Path("/tmp/ai_material_scene.json").read_text())
+        r = mcp_server.handle_tool("visual_probe", {
+            "png": str(FIXED) if FIXED.exists() else "/nope.png",
+            "entity_id": "m_brick", "scene": sc, "expect": {"min_chroma": 10},
+        })
+        self.assertEqual(r.get("region_source"), "auto")
+        self.assertEqual(r.get("entity_id"), "m_brick")
+        self.assertIn("region", r)
+
+    def test_unknown_entity_guidance(self):
+        from visual_probe import locate_entity
+        r = locate_entity({"entities": []}, "ghost")
+        self.assertFalse(r["ok"])
+        self.assertIn("next", r)

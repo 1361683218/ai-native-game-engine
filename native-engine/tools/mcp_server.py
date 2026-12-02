@@ -94,7 +94,8 @@ WORKFLOW = [
     "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
     "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
     "6) validate 查结构 → scene_doctor 查语义（穿模/埋地/灯失效/出画）→ render 看画面；"
-    "★ 别只靠肉眼：visual_probe(png, region=[x,y,w,h], expect={min_chroma:10}) 对关键区域做机器断言——"
+    "★ 别只靠肉眼：visual_probe(png, entity_id='hero', scene=场景, expect={min_chroma:10}) "
+    "自动定位实体的屏幕区域做机器断言（不用猜 region 坐标；也可传 region=[x,y,w,h]）——"
     "全图 STATS_JSON 抓不到「某个面纯灰/材质退化」（v5.6 brick 正面 bug 就是这么抓的）；"
     "suggested_patch 可直接喂 patch_scene",
     "7) 交付：produce(deliver='video') 或 render_video(name) 出 MP4（出片自带裁切门禁+黑帧抽查）；"
@@ -849,14 +850,19 @@ TOOLS = [
                         "主色、是否纯色，并能断言期望。AI 渲染后用它机器化验证画面——"
                         "全图 STATS_JSON 抓不到「某个面纯色」这类 bug（如砖块正面退化）。"
                         "region=[x,y,w,h] 归一化 0~1；png 可传 render 返回的路径，"
-                        "或 name=项目名自动取 projects/<name>/render.png。"),
+                        "或 name=项目名自动取 projects/<name>/render.png。"
+                        "v5.8 自动定位：传 entity_id + scene，工具从场景几何算出该实体的屏幕区域，"
+                        "AI 不用再猜坐标。"),
         "parameters": {"type": "object", "properties": {
             "png": {"type": "string", "description": "PNG 路径；不传则用 name 拼 projects/<name>/render.png"},
             "name": {"type": "string", "description": "项目名（render 时用的 name），用于定位 PNG"},
             "region": {"type": "array", "items": {"type": "number"},
                        "description": "[x,y,w,h] 归一化区域，左上为原点，如 [0.35,0.3,0.15,0.4]"},
+            "entity_id": {"type": "string", "description": "自动定位：要检查的实体 id（替代 region）"},
+            "scene": {"type": "object", "description": "自动定位用的场景 JSON；不传用当前场景"},
+            "shrink": {"type": "number", "description": "自动定位时边缘收缩比例，默认 0.15"},
             "expect": {"type": "object", "description": "可选断言：min_chroma（色度下限，抓灰面退化，最关键）/ min_variance / max_variance / not_flat / mean_rgb_near + tolerance / min_dominant_ratio"},
-        }, "required": ["region"]},
+        }, "required": []},
     },
     {
         "name": "reflect",
@@ -2466,12 +2472,25 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "要传 png 路径或 name（项目名）",
                     "next": "render 工具返回 png 字段，把它传给 visual_probe"}
         region = args.get("region")
+        if not region and args.get("entity_id"):
+            # v5.8：自动定位——AI 说实体 id，工具从场景几何算出屏幕区域，不用猜坐标
+            from visual_probe import locate_entity
+            sc = args.get("scene") or _current
+            if not sc:
+                return {"ok": False, "error": "自动定位需要场景：传 scene 或先 new_scene",
+                        "next": "传 scene=<当前场景 JSON>，或改用 region=[x,y,w,h]"}
+            loc = locate_entity(sc, args["entity_id"], float(args.get("shrink", 0.15)))
+            if not loc["ok"]:
+                return loc
+            region = loc["region"]
         if not region:
             return {"ok": False, "error": "缺 region",
-                    "next": "region=[x,y,w,h] 归一化 0~1，如 [0.35,0.3,0.15,0.4]"}
-        if args.get("expect"):
-            return assert_region(png, region, args["expect"])
-        return probe_region(png, region)
+                    "next": "传 region=[x,y,w,h]，或传 entity_id + scene 自动定位"}
+        result = assert_region(png, region, args["expect"]) if args.get("expect") else probe_region(png, region)
+        if args.get("entity_id"):
+            result["entity_id"] = args["entity_id"]
+            result["region_source"] = "auto"
+        return result
 
     if name in ("save_scene", "load_scene", "list_scenes"):
         saved_dir = PROJECTS / "saved"

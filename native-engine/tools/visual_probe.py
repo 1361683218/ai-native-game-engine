@@ -138,3 +138,90 @@ def assert_region(png: str | Path, region: list[float] | tuple[float, ...],
         r["next"] = ("检查该面的材质/贴图/法线投影；用 render 看区域位置，"
                      "再用 scene_doctor / field_info 核对参数")
     return r
+
+
+def locate_entity(scene: dict[str, Any], entity_id: str,
+                  shrink: float = 0.15) -> dict[str, Any]:
+    """从场景几何算出实体在屏幕上的归一化区域 [x,y,w,h]，给 visual_probe 用。
+
+    复用 camera_framing.project_bbox（与 Rust Camera 完全对齐的投影），
+    把实体中心±scale/2 的 AABB 投到 NDC 再转像素坐标。shrink 是边缘收缩比例
+    （默认 0.15，避免采到相邻物体/抗锯齿边缘）。
+
+    AI 不用再猜坐标：locate_entity(scene, "brick") → region → visual_probe(region)。
+    """
+    import math
+    ents = scene.get("entities", [])
+    ent = next((e for e in ents if e.get("id") == entity_id), None)
+    if not ent:
+        return {"ok": False, "error": f"场景里没有实体 '{entity_id}'",
+                "suggest": [e.get("id", "?") for e in ents][:8],
+                "next": "用 reflect() 看全部实体 id"}
+    pos = ent.get("position") or [0.0, 0.0, 0.0]
+    scl = ent.get("scale") or [1.0, 1.0, 1.0]
+    if len(pos) != 3 or len(scl) != 3:
+        return {"ok": False, "error": "实体的 position/scale 必须是三元组", "next": "检查场景 JSON"}
+    shape = str(ent.get("shape", "cube")).lower()
+    # 程序化几何 local bbox：cube/sphere 是 ±0.5；plane 压扁 y；cylinder/cone 高度 ±0.5
+    half = [abs(float(scl[i])) * 0.5 for i in range(3)]
+    if shape == "plane":
+        half[1] = 0.02
+    bmin = [float(pos[i]) - half[i] for i in range(3)]
+    bmax = [float(pos[i]) + half[i] for i in range(3)]
+    cam = {k: v for k, v in (scene.get("camera") or {}).items() if v is not None}
+    # 与 engine-math::Mat4::look_at 完全一致的约定：z=eye-target（不是 forward），x=up×z。
+    # camera_framing.project_bbox 用 forward=target-eye、right=up×forward，水平轴正好反——
+    # 那边只做出画检测（对左右不敏感），但定位区域必须对齐引擎渲染矩阵。
+    yaw = math.radians(float(cam.get("yaw", 0.0)))
+    dist = max(float(cam.get("distance", 10.0)), 1e-3)
+    height = float(cam.get("height", 2.0))
+    pitch = max(0.05, min(1.2, math.atan(height / dist)))
+    target = [0.0, float(cam.get("target_y", 1.5)), 0.0]
+    eye = [target[0] + math.sin(yaw) * math.cos(pitch) * dist,
+           target[1] + math.sin(pitch) * dist,
+           target[2] + math.cos(yaw) * math.cos(pitch) * dist]
+
+    def sub(a, b): return [a[i] - b[i] for i in range(3)]
+    def dot(a, b): return sum(a[i] * b[i] for i in range(3))
+    def cross(a, b): return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    def norm(v):
+        m = math.sqrt(dot(v, v)) or 1.0
+        return [c / m for c in v]
+    z = norm(sub(eye, target))
+    ax = norm(cross([0.0, 1.0, 0.0], z))
+    ay = cross(z, ax)
+    fov = max(float(cam.get("fov", 45.0)), 1.0)
+    f = 1.0 / math.tan(math.radians(fov) / 2.0)
+    aspect = 16.0 / 9.0
+    ndc = []
+    for i in range(8):
+        pt = [bmin[0] if i & 1 == 0 else bmax[0],
+              bmin[1] if i & 2 == 0 else bmax[1],
+              bmin[2] if i & 4 == 0 else bmax[2]]
+        v = sub(pt, eye)
+        depth = -dot(v, z)  # 相机前方 depth>0（z 指向后方）
+        if depth <= 1e-6:
+            return {"ok": False, "error": f"实体 '{entity_id}' 在相机后方",
+                    "next": "调整 camera 或实体位置后重试"}
+        ndc.append((dot(v, ax) * f / aspect / depth, dot(v, ay) * f / depth))
+    xs = [q[0] for q in ndc]; ys = [q[1] for q in ndc]
+    xmin, xmax, ymin, ymax = min(xs), max(xs), min(ys), max(ys)
+    visible = xmin >= -1 and xmax <= 1 and ymin >= -1 and ymax <= 1
+    # NDC [-1,1] → 归一化像素 [0,1]，注意 Y 翻转
+    x = (xmin + 1.0) / 2.0
+    y = (1.0 - ymax) / 2.0
+    w = (xmax - xmin) / 2.0
+    h = (ymax - ymin) / 2.0
+    # 收缩边缘，避免采到相邻实体
+    sx, sy = w * shrink, h * shrink
+    x, y, w, h = x + sx, y + sy, w - 2 * sx, h - 2 * sy
+    region = [round(max(0.0, min(1.0, x)), 4), round(max(0.0, min(1.0, y)), 4),
+              round(max(0.001, min(1.0, w)), 4), round(max(0.001, min(1.0, h)), 4)]
+    if region[0] + region[2] > 1.0: region[2] = round(1.0 - region[0], 4)
+    if region[1] + region[3] > 1.0: region[3] = round(1.0 - region[1], 4)
+    return {"ok": True, "entity_id": entity_id, "shape": shape,
+            "region": region, "visible": visible,
+            "overflow": [] if visible else ["out_of_frame"], "shrink": shrink,
+            "next": ("实体出画，region 可能不准——先 frame_subject 或调相机"
+                     if not visible
+                     else "把 region 传给 visual_probe 做区域断言")}
