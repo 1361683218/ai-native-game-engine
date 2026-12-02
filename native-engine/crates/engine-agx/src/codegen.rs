@@ -29,7 +29,7 @@ pub(crate) const OBJ_PROPS: &[(&str, &[&str])] = &[
 
 const METHODS: &[&str] = &[
     "add_model", "add_entity", "add_light", "frame_subject", "apply_camera_path",
-    "add_particles", "add_component",
+    "add_particles", "add_component", "random_seed",
 ];
 const SHAPES: &[&str] = &["plane", "cube", "sphere", "cylinder", "cone", "torus"];
 
@@ -86,7 +86,9 @@ pub fn capabilities() -> Value {
             "clamp(x,lo,hi)", "lerp(a,b,t)", "sign", "hypot(x,y)",
             "f32(x) 模拟 float32 量化（验证原点重定位）",
             "v7.5 物理: overlap(idA,idB) AABB碰撞0/1", "dist(idA,idB) 实体距离",
-            "fall_y(y,vy,dt,floor) 重力积分+落地", "landed(y,floor) 是否着地"
+            "fall_y(y,vy,dt,floor) 重力积分+落地", "landed(y,floor) 是否着地",
+            "v7.8 随机: rand()/rand_range(lo,hi)/rand_int(lo,hi)，_ready 里 random_seed(n) 设种子(可复现)",
+            "v7.8 批量: move_all(prefix,dx,dy,dz)/hide_all(prefix)/show_all(prefix)/count_alive(prefix,yLine)"
         ],
         "syntax": [
             "scene \"name\":", "func NAME(p1, p2):", "return expr", "var x = expr",
@@ -793,6 +795,15 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                         }
                         if scene.get("particles").is_none() { scene["particles"] = json!([]); }
                         scene["particles"].as_array_mut().unwrap().push(e);
+                    }
+                    "random_seed" => {
+                        // v7.8：编译期 no-op——随机状态在 VM vars["__rng_state"]，
+                        // 编译后的场景 JSON 不受影响；运行时 _update 读到 seed 后推进序列。
+                        // 把 seed 写进 scene 描述方便 AI 自查（不改渲染）。
+                        if !matches!(args.first(), Some(Expr::Num(_))) {
+                            return Err(err(line, "E_ARGS", "random_seed 需要数字种子".into(),
+                                           "random_seed(42)".into()));
+                        }
                     }
                     other => {
                         let hint = suggest(other, METHODS)

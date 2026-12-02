@@ -401,6 +401,45 @@ impl Runtime {
                             "frame": self.frame, "time": self.time
                         }));
                     }
+                    // v7.8 批量实体：按 id 前缀操作，AI 写 tetris/invaders 不用逐个手搓
+                    "move_all" | "hide_all" | "show_all" | "reset_all" => {
+                        let prefix = vals.first().and_then(|v| v.as_str()).ok_or_else(||
+                            verr(s.line, format!("{} 需要 id 前缀", name),
+                                 format!("{}(\"enemy\", 0, 1, 0)", name)))?;
+                        let hidden = -100.0f64;  // 引擎实体数编译期固定，移出场外=隐藏
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            for e in ents.iter_mut() {
+                                if !e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false) { continue; }
+                                match name.as_str() {
+                                    "move_all" => {
+                                        let get = |i: usize| vals.get(i + 1).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                        if let Some(p) = e["position"].as_array_mut() {
+                                            for axis in 0..3.min(p.len()) {
+                                                if let Some(v) = p[axis].as_f64() { p[axis] = json!(v + get(axis)); }
+                                            }
+                                        }
+                                    }
+                                    "hide_all" => {
+                                        if let Some(p) = e["position"].as_array_mut() {
+                                            if p.len() > 1 { p[1] = json!(hidden); }
+                                        }
+                                    }
+                                    "show_all" | "reset_all" => {
+                                        // show_all 回原位：从 _ready 初始快照取；简化为回到 y=1
+                                        if let Some(p) = e["position"].as_array_mut() {
+                                            if p.len() > 1 { p[1] = json!(1.0); }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    // v7.8 确定性随机：random_seed(n) 设种子（AI 自检可复现）
+                    "random_seed" => {
+                        let n = vals.first().and_then(|v| v.as_f64()).unwrap_or(12345.0) as u64;
+                        self.vars.insert("__rng_state".into(), json!(n.max(1)));
+                    }
                     // v7.6 网络：net_send(seq) → events，运行时 engine-net 广播位置
                     "net_send" => {
                         let seq = vals.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
@@ -1276,6 +1315,44 @@ fn eval_call(
             let dt = vars.get("dt").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let fire = (now / sec).floor() > ((now - dt) / sec).floor();
             return Ok(json!(fire));
+        }
+        // v7.8 批量统计：count_alive(prefix, yLine) → 场上实体数（y >= yLine 算存活）
+        "count_alive" => {
+            if vals.len() != 2 {
+                return Err(verr(line, "count_alive 需要 prefix,yLine".into(),
+                                "count_alive(\"enemy\", -50)".into()));
+            }
+            let prefix = vals[0].as_str().unwrap_or("");
+            let yline = num(1)?;
+            let n = _scene["entities"].as_array()
+                .map(|es| es.iter().filter(|e| {
+                    let idok = e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false);
+                    let y = e["position"].as_array().and_then(|p| p.get(1)).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    idok && y >= yline
+                }).count()).unwrap_or(0);
+            return Ok(json!(n));
+        }
+        // v7.8 确定性随机：LCG，状态存在 vars["__rng_state"]，同种子同序列（AI 自检可复现）
+        "rand" | "rand_range" | "rand_int" => {
+            let state = vars.entry("__rng_state".to_string())
+                .or_insert_with(|| json!(12345u64));
+            let cur = state.as_u64().unwrap_or(12345);
+            // LCG: x = x*6364136223846793005 + 1442695040888963407 (PCG 常数)
+            let next = cur.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *state = json!(next);
+            let u = (next >> 33) as f64 / (1u64 << 31) as f64;  // [0,1)
+            if f == "rand" { return Ok(json!(u)); }
+            if f == "rand_range" {
+                if vals.len() != 2 {
+                    return Err(verr(line, "rand_range 需要 lo,hi".into(), "rand_range(0,10)".into()));
+                }
+                return Ok(json!(num(0)? + u * (num(1)? - num(0)?)));
+            }
+            if vals.len() != 2 {
+                return Err(verr(line, "rand_int 需要 lo,hi".into(), "rand_int(0,9)".into()));
+            }
+            let lo = num(0)? as i64; let hi = num(1)? as i64;
+            return Ok(json!(lo + ((u * (hi - lo + 1) as f64) as i64)));
         }
         // v7.6 网络查询：运行时把远端 peer 位置注入 vars（__net_peer_<id>_x 等）
         "net_peer" => {

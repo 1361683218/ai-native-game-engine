@@ -25,6 +25,15 @@ const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输�
     得分里程碑用 audio_play("level_up")。同名音效 30ms 节流不会炸耳。
   - **多人（v7.6，可选）**：`net_send(seq)` 广播本帧位置；`net_peer("bob")` 读远端位置数组 [x,y,z]；
     `net_alive("bob")` 查是否在线。做双人游戏时用远端位置驱动另一个实体。
+  - **确定性随机（v7.8，刷怪/掉落必用）**：`_ready` 里 `random_seed(42)` 设一次种子；
+    `_update` 里 `rand()` → [0,1)、`rand_range(0,10)`、`rand_int(1,6)`。同种子序列完全可复现，
+    不要手搓坐标表伪随机。
+  - **批量实体（v7.8，写 tetris/弹幕必用）**：`move_all("enemy", dx,dy,dz)` 按 id 前缀批量平移；
+    `hide_all("enemy0")` 移出场外(y=-100)；`show_all("enemy")` 回场；
+    `count_alive("enemy", -50)` 数还活着的。实体数编译期固定，用隐藏模拟删除。
+  - **状态机/事件（UE 风格）**：顶层 `signal hit` 声明事件；`_update` 里 `emit("hit", 伤害值)`
+    触发（payload 自动进 `sig_hit` 变量、进 trace 可评分）；`timer("burst", 0.5)` 设定时器，
+    `timer_done("burst")` 查是否到期。做技能冷却/刷怪节奏/连击窗口用这套，不要手搓时间比较。
   - 用户函数 `func f(a,b): return a+b`（内联，递归≤16）
 - **边界（别写错）**：不能运行时增删实体（数量编译期固定，用"移出场外 z=100"模拟消失）；数组只读不可写；无 random()（用坐标表伪随机）；相机 `camera.distance/height/target_y`、雾 `fog.density`、天空 `sky.time_of_day`
 - 每个游戏都要有：移动、碰撞/判定、计分（persist score）、重置、视觉反馈（camera.height 随分数）

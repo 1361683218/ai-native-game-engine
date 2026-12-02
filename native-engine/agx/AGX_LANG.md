@@ -870,3 +870,32 @@ func _ready():
 - 与 `material` / `pattern` 互斥，`recipe` 优先；只在默认 gpu_driven 路径生效
 - studio 光下配方色偏暗，建议 `light.intensity=2.5` + `post.exposure=1.4` 提亮
 - 自查：`field_info("entity.recipe")`；`tests/test_material_recipe.py`（含 HSV 公式护栏）
+
+
+## v7.8 玩法原语（确定性随机 / 批量实体）
+
+```gdscript
+scene "spawner":
+    quality draft
+
+func _ready():
+    random_seed(42)              # 只设一次；同种子每次跑出同样序列（AI 自检可复现）
+    add_entity("enemy0", "cube", Vector3(0,1,0))
+    add_entity("enemy1", "cube", Vector3(2,1,0))
+
+func _update(dt):
+    persist roll = 0
+    roll = rand_int(1, 6)         # 1..6 均匀；rand() → [0,1)；rand_range(0,10) → 浮点
+    move_all("enemy", 0, 0, -1)   # 按 id 前缀批量平移（不需要 enemy[0]/enemy[1] 逐个写）
+    var alive = count_alive("enemy", -50)   # 还在场上的数量
+    if alive == 0:
+        show_all("enemy")
+    hide_all("enemy0")            # 移出场外 y=-100（实体数编译期固定，用隐藏模拟删除）
+```
+
+**确定性**：LCG 状态在 `__rng_state`，`random_seed(n)` 在 `_ready` 设一次。
+每次跑同一份代码得到同一序列——评分/截图/AI 自检都稳定。不要在 `_update` 里反复 `random_seed`。
+
+**批量**：`move_all(prefix,dx,dy,dz)` / `hide_all(prefix)` / `show_all(prefix)` / `reset_all(prefix)`
+按 id 前缀匹配（"enemy" 匹配 enemy0/enemy1/...）。`count_alive(prefix, yLine)` 统计 y >= yLine 的实体数。
+写 tetris（整行下移）、invaders（整排移动）、弹幕（批量隐藏）不再需要逐实体手搓。
