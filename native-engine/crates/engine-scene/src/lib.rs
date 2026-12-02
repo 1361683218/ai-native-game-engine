@@ -26,6 +26,10 @@ pub struct Entity {
     pub ignore_node_transform: bool,
     // 程序化几何可贴外部纹理（路径相对项目根），如地面铺石砖
     pub texture: Option<String>,
+    /// v5.5 程序化图案：不依赖外部资产也能给几何加材质纹理。
+    /// 0=无 / 1=棋盘 / 2=条纹 / 3=噪点；pattern_scale=世界坐标下的重复密度。
+    pub pattern: u32,
+    pub pattern_scale: f32,
     // glTF 骨骼动画：指定动画名（如 Fox 的 "Run"）；未指定用第一个
     pub animation: Option<String>,
     pub animation_speed: f32,
@@ -421,6 +425,11 @@ impl Scene {
                     ignore_node_transform: e.get("ignore_node_transform")
                         .and_then(Value::as_bool).unwrap_or(false),
                     texture: e.get("texture").and_then(Value::as_str).map(str::to_string),
+                    // 程序化图案：字符串名转枚举码，未知值回落 0（无图案）
+                    pattern: match e.get("pattern").and_then(Value::as_str).unwrap_or("") {
+                        "checker" => 1, "stripe" => 2, "noise" => 3, _ => 0,
+                    },
+                    pattern_scale: f32_val(e, "pattern_scale", 1.0).max(0.01),
                     animation: e.get("animation").and_then(Value::as_str).map(str::to_string),
                     animation_speed: e.get("animation_speed").and_then(Value::as_f64).unwrap_or(1.0) as f32,
                     glass: f32_val(e, "glass", 0.0),

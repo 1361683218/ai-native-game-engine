@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 54)  # 52 + composer_presets + compose_scene（发现式编排工具）
+        self.assertEqual(len(tools), 56)  # 54 + reflect + add_component（v5 反射/组件能力）
         for expected in ("compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm",
                          "new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",

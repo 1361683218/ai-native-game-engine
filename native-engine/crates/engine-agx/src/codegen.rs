@@ -108,7 +108,10 @@ pub fn capabilities() -> Value {
             "v1.0: var x: int = 1（类型注解生效并校验）/ try: ... except as e: ...（错误恢复）",
             "v1.2: camera.position = Vector3(...) / camera.look_at = Vector3(...)（运行时自由相机，逐帧穿越）",
             "v1.2: add_model(\"id\", \"model.gltf\", scale=12)（真缩放；target_height 只用于编译期取景）",
-            "v1.4: yield_wait(sec)（协程挂起：本帧停在这，sec 秒后从下一句继续；一次性脚本跑完不再重跑）"
+            "v1.4: yield_wait(sec)（协程挂起：本帧停在这，sec 秒后从下一句继续；一次性脚本跑完不再重跑）",
+            "v2.3: add_component(\"id\", \"light\"|\"emitter\", key=value...)（组件挂在实体上，引擎加载时真展开）",
+            "v2.3: post.pass_order = [\"fog\", \"ssr\"]（后处理链编排，合法项 ssr/ssgi/glass/fog/motion_blur/dof）",
+            "v5.5: add_entity(..., pattern=\"checker\"|\"stripe\"|\"noise\", pattern_scale=2)（程序化材质图案，不用外部贴图）"
         ],
         "operators": ["+", "-", "*", "/", "%", ">", "<", ">=", "<=", "==", "!=", "and", "or", "not",
                       "v0.4: 字符串 + 拼接、Vector3 + - *（向量/标量）",
@@ -512,6 +515,17 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                                 let key = match &kv[0] { Expr::Str(s) => s.as_str(), _ => continue };
                                 let val = match key {
                                     "position" | "color" | "scale" | "rotation" => json!(eval_vec3(&kv[1], line)?),
+                                    // v5.5: pattern 是字符串名（checker/stripe/noise），其余数值参数照旧
+                                    "pattern" => match &kv[1] {
+                                        Expr::Str(s) if matches!(s.as_str(), "checker" | "stripe" | "noise") =>
+                                            json!(s),
+                                        Expr::Str(s) => return Err(err(line, "E_VALUE",
+                                            format!("未知 pattern '{}'", s),
+                                            "可选: checker / stripe / noise".into())),
+                                        _ => return Err(err(line, "E_TYPE",
+                                            "pattern 要写字符串".into(),
+                                            "pattern=\"checker\"".into())),
+                                    },
                                     _ => json!(eval_num(&kv[1], line)?),
                                 };
                                 ent[key] = val;

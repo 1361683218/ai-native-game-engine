@@ -102,13 +102,13 @@ WORKFLOW = [
 
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
-    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health"],
+    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect"],
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_scene",
-              "add_entity", "add_model", "add_light", "remove_entity", "undo"],
+              "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
              "particle_presets", "apply_particle_preset", "add_particles", "generate_lut"],

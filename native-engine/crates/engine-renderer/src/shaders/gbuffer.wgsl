@@ -99,6 +99,26 @@ fn fs_main(in: VertexOut) -> GBufferOut {
         N = perturb_normal(N, in.world_pos, tex_uv, map_n);
     }
 
+    // v5.5 程序化图案：不依赖外部贴图，按世界坐标生成棋盘/条纹/噪点。
+    // 必须在纹理采样之后叠加，否则会被贴图覆盖。tex_params.zw = (类型, 密度)。
+    let pat = u32(u.tex_params.z + 0.5);
+    let pat_scale = max(u.tex_params.w, 0.01);
+    if (pat > 0u) {
+        let q = floor(in.world_pos * pat_scale);
+        var shade = 1.0;
+        if (pat == 1u) {
+            let c = i32(q.x + q.y + q.z) % 2;
+            shade = select(0.45, 1.0, c == 0);
+        } else if (pat == 2u) {
+            let c = i32(q.x) % 2;
+            shade = select(0.5, 1.0, c == 0);
+        } else if (pat == 3u) {
+            let h = fract(sin(dot(q, vec3<f32>(12.9898, 78.233, 45.164))) * 43758.5453);
+            shade = 0.6 + 0.4 * h;
+        }
+        albedo = albedo * shade;
+    }
+
     var out: GBufferOut;
     out.gbuffer_a = vec4<f32>(N * 0.5 + 0.5, 1.0);  // EncodeNormal, a=valid
     out.gbuffer_b = vec4<f32>(metallic, 0.5, roughness, u.params.z); // specular=0.5

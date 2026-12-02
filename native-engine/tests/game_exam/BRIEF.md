@@ -49,6 +49,7 @@ AGX 是本项目自研的场景+运行时语言：
 
 ## 核心能力（务必按真实语义写）
 - `scene "name":` 头 + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=...)`、`add_model`、`add_light`
+  - **v5.5 程序化图案**：`add_entity("floor", "plane", ..., pattern="checker", pattern_scale=3)`——合法值 `none/checker/stripe/noise`，不用外部贴图；图案按世界坐标生成，`pattern_scale` 越大格子越密
   - **v2.3 组件**：`add_component("hero", "light", color=Vector3(1,0,0), radius=8, intensity=12)`——给实体挂光源/粒子组件，编译期写进场景，引擎加载时真展开（不是死元数据）。type 只允许 `light`/`emitter`；参数必须关键字形式；位置缺省继承宿主中心，想照亮实体表面要显式给 `position=`
   - **v2.3 后处理编排**：`post.pass_order = ["fog", "ssr"]`——合法项 `ssr/ssgi/glass/fog/motion_blur/dof`；不写=默认顺序；没列出的 pass 不跑；TAA 不在此列表（用 `post.taa_enabled`）
 - `func _update(dt):` 运行时每帧：

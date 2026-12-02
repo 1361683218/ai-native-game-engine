@@ -91,6 +91,17 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 程序化材质图案（v5.5）
+
+公开仓库没有模型贴图，AI 想提升画面质感需要不依赖外部资产的能力。
+`add_entity(..., pattern="checker"|"stripe"|"noise", pattern_scale=3)` 按世界坐标生成图案，
+在 gbuffer 纹理采样之后叠加（gbuffer.wgsl / gpu_driven.wgsl 两条路径都支持）。
+图案类型/密度走保留的 `tex_params.zw` / `tex_layer.zw`，零新增 uniform。
+默认 `pattern=none`，现有场景渲染哈希零回归。
+
+闭环实证：隔离子代理只查 `agx_capabilities` + `field_info("entity.pattern")` 就写出
+棋盘地面 + 条纹主体的场景，编译通过、渲染出图、图案可见。`tests/test_pattern_loop.py` 固化。
+
 ## AI 能力闭环验证（裸考生实测）
 
 2026-12-02 让隔离子代理只凭文档用三个新能力搭场景，结果发现**能力割裂**：

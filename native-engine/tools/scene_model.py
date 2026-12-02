@@ -99,6 +99,8 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ambient_ground": [0.18, 0.15, 0.12],
     "post.particle_intensity": 1.0,
     "post.pass_order": [],
+    "entity.pattern": "none",
+    "entity.pattern_scale": 1.0,
     "post.motion_blur_enabled": False,
     "post.motion_blur_intensity": 0.55,
     "post.motion_blur_samples": 12,
@@ -152,6 +154,16 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "post.lut_file": {
         "type": "path",
         "note": "3D LUT 路径（.cube）；先用 generate_lut 生成，再填这里",
+    },
+    "entity.pattern": {
+        "type": "enum", "allowed": ["none", "checker", "stripe", "noise"],
+        "note": "程序化材质图案（不用外部贴图）。checker=棋盘、stripe=条纹、noise=噪点；"
+                "用 add_entity(..., pattern=\"checker\", pattern_scale=2) 设置。图案按世界坐标生成，"
+                "pattern_scale 是世界坐标下的重复密度（越大格子越密）。",
+    },
+    "entity.pattern_scale": {
+        "type": "float", "min": 0.01,
+        "note": "程序化图案的世界坐标重复密度；配合 entity.pattern 使用",
     },
     "post.pass_order": {
         "type": "array",

@@ -159,6 +159,24 @@ fn fs_instanced(in: VertexOut) -> GBufferOut {
         }
         albedo = textureSample(base_array, tex_sampler, tex_uv, layer).rgb * albedo;
     }
+    // v5.5 程序化图案：在纹理之后叠加；tex_layer.zw = (类型, 密度)
+    let pat = u32(inst.tex_layer.z + 0.5);
+    let pat_scale = max(inst.tex_layer.w, 0.01);
+    if (pat > 0u) {
+        let q = floor(in.world_pos * pat_scale);
+        var shade = 1.0;
+        if (pat == 1u) {
+            let c = i32(q.x + q.y + q.z) % 2;
+            shade = select(0.45, 1.0, c == 0);
+        } else if (pat == 2u) {
+            let c = i32(q.x) % 2;
+            shade = select(0.5, 1.0, c == 0);
+        } else if (pat == 3u) {
+            let h = fract(sin(dot(q, vec3<f32>(12.9898, 78.233, 45.164))) * 43758.5453);
+            shade = 0.6 + 0.4 * h;
+        }
+        albedo = albedo * shade;
+    }
     var out: GBufferOut;
     out.gbuffer_a = vec4<f32>(N * 0.5 + 0.5, 1.0);
     out.gbuffer_b = vec4<f32>(inst.albedo.a, 0.5, max(inst.params.x, 0.045), inst.params.z);

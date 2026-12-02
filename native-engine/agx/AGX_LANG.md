@@ -12,6 +12,7 @@
 > v1.3：运行时赋值也严格校验属性名/轴名（压幻觉补洞）+ 文档代码块门禁升级。
 > v1.4：`yield_wait(sec)` 协程——挂起函数体，到期从下一句继续；一次性脚本跑完不再重跑。
 > v2.3：`add_component()` 挂组件 + `post.pass_order` 编排后处理链——AI 写 .agx 就能用，不必跳出语言调 MCP 工具。
+> v5.5：`add_entity(..., pattern="checker"|"stripe"|"noise", pattern_scale=2)` 程序化材质图案——不用外部贴图资产。
 > v1.4~v1.9：视觉评分 / 像素指纹 / 防作弊隐藏帧 / 阈值泛化 / mood 真生效 / 方法签名可发现性。
 > v3.0：考场统一入口（`tools/exam_cli.py`）——题单与评分器同源，考生不会再漏看题目。
 > v3.1：压轴题（布料模拟 / SDF 步进）逼出的真语言补洞——**数组变量的分量读写**
@@ -785,3 +786,22 @@ func _ready():
 | scene JSON 字段 | 直接写场景文件 | `entities[].components` / `post.pass_order` |
 
 同一能力可能在多层都有入口（如 `add_component`），但写 `.agx` 时用语言层写法即可。
+
+## 17. v5.5：程序化材质图案（2026-12-02）
+
+不依赖任何外部贴图资产，直接给几何生成材质图案——公开仓库里模型贴图本就不全，
+这是 AI 想提升画面质感时最顺手的能力。
+
+```gdscript
+scene "showroom":
+    mood day
+func _ready():
+    add_entity("floor", "plane", Vector3(0, 0, 0), pattern="checker", pattern_scale=3)
+    add_entity("hero", "cube", Vector3(0, 2, 0), pattern="stripe", pattern_scale=2)
+```
+
+- `pattern`：`none`（默认）/ `checker`（棋盘）/ `stripe`（条纹）/ `noise`（噪点）
+- `pattern_scale`：世界坐标下的重复密度，越大格子越密（默认 1.0）
+- 图案按**世界坐标**生成，在纹理采样之后叠加——即使实体有外部贴图也会叠上图案
+- 棋盘用三平面投影（x+y+z 格点奇偶），条纹沿 X 轴，噪点用格点哈希
+- 自查：`field_info("entity.pattern")` 看合法值；编译后场景 JSON 的实体会带 `pattern` 字段

@@ -3480,7 +3480,9 @@ impl Renderer {
                 // 程序化几何用世界三平面投影（每 4 米一次），glTF 模型用自己的 UV
                 tex_params: [
                     if mesh.use_textures && e.model.is_none() { 1.0 } else { 0.0 },
-                    0.5, 0.0, 0.0,
+                    0.5,
+                    e.pattern as f32,          // z: 程序化图案类型 0=无/1=棋盘/2=条纹/3=噪点
+                    e.pattern_scale,           // w: 世界坐标重复密度
                 ],
             };
             self.queue.write_buffer(&self.uniform_buffer, ((i * 2) * UNIFORM_STRIDE) as u64, bytemuck::bytes_of(&u));
@@ -3515,7 +3517,8 @@ impl Renderer {
                     aabb_half: [wh[0], wh[1], wh[2], 0.0],
                     // y=1 表示程序化几何 → shader 用世界三平面投影避免贴图拉伸
                     tex_layer: [self.gpu_tex_layer[k] as f32,
-                                if e.model.is_none() { 1.0 } else { 0.0 }, 0.0, 0.0],
+                                if e.model.is_none() { 1.0 } else { 0.0 },
+                                e.pattern as f32, e.pattern_scale],
                 });
             }
             self.queue.write_buffer(&self.gpu_instance_buffer, 0, bytemuck::cast_slice(&inst_data));
@@ -4559,6 +4562,7 @@ mod tests {
                 cloud_cover: 0.35, cloud_speed: 0.4, star_intensity: 1.0, turbidity: 1.0,
             },
             particles: vec![], particle_intensity: 1.0,
+            pass_order: vec![],
             motion_blur_enabled: false, motion_blur_intensity: 0.55,
             motion_blur_samples: 12, motion_blur_dt: 1.0 / 24.0,
             fog_height_falloff: 0.08, fog_scatter_g: 0.4, fog_inscatter: 1.0,
