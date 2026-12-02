@@ -19,9 +19,12 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      # macOS runner 的 python3 不带 Pillow；考试评分器的像素指纹依赖它
+      # macOS runner 的 python3 不带 Pillow，且系统 Python 禁止 --user 安装；
+      # 用 venv 隔离，后面所有 python3 调用走 $RUNNER_TEMP/venv/bin/python
       - name: Install Python deps
-        run: python3 -m pip install --user pillow
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install pillow
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -48,7 +51,7 @@ jobs:
         # pipefail: 不加的话 tee 吞掉退出码，测试失败会假报成功
         run: |
           set -o pipefail
-          python3 tools/ci_check.py --skip-build 2>&1 | tee ci_python_tests.log
+          "$RUNNER_TEMP/venv/bin/python" tools/ci_check.py --skip-build 2>&1 | tee ci_python_tests.log
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           tail -80 ci_python_tests.log >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
