@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Maker · 说一句话做个游戏</title>
+<style>
+  :root{--bg:#f5f6fb;--panel:#fff;--ink:#141824;--muted:#697386;--line:#e5e8f0;
+        --brand:#6d5efc;--soft:#efedff;--ok:#10b981;--danger:#dc2626;--shadow:0 6px 22px rgba(80,60,180,.07)}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{background:var(--panel);border-bottom:1px solid var(--line);height:56px;display:flex;align-items:center;gap:12px;padding:0 24px}
+  header h1{font-size:16px;margin:0}
+  .tag{font-size:11px;color:var(--brand);background:var(--soft);padding:3px 9px;border-radius:999px;font-weight:600}
+  .status-live{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:14px;align-items:center}
+  .dot{width:8px;height:8px;border-radius:50%;background:#9ca3af;display:inline-block;margin-right:5px}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(16,185,129,.15)}
+  .wrap{max-width:1500px;margin:0 auto;padding:18px 24px;display:grid;grid-template-columns:1fr 390px;gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow)}
+  .card h2{font-size:14px;margin:0 0 4px}
+  .sub{font-size:11px;color:var(--muted);margin-bottom:14px}
+  .hero{background:linear-gradient(135deg,#6d5efc,#a78bfa);color:#fff;border-radius:14px;padding:18px 22px;margin-bottom:16px}
+  .hero h2{font-size:18px;margin:0 0 4px}
+  .hero p{margin:0;opacity:.92;font-size:12px}
+  .make-row{display:flex;gap:8px}
+  .make-row input{flex:1;border:1px solid var(--line);border-radius:10px;padding:10px 13px;font:inherit;font-size:13px}
+  button{font:inherit;cursor:pointer;border-radius:9px;padding:8px 14px;font-weight:650;border:1px solid transparent;white-space:nowrap}
+  .btn-primary{background:var(--brand);color:#fff}
+  .btn-primary:hover{filter:brightness(1.08)}
+  .btn-primary:disabled{opacity:.5;cursor:wait}
+  .btn-ghost{background:#fff;border-color:var(--line);color:var(--muted)}
+  .btn-improve{background:linear-gradient(135deg,#10b981,#059669);color:#fff}
+  .ai-say{display:flex;gap:10px;background:var(--soft);border-radius:11px;padding:11px 13px;margin-top:12px;font-size:12.5px}
+  .ai-say .av{width:24px;height:24px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;flex:none;font-size:12px}
+  #game{width:100%;aspect-ratio:16/9;background:#0f172a;border-radius:10px;display:block}
+  .hud{display:flex;gap:20px;margin-top:10px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+  .hud b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .keys{display:grid;grid-template-columns:repeat(3,44px);gap:6px;justify-content:center;margin:12px 0 4px}
+  .key{height:40px;border:1.5px solid var(--line);border-radius:8px;background:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;user-select:none;transition:.08s}
+  .key.down{background:var(--brand);color:#fff;border-color:var(--brand);transform:translateY(2px)}
+  .key.blank{background:transparent;border-color:transparent}
+  textarea{width:100%;min-height:210px;border:1px solid var(--line);border-radius:9px;padding:9px;font:11px/1.5 ui-monospace,Menlo,monospace;resize:vertical;background:#fcfdff;color:var(--ink)}
+  .traj{font:10.5px/1.5 ui-monospace,Menlo,monospace;color:var(--muted);background:#f8fafc;border-radius:7px;padding:8px;max-height:110px;overflow:auto;white-space:pre-wrap;margin-top:8px}
+  .status{font-size:11px;min-height:16px;margin-top:8px;color:var(--muted)}
+  .status.ok{color:var(--ok)}.status.err{color:var(--danger)}
+  .hint{font-size:11px;color:var(--muted);line-height:1.7}
+  code{background:#eef2f7;border-radius:4px;padding:1px 5px;font-size:11px}
+  .cycle{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--muted);margin-top:12px;flex-wrap:wrap}
+  .cycle span{padding:3px 9px;background:#f3f4f9;border-radius:999px}
+  .cycle span.on{background:var(--soft);color:var(--brand);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Game Maker</h1>
+  <span class="tag">AI 自迭代闭环 · v0.0.1</span>
+  <div class="status-live">
+    <span><i class="dot" id="dot"></i><span id="live">未启动</span></span>
+    <span>帧 <b id="frame">0</b></span><span>FPS <b id="fps">0</b></span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="hero">
+      <h2>说一句话，AI 做出能玩的游戏</h2>
+      <p>AI 写代码 → 自己跑 → 看画面和你的操作 → 自己改。你只管说想要什么、按 WASD 玩。</p>
+    </div>
+    <div class="card">
+      <h2>告诉 AI 你想要什么游戏</h2>
+      <div class="sub">例如："一个霓虹跑酷，吃发光方块得分，别跑出边界"</div>
+      <div class="make-row">
+        <input id="brief" placeholder="描述你的游戏…" value="一个霓虹跑酷，吃发光方块得分，别跑出边界">
+        <button class="btn-primary" id="btnMake">✨ 生成游戏</button>
+      </div>
+      <div class="ai-say" id="aiSay" style="display:none">
+        <div class="av">✦</div><div id="aiText"></div>
+      </div>
+      <div class="status" id="makeStatus"></div>
+      <div class="cycle" id="cycle">
+        <span class="on">1 你说需求</span><span>2 AI 写代码</span><span>3 校验</span>
+        <span>4 你能玩</span><span>5 AI 看图复盘</span><span>6 改进重跑</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>游戏画面 <span style="font-size:11px;color:var(--muted);font-weight:400">— 按 WASD 玩，让 AI 看你的操作</span></h2>
+      <div class="sub">真实引擎渲染 · 你每按一键 AI 都记录得到</div>
+      <img id="game" src="" alt="游戏画面">
+      <div class="hud">
+        <span>坐标 <b id="coords">0,0,0</b></span>
+        <span>按住 <b id="held">—</b></span>
+        <span>帧 <b id="frame2">0</b></span>
+      </div>
+      <div class="keys">
+        <div class="key blank"></div><div class="key" data-k="w">W</div><div class="key blank"></div>
+        <div class="key" data-k="a">A</div><div class="key" data-k="s">S</div><div class="key" data-k="d">D</div>
+      </div>
+      <div class="row" style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn-improve" id="btnImprove">👁 让 AI 看我玩的，改进游戏</button>
+        <button class="btn-ghost" id="btnStop">停止</button>
+      </div>
+      <div class="status" id="improveStatus"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>AGX 代码</h2>
+      <div class="sub">AI 写的玩法代码 · 人也能改 · 闭环核心</div>
+      <textarea id="code" spellcheck="false" placeholder="AI 生成后会显示在这里"></textarea>
+      <div class="status" id="codeStatus"></div>
+      <div class="hint" style="margin-top:10px">
+        <code>func _update(dt)</code> 每帧跑；<code>input_w</code> 按住=1。
+        代码经 AGX 封闭语法校验——写错当场拒绝并自动让 AI 重写。
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h2>玩家轨迹（AI 的观察）</h2>
+      <div class="sub">最近的操作记录，AI 复盘时看这些 + 画面</div>
+      <div class="traj" id="traj">还没玩</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let lastFrame=0, generating=false;
+
+function statusEl(id,msg,kind=""){const s=$(id);s.textContent=msg;s.className="status "+kind;}
+function setKeys(held){
+  document.querySelectorAll(".key[data-k]").forEach(el=>el.classList.toggle("down",held.includes(el.dataset.k)));
+  $("held").textContent=held.length?held.join(" "):"—";
+}
+async function api(p,opt){return (await fetch(p,opt)).json();}
+function cycleStep(n){document.querySelectorAll("#cycle span").forEach((s,i)=>s.classList.toggle("on",i<=n));}
+
+async function poll(){
+  try{
+    const st=await api("/api/state");
+    $("dot").classList.toggle("on",st.running);
+    $("live").textContent=st.running?"运行中":"未启动";
+    $("frame").textContent=st.frame;$("frame2").textContent=st.frame;
+    $("fps").textContent=st.fps||"—";
+    setKeys(st.held||[]);
+    if($("code").value!==(st.source||"")) $("code").value=st.source||"";
+    const tr=st.trajectory||[];
+    $("traj").textContent=tr.length?tr.map(s=>`t=${s.t}s  pos=[${s.pos.map(x=>Number(x).toFixed(1)).join(",")}]  ${s.held.join("")||"—"}`).join("\n"):"还没玩";
+    const f=await api("/api/frame");
+    if(f.ok&&f.frame!==lastFrame){
+      lastFrame=f.frame;$("game").src=f.png+"?t="+Date.now();
+      const p=f.player||[0,0,0];$("coords").textContent=p.map(x=>Number(x).toFixed(1)).join(",");
+      if(f.error)statusEl("codeStatus",f.error,"err");
+      else statusEl("codeStatus","✓ 运行中","ok");
+    }
+    if(!st.running&&st.error)statusEl("codeStatus",st.error,"err");
+  }catch(e){}
+}
+setInterval(poll,300);
+
+$("btnMake").onclick=async()=>{
+  const brief=$("brief").value.trim();if(!brief){statusEl("makeStatus","先说想要什么游戏","err");return;}
+  generating=true;$("btnMake").disabled=true;cycleStep(1);
+  statusEl("makeStatus","AI 正在写玩法代码…");
+  try{
+    const r=await api("/api/make",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({brief})});
+    if(r.ok){
+      $("aiSay").style.display="flex";
+      $("aiText").innerHTML=`<b>${r.title}</b> · ${r.reason}<br><span style="color:var(--muted)">${r.preview||""}</span>`;
+      statusEl("makeStatus",`✓ ${r.title}（AI 写了 ${r.attempts||1} 次才通过校验）现在按 WASD 玩吧`,"ok");
+      cycleStep(4);lastFrame=0;
+    }else{statusEl("makeStatus","生成失败: "+(r.error||""),"err");cycleStep(0);}
+  }catch(e){statusEl("makeStatus","请求失败: "+e.message,"err");}
+  generating=false;$("btnMake").disabled=false;
+};
+
+$("btnImprove").onclick=async()=>{
+  statusEl("improveStatus","AI 正在看画面和你的操作…");
+  $("btnImprove").disabled=true;cycleStep(5);
+  try{
+    const r=await api("/api/improve",{method:"POST"});
+    if(r.ok){
+      $("aiSay").style.display="flex";
+      $("aiText").innerHTML=`<b>${r.title}</b> · ${r.reason}<br><span style="color:var(--muted)">${r.preview||""}</span>`;
+      statusEl("improveStatus",`✓ AI 改进并重启了：${r.title}`,"ok");cycleStep(6);lastFrame=0;
+    }else{statusEl("improveStatus","复盘失败: "+(r.error||"")+" "+(r.detail||""),"err");}
+  }catch(e){statusEl("improveStatus","请求失败: "+e.message,"err");}
+  $("btnImprove").disabled=false;
+};
+
+$("btnStop").onclick=async()=>{await api("/api/stop",{method:"POST"});statusEl("improveStatus","已停止");};
+
+const held=new Set();
+function sendKey(k,down){
+  if(down)held.add(k);else held.delete(k);
+  setKeys([...held]);
+  api("/api/key",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key:k,down})});
+}
+const MAP={KeyW:"w",KeyA:"a",KeyS:"s",KeyD:"d",ArrowUp:"w",ArrowLeft:"a",ArrowDown:"s",ArrowRight:"d"};
+document.addEventListener("keydown",e=>{
+  const k=MAP[e.code];if(!k)return;
+  if(document.activeElement===$("code")||document.activeElement===$("brief"))return;
+  e.preventDefault();if(!held.has(k))sendKey(k,true);
+});
+document.addEventListener("keyup",e=>{const k=MAP[e.code];if(!k)return;e.preventDefault();sendKey(k,false);});
+document.querySelectorAll(".key[data-k]").forEach(el=>{
+  const k=el.dataset.k;
+  el.addEventListener("mousedown",e=>{e.preventDefault();sendKey(k,true);});
+  el.addEventListener("mouseup",()=>sendKey(k,false));
+  el.addEventListener("mouseleave",()=>{if(held.has(k))sendKey(k,false);});
+});
+poll();
+</script>
+</body>
+</html>

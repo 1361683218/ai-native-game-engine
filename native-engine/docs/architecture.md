@@ -118,6 +118,21 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## AI 自迭代闭环 Game Maker（v7.4）
+
+把对话/生成/校验/试玩/复盘接成环：tools/game_maker.py + game_maker.html。
+LLM 生成完整 AGX → 三层自检 → runtime 真玩 → AI 看 PNG + 玩家轨迹复盘 → 改代码重跑。
+
+**关键教训：编译过 ≠ 能跑。** 三层自检各挡一类真 bug：
+1. `validate_agx` 语法层——LLM 把 camera.height 写进 scene 块
+2. `compile_agx` 语义层——func 缩进在 scene 块内，编译 ok 但 entities 空（静默失败）
+3. VM 跑 3 帧——AI 写 `patrol_dir` / `combo_timer` 没定义，卡 frame 0
+任一层失败把错误喂回 LLM 重试（最多3次）；全失败回滚上一个健康源码。
+
+prompt 里放正确代码骨架后，生成从 197s/3次重试 → 40s/1次成功。
+复盘因输出完整源码需 max_tokens=4096、timeout=180s（reasoning 模型）。
+`tests/test_game_maker.py` 固化三层自检。
+
 ## 游戏运行时 daemon（v7.3）
 
 "做游戏"和"出片"的分界线：浏览器 WASD 让实体真的动。

@@ -130,7 +130,7 @@ def _call_anthropic(cfg: dict[str, str], user_text: str) -> str:
     url = cfg["base_url"].rstrip("/") + "/v1/messages"
     payload = {
         "model": cfg.get("model", "claude-sonnet-4-5"),
-        "max_tokens": 1536,  # 压缩输出；reasoning 模型通常消耗 300-800 thinking token  # reasoning 模型的 thinking 会吃掉大部分预算
+        "max_tokens": 4096,  # 复盘要输出完整源码（60+行），thinking 另算  # reasoning 模型的 thinking 会吃掉大部分预算
         "system": system_prompt(),
         "messages": [{"role": "user", "content": user_text}],
     }
@@ -144,7 +144,8 @@ def _call_anthropic(cfg: dict[str, str], user_text: str) -> str:
     return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
 
 
-def _call_openai(cfg: dict[str, str], user_text: str, image: str | None = None) -> str:
+def _call_openai(cfg: dict[str, str], user_text: str, image: str | None = None,
+                 custom_system: str | None = None) -> str:
     url = cfg["base_url"].rstrip("/")
     if url.endswith("/chat/completions"):
         pass  # 用户给了完整 URL
@@ -166,14 +167,14 @@ def _call_openai(cfg: dict[str, str], user_text: str, image: str | None = None) 
     payload = {
         "model": cfg.get("model", "gpt-4o-mini"),
         "temperature": 0.3,
-        "messages": [{"role": "system", "content": system_prompt()},
+        "messages": [{"role": "system", "content": custom_system or system_prompt()},
                      {"role": "user", "content": user_content}],
     }
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={
         "Content-Type": "application/json",
         "Authorization": "Bearer " + cfg["api_key"],
     })
-    with urllib.request.urlopen(req, timeout=90) as r:  # reasoning 模型慢，给足时间
+    with urllib.request.urlopen(req, timeout=180) as r:  # 复盘看图+长源码，reasoning 模型更慢
         data = json.loads(r.read())
     return data["choices"][0]["message"]["content"]
 
@@ -227,3 +228,69 @@ def propose(user_text: str, fallback: Any = None, image: str | None = None) -> d
 if __name__ == "__main__":
     print(json.dumps({"available": available(), "config_keys": list(config().keys()),
                       "allowed_tools": len(ALLOWED)}, ensure_ascii=False))
+
+
+def review_prompt(source: str, trajectory: list, fps: float) -> str:
+    """复盘专用 system prompt：让 LLM 当游戏测试员，看画面+轨迹后改代码。"""
+    # 轨迹压缩：只给关键采样（每 5 帧一个 + 最后 3 帧），省 token
+    samples = trajectory[::5][-12:] + trajectory[-3:]
+    traj_text = "\n".join(
+        f"t={s['t']}s pos={[round(float(x),1) for x in s['pos']]} keys={s['held']}"
+        for s in samples
+    ) or "(无移动记录)"
+    return f"""你是游戏测试员 + AGX 程序员。玩家刚玩了你的游戏，你要看画面和移动轨迹改进它。
+
+【当前 AGX 源码】
+{source}
+
+【玩家移动轨迹】（约 {fps} FPS）
+{traj_text}
+
+【怎么看轨迹】
+- 如果玩家一直按某键但坐标没变 → 移动逻辑有 bug，必须修
+- 如果坐标变化但画面里看不出移动 → 相机/尺度问题
+- 如果轨迹很单调（只在一个方向动）→ 游戏没有目标/挑战，加玩法
+
+【输出格式】只输出一个 JSON 对象，不要 markdown、不要解释：
+{{
+  "title": "改进标题（中文8字内）",
+  "reason": "你从画面和轨迹里发现了什么（中文一句话）",
+  "preview": "改了什么（中文一句话）",
+  "source": "完整的改进版 AGX 源码（不是 diff！整份代码，必须含 scene/func _ready/func _update）"
+}}
+
+【AGX 语法铁律】
+- 运行时实体按 id 直接引用：`player.position.z = player.position.z - 5 * dt`
+- `var` 只能绑 add_model，不能绑 add_entity
+- 输入是 `input_w` / `input_a` / `input_s` / `input_d` / `input_space`（按住=1）
+- 可用属性：position / scale / rotation / color / emissive / spin；相机 camera.distance/height/yaw/target_y/fov
+- 加玩法要有目标：用 persist 变量计分、检测坐标到达目标、加发光实体当收集物
+- 不要写看不懂的高级语法；封闭词汇表写错会被 validate_agx 当场拒绝
+- 源码必须是完整可编译的整份代码，包含 scene 声明和 _ready/_update 两个函数
+- **func _ready(): 和 func _update(dt): 必须顶格无缩进**（缩进在 scene 里会编出空场景）"""
+
+
+def review_game(source: str, trajectory: list, fps: float, image: str | None = None,
+                extra: str = "") -> dict[str, Any]:
+    """AI 复盘：看画面+玩家轨迹 → 输出完整改进版 AGX 源码。"""
+    if not available():
+        return {"ok": False, "error": "没配 LLM", "next": "配 LLM_API_KEY 或 llm_config.json"}
+    cfg = config()
+    sys_p = review_prompt(source, trajectory, fps)
+    try:
+        if cfg.get("protocol") == "anthropic":
+            raw = _call_anthropic(cfg, "请复盘并改进这个游戏，输出完整 AGX 源码 JSON。")
+        else:
+            prompt = "请复盘并改进这个游戏，输出完整 AGX 源码 JSON。"
+            if extra:
+                prompt += f"\n\n【上次你改的代码出错了，必须修掉】\n{extra}\n\n请重新输出完整 AGX 源码。"
+            raw = _call_openai(cfg, prompt, image=image, custom_system=sys_p)
+        parsed = _parse_json(raw)
+        src = parsed.get("source", "")
+        if not src or "func _update" not in src:
+            raise ValueError("LLM 没给出完整 AGX 源码（缺 func _update）")
+        return {"ok": True, "title": parsed.get("title", "改进"),
+                "reason": parsed.get("reason", ""), "preview": parsed.get("preview", ""),
+                "source": src}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}

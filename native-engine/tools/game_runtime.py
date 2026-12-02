@@ -41,6 +41,7 @@ FRAME_NO = 0
 LAST_PNG = ""
 LAST_PLAYER: Any = [0, 0, 0]
 LAST_ERROR = ""
+TRAJECTORY: list[dict] = []   # 最近 N 帧玩家状态，给 AI 复盘"玩家怎么动的"
 FPS = 0.0
 _last_time = 0.0
 _running = False
@@ -64,12 +65,13 @@ def stop() -> None:
 
 
 def start(source: str) -> dict[str, Any]:
-    global PROC, HELD, FRAME_NO, LAST_PNG, LAST_PLAYER, LAST_ERROR, _running
+    global PROC, HELD, FRAME_NO, LAST_PNG, LAST_PLAYER, LAST_ERROR, TRAJECTORY, _running
     stop()
     if not BIN.exists():
         return {"ok": False, "error": f"引擎未编译: {BIN}", "next": "cargo build --release --bin native-engine"}
     GAME.write_text(source, encoding="utf-8")
     HELD.clear(); FRAME_NO = 0; LAST_PNG = ""; LAST_PLAYER = [0, 0, 0]; LAST_ERROR = ""
+    TRAJECTORY.clear()
     try:
         import os
         env = dict(os.environ)
@@ -124,6 +126,10 @@ def step() -> dict[str, Any]:
             FRAME_NO = result.get("frame", FRAME_NO + 1)
             LAST_PNG = result.get("png", "")
             LAST_PLAYER = result.get("player", LAST_PLAYER)
+            TRAJECTORY.append({"frame": FRAME_NO, "pos": LAST_PLAYER,
+                               "held": sorted(HELD), "t": round(FRAME_NO / 30.0, 2)})
+            if len(TRAJECTORY) > 120:   # 保留最近 4 秒
+                TRAJECTORY.pop(0)
             LAST_ERROR = ""
             dt = time.time() - _last_time
             FPS = round(1.0 / dt, 1) if dt > 0 else 0.0
@@ -177,7 +183,8 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/api/state":
             self._json({"ok": True, "running": _running, "frame": FRAME_NO,
                         "fps": FPS, "player": LAST_PLAYER, "held": sorted(HELD),
-                        "error": LAST_ERROR, "source": GAME.read_text(encoding="utf-8") if GAME.exists() else ""})
+                        "error": LAST_ERROR, "trajectory": TRAJECTORY[-40:],
+                        "source": GAME.read_text(encoding="utf-8") if GAME.exists() else ""})
         elif p == "/api/frame":
             if not LAST_PNG:
                 self._json({"ok": False, "error": "未出帧"})

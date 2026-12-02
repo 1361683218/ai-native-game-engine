@@ -6,6 +6,22 @@ Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控
 
 ---
 
+## AI 自迭代闭环 Game Maker（v7.4）
+
+```bash
+python3 tools/game_maker.py        # 打开 http://127.0.0.1:8768
+```
+
+一句话说需求 → AI 写完整 AGX 玩法代码 → 编译/运行自检 → 你按 WASD 玩 →
+点「让 AI 看我玩的」→ AI 看画面+你的移动轨迹自我诊断 → 改代码 → 重跑。
+真正做游戏（目标/计分/收集物），不是出片。token 走 llm_config.json（gitignore）。
+
+**三层自检**（编译过 ≠ 能跑）：validate_agx 语法 → compile_agx 有实体 →
+VM 跑 3 帧无错。抓到的真 bug：func 缩进在 scene 块里会编出空场景；
+AI 用未定义变量会卡 frame 0。失败自动回滚到上一个能跑的版本。
+
+---
+
 ## 真能玩的游戏（v7.3）
 
 ```bash
