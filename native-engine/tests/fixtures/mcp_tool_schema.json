@@ -429,6 +429,17 @@
     "params": [],
     "required": []
   },
+  "visual_probe": {
+    "params": [
+      "expect",
+      "name",
+      "png",
+      "region"
+    ],
+    "required": [
+      "region"
+    ]
+  },
   "reflect": {
     "params": [
       "entity_id",

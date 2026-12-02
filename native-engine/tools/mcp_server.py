@@ -94,6 +94,8 @@ WORKFLOW = [
     "4) frame_subject(entity_id, apply=true) 按包围盒取景——'加载成功但看不见'几乎都是漏了这步",
     "5) 有运镜必做：apply_camera_path → verify_video(samples=9) 验裁切；cropped 就 apply_fix=true 一键修后复验",
     "6) validate 查结构 → scene_doctor 查语义（穿模/埋地/灯失效/出画）→ render 看画面；"
+    "★ 别只靠肉眼：visual_probe(png, region=[x,y,w,h], expect={min_chroma:10}) 对关键区域做机器断言——"
+    "全图 STATS_JSON 抓不到「某个面纯灰/材质退化」（v5.6 brick 正面 bug 就是这么抓的）；"
     "suggested_patch 可直接喂 patch_scene",
     "7) 交付：produce(deliver='video') 或 render_video(name) 出 MP4（出片自带裁切门禁+黑帧抽查）；"
     "save_scene 留档 → package 交付",
@@ -113,7 +115,7 @@ TOOL_GROUPS = {
     "look": ["sky_presets", "apply_sky_preset", "fog_presets", "apply_fog_preset",
              "particle_presets", "apply_particle_preset", "add_particles", "generate_lut"],
     "camera": ["camera_path_presets", "apply_camera_path", "describe_camera_path", "verify_video"],
-    "delivery": ["validate", "scene_doctor", "render", "render_video", "save_scene",
+    "delivery": ["validate", "scene_doctor", "render", "visual_probe", "render_video", "save_scene",
                  "load_scene", "list_scenes", "scene_state", "launch_window", "package"],
 }
 
@@ -840,6 +842,21 @@ TOOLS = [
         "name": "scene_state",
         "description": "返回当前场景完整 JSON 与渲染历史。",
         "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "visual_probe",
+        "description": ("区域级视觉断言（v5.7）：对渲染 PNG 的指定区域采样，返回颜色/亮度方差、"
+                        "主色、是否纯色，并能断言期望。AI 渲染后用它机器化验证画面——"
+                        "全图 STATS_JSON 抓不到「某个面纯色」这类 bug（如砖块正面退化）。"
+                        "region=[x,y,w,h] 归一化 0~1；png 可传 render 返回的路径，"
+                        "或 name=项目名自动取 projects/<name>/render.png。"),
+        "parameters": {"type": "object", "properties": {
+            "png": {"type": "string", "description": "PNG 路径；不传则用 name 拼 projects/<name>/render.png"},
+            "name": {"type": "string", "description": "项目名（render 时用的 name），用于定位 PNG"},
+            "region": {"type": "array", "items": {"type": "number"},
+                       "description": "[x,y,w,h] 归一化区域，左上为原点，如 [0.35,0.3,0.15,0.4]"},
+            "expect": {"type": "object", "description": "可选断言：min_chroma（色度下限，抓灰面退化，最关键）/ min_variance / max_variance / not_flat / mean_rgb_near + tolerance / min_dominant_ratio"},
+        }, "required": ["region"]},
     },
     {
         "name": "reflect",
@@ -2439,6 +2456,22 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                         "next": "用 reflect() 不带 entity_id 看全部实体"}
             return reflect_entity(found)
         return reflect_scene(_current)
+
+    if name == "visual_probe":
+        from visual_probe import assert_region, probe_region
+        png = args.get("png")
+        if not png and args.get("name"):
+            png = str(PROJECTS / args["name"] / "render.png")
+        if not png:
+            return {"ok": False, "error": "要传 png 路径或 name（项目名）",
+                    "next": "render 工具返回 png 字段，把它传给 visual_probe"}
+        region = args.get("region")
+        if not region:
+            return {"ok": False, "error": "缺 region",
+                    "next": "region=[x,y,w,h] 归一化 0~1，如 [0.35,0.3,0.15,0.4]"}
+        if args.get("expect"):
+            return assert_region(png, region, args["expect"])
+        return probe_region(png, region)
 
     if name in ("save_scene", "load_scene", "list_scenes"):
         saved_dir = PROJECTS / "saved"

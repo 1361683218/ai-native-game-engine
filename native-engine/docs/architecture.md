@@ -91,6 +91,23 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 区域级视觉断言（v5.7）
+
+全图 `STATS_JSON` 抓不到"某个面纯色"——v5.6 的 brick 正面退化时全图统计仍正常。
+`tools/visual_probe.py` + `visual_probe` MCP 工具对指定区域 `[x,y,w,h]`（归一化）采样，
+返回颜色/亮度方差、色度、主色、是否纯色，支持机器断言：
+
+```
+visual_probe(png="projects/x/render.png", region=[0.42,0.48,0.10,0.20],
+             expect={"not_flat": true, "min_chroma": 10})
+```
+
+关键指标是 **chroma**（RGB 通道均值差）——纯灰面即使有光照渐变（方差 74）色度也约 5，
+修好材质后约 13。`not_flat` 按色度判定，不会被光照渐变骗过。
+
+闭环实证：AI 用工具断言修复前后两张图，抓到三个真 bug（min_chroma 没进 schema、
+is_flat 被渐变骗、dominant 4 档量化无法区分）并全部修掉。`tests/test_visual_probe.py` 固化。
+
 ## 语义材质预设（v5.6）
 
 v5.5 图案要 AI 调 `pattern_scale`；v5.6 一个名字出完整材质：
