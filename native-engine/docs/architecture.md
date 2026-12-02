@@ -118,6 +118,22 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## Game Studio 引导式创作（v7.1）
+
+用户的产品定义：这不是"给 AI 的渲染工具"，是**AI 原生游戏引擎**——人打开 app，
+完全不懂做游戏，一直点确定就出好游戏（Cursor / MiniMax Design 的体验）；也能对话提方案、
+切 GUI 改场景/代码。Godot 不走是因为质感和画面达不到，自创语言/格式是为了最大化 AI 效能+画质。
+
+底层零件（引擎/MCP/模板/视觉验证）早就有了，缺的是串起来的**引导层**：
+`tools/game_studio.py`（HTTP bridge，独立 mcp_server 进程）+ `game_studio.html`（4 步向导 UI）。
+核心机制是"AI 提案 → 人点确定 → AI 执行"：
+- 每步从真实工具取选项（`scene_templates` / `sky_presets` / `camera_path_presets`），
+  配 `REASONS` 理由库——让"点确定"有决策感
+- 对话意图映射成可执行 patch（`chat_propose`，规则版；接 LLM 时只换这一处）
+- 工程落盘 `.studio/current_game.json`，与场景编辑器共用 MCP 状态，人机双向
+
+`tests/test_game_studio.py` 固化提案结构/四步执行/对话映射。
+
 ## 人类场景编辑器（v7.0）
 
 之前"工具层是 Python MCP、人不需要 GUI"的判断是错的——好工具同时服务人和 AI。
