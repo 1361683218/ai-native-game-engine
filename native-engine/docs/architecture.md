@@ -118,6 +118,17 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## 能力串联（v7.7）
+
+用户："可以"（串联进 studio 试玩）。核心缺口：window.rs 之前完全没消费 VM events——
+AI 写的 audio_play 是"哑"的。现在 step_vm 后按 frame 过滤 events → AudioPlayer.consume，
+后者用系统播放器（afplay/aplay/PowerShell）后台线程播放，零 cpal 依赖、30ms 节流，
+播放日志 dump 到 .audio/last_play.json 供 MCP audio_status 自检。
+
+studio SYSTEM_PROMPT 加音效/网络教学，实测 AI 生成游戏自动用 audio_play。
+`games/multi_demo.agx` 展示 net_send/net_peer 双人同步。
+tests/test_integration.rs 钉住 audio_play→events→AudioPlayer 日志链路。
+
 ## 三大子系统（v7.6）
 
 用户："RHI/音频/网络没做 做啊"。三块都做成 crate + AGX 语言层下沉（不只 Rust 库）：

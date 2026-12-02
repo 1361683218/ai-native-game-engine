@@ -112,7 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
-    "audio": ["audio_library", "audio_mix"],
+    "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
@@ -269,6 +269,12 @@ TOOLS = [
             "duration": {"type": "number", "description": "输出时长秒，默认 2"},
             "out": {"type": "string", "description": "输出 wav 路径，默认 projects/.audio/mix.wav"},
         }},
+    },
+    {
+        "name": "audio_status",
+        "description": ("查最近游戏试玩时音效到底响没响（读 window 写的播放日志）。"
+                        "AI 写完 audio_play 后用这个自检——日志里有音效名和路径说明真触发了。"),
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "gpu_capabilities",
@@ -2498,6 +2504,19 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             w.writeframes(struct.pack("<" + "h" * len(pcm), *pcm))
         return {"ok": True, "wav": str(out), "duration": duration,
                 "events": len(events), "next": f"用播放器打开 {out} 听效果"}
+
+    if name == "audio_status":
+        fp = ROOT / "projects" / ".audio" / "last_play.json"
+        if not fp.exists():
+            return {"ok": True, "playing": False, "count": 0,
+                    "hint": "还没有试玩记录——先在 studio 点「试玩」启动窗口，按 WASD 触发音效"}
+        try:
+            d = json.loads(fp.read_text(encoding="utf-8"))
+            d["ok"] = True
+            d["playing"] = d.get("count", 0) > 0
+            return d
+        except (json.JSONDecodeError, OSError) as e:
+            return {"ok": False, "error": f"读播放日志失败: {e}"}
 
     if name == "gpu_capabilities":
         global _gpu_caps_cache

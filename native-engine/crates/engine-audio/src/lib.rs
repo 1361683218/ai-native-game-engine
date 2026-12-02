@@ -6,6 +6,8 @@
 //!
 //! AI 侧：AGX 的 audio_play("coin") 进 VM events，由运行时消费本 crate 播放。
 
+pub mod player;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};

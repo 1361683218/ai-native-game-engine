@@ -52,6 +52,8 @@ struct App {
     // 运行时 VM：.agx 场景的 _update(dt) 逐帧执行，结果同步到 renderer.scene
     vm: Option<(Runtime, Vec<Stmt>)>,
     vm_error: Option<String>,
+    // v7.6：AI 写的 audio_play 事件 → 系统播放器（零 cpal 依赖，找不到播放器静默降级）
+    audio: Option<engine_audio::player::AudioPlayer>,
 }
 
 impl App {
@@ -75,6 +77,7 @@ impl App {
             adaptive: AdaptiveQuality::new(std::env::var_os("ADAPTIVE_QUALITY").is_none()),
             vm: None,
             vm_error: None,
+            audio: None,
         }
     }
 
@@ -100,6 +103,21 @@ impl App {
             self.vm_error = Some(format!("_update 第 {} 行: {}", e.line, e.msg));
             self.vm = None;
             return;
+        }
+        // v7.6：本帧 audio_play 事件 → 音效播放器（rt 引用已在手，避免重复借 self.vm）
+        let frame = rt.frame;
+        let events: Vec<serde_json::Value> = rt.events.iter()
+            .filter(|e| e.get("frame").and_then(|v| v.as_u64()) == Some(frame as u64))
+            .cloned().collect();
+        if let Some(a) = &self.audio {
+            let before = a.log().len();
+            a.consume(&events);
+            if a.log().len() > before {
+                // AI 自检入口：MCP audio_status 读这个文件
+                let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../projects/.audio/last_play.json");
+                let _ = a.dump(p);
+            }
         }
         if let Some(r) = self.renderer.as_mut() {
             r.scene_mut().apply_runtime(&rt.scene);
@@ -183,6 +201,9 @@ impl ApplicationHandler for App {
             (Scene::load(Path::new(&self.scene_path)).unwrap_or_else(|e| panic!("{}", e)), None)
         };
         self.vm = vm_state;
+        // v7.6：AI 写 audio_play 时自动启用音效播放器（音效库在 workspace 根 assets/sfx）
+        self.audio = Some(engine_audio::player::AudioPlayer::new(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx")));
         let name = scene.name.clone();
         let count = scene.entities.len();
 

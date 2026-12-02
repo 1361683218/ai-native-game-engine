@@ -6,6 +6,7 @@ description = "winit 原生窗口层"
 
 [dependencies]
 engine-adaptive = { path = "../engine-adaptive" }
+engine-audio = { path = "../engine-audio" }
 engine-agx = { path = "../engine-agx" }
 engine-capabilities = { path = "../engine-capabilities" }
 engine-math = { path = "../engine-math" }
@@ -14,3 +15,4 @@ engine-scene = { path = "../engine-scene" }
 winit = "0.30"
 wgpu = "30"
 pollster = "0.4"
+serde_json = "1"

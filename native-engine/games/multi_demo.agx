@@ -1,0 +1,33 @@
+# 双人同步演示：本地 WASD 控制蓝色玩家，广播位置；远端 peer 位置驱动橙色方块。
+# 用两个窗口跑（各自 --window）即可看到彼此移动。
+# 验证：./target/release/agxc --vm games/multi_demo.agx --frames 5 --input d
+
+scene "multi-demo":
+    quality draft
+
+func _ready():
+    add_entity("ground", "plane", Vector3(0,0,0), scale=Vector3(20,1,20), color=Vector3(0.2,0.26,0.24))
+    add_entity("player", "cube", Vector3(0,1,0), scale=Vector3(1,1,1), color=Vector3(0.1,0.5,1), emissive=0.3)
+    add_entity("remote", "cube", Vector3(3,1,0), scale=Vector3(1,1,1), color=Vector3(1,0.45,0.1), emissive=0.3)
+    camera.distance = 14
+    camera.height = 10
+
+func _update(dt):
+    persist seq = 0
+    seq = seq + 1
+    if input_w == 1:
+        player.position.z = player.position.z - 6 * dt
+    if input_s == 1:
+        player.position.z = player.position.z + 6 * dt
+    if input_a == 1:
+        player.position.x = player.position.x - 6 * dt
+    if input_d == 1:
+        player.position.x = player.position.x + 6 * dt
+    # 广播本帧位置（运行时 engine-net 消费 events）
+    net_send(seq)
+    # 远端位置 → 橙色方块（运行时把 __net_peer_<id>_x/y/z 注入 vars）
+    if net_alive("bob") == 1:
+        var rp = net_peer("bob")
+        remote.position.x = rp[0]
+        remote.position.y = rp[1]
+        remote.position.z = rp[2]

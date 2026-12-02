@@ -6,3 +6,6 @@ description = "音频子系统：WAV 解码 + 空间衰减 + PCM 混音，零外
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

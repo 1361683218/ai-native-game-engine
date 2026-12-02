@@ -21,6 +21,10 @@
     ],
     "required": []
   },
+  "audio_status": {
+    "params": [],
+    "required": []
+  },
   "gpu_capabilities": {
     "params": [],
     "required": []

@@ -26,6 +26,18 @@ AI 用未定义变量会卡 frame 0。失败自动回滚到上一个能跑的版
 
 ---
 
+## 能力串联（v7.7）：AI 生成的游戏自带声画玩法
+
+studio 的 AI prompt 现在教物理 + 音效 + 网络，实测 AI 生成的收集游戏自动写了
+`audio_play("coin")` / `audio_play("level_up")` / `audio_play("select")`。
+
+**试玩真出声**：window 消费 VM events → AudioPlayer → 系统播放器（afplay/aplay，
+零 cpal 依赖，找不到播放器静默降级）；同名音效 30ms 节流。播放日志写到
+`projects/.audio/last_play.json`，AI 用 MCP `audio_status` 自检"音效到底响没响"。
+
+多人 demo：`games/multi_demo.agx`——本地 WASD 移动，`net_send(seq)` 广播，
+远端位置驱动另一实体，两个窗口跑就能同步。
+
 ## 三大子系统（v7.6）：RHI / 音频 / 网络
 
 | crate | 能力 | AGX 层 |

@@ -19,6 +19,12 @@ const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输�
   - **物理（v7.5，优先用！）**：`overlap("a","b")` AABB碰撞返回0/1（吃金币判定）；
     `dist("a","b")` 两实体距离；`fall_y(y,vy,dt,floor)` 重力积分+落地夹紧；`landed(y,floor)` 是否着地。
     重力模式：`persist vy = 0` → `vy = vy - 9.8 * dt` → `player.position.y = fall_y(player.position.y, vy, dt, 1)` → `if landed(player.position.y, 1): vy = 0`
+  - **音效（v7.6，必须加！好游戏要有声）**：`audio_play("coin")` / `audio_play("jump")` /
+    `audio_play("hit")` / `audio_play("laser")` / `audio_play("explosion")` / `audio_play("level_up")` /
+    `audio_play("powerup")` / `audio_play("select")`。吃到金币时 audio_play("coin")，跳跃时 audio_play("jump")，
+    得分里程碑用 audio_play("level_up")。同名音效 30ms 节流不会炸耳。
+  - **多人（v7.6，可选）**：`net_send(seq)` 广播本帧位置；`net_peer("bob")` 读远端位置数组 [x,y,z]；
+    `net_alive("bob")` 查是否在线。做双人游戏时用远端位置驱动另一个实体。
   - 用户函数 `func f(a,b): return a+b`（内联，递归≤16）
 - **边界（别写错）**：不能运行时增删实体（数量编译期固定，用"移出场外 z=100"模拟消失）；数组只读不可写；无 random()（用坐标表伪随机）；相机 `camera.distance/height/target_y`、雾 `fog.density`、天空 `sky.time_of_day`
 - 每个游戏都要有：移动、碰撞/判定、计分（persist score）、重置、视觉反馈（camera.height 随分数）
@@ -41,6 +47,7 @@ func _update(dt):
     player.position.x = px + (input_d - input_a) * dt * 7
     player.position.z = pz + (input_s - input_w) * dt * 7
     if overlap("player", "gem") == 1:
+        audio_play("coin")
         score = score + 1
         gem.position.x = 0 - (score % 3) * 4
     camera.height = 18 + score
