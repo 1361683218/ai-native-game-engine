@@ -79,6 +79,25 @@ def validate(source: str) -> dict[str, Any]:
     return mcp.handle_tool("validate_agx", {"source": source}) or {}
 
 
+def fitness_of(src: str) -> dict[str, Any]:
+    """客观可玩性评分——AI 写完游戏必须看到这个，不再靠自己看图自评。"""
+    try:
+        from playability import evaluate as ev, learning_curve as lc
+        check = ev(source=src, frames=120)
+        curve = lc(source=src, episodes=8, frames=60)
+        return {
+            "fitness": check.get("fitness"),
+            "dimensions": check.get("dimensions", {}),
+            "hints": check.get("hints", []),
+            "anti_cheat": check.get("anti_cheat", {}),
+            "learning_gain": curve.get("gain"),
+            "learning_slope": curve.get("slope"),
+            "mastery_space": curve.get("mastery_space"),
+        }
+    except Exception as e:  # noqa: BLE001
+        return {"fitness": None, "error": f"{type(e).__name__}: {e}"}
+
+
 def make_game(brief: str, image: str | None = None) -> dict[str, Any]:
     """人说话 → LLM 生成 AGX → 校验(失败自动重试2次) → 启动 runtime。"""
     if not llm.available():
@@ -126,9 +145,11 @@ def make_game(brief: str, image: str | None = None) -> dict[str, Any]:
                         "常见原因：_update 里用了没定义的变量。所有变量必须在 _ready 用 persist 定义。"
                         "请重写完整 AGX 源码 JSON。")
                 continue
+            fitness = fitness_of(src)
             return {"ok": True, "title": parsed.get("title", "新游戏"),
                     "reason": parsed.get("reason", ""), "preview": parsed.get("preview", ""),
-                    "attempts": attempt + 1, "source": src, "frame": r.get("frame")}
+                    "attempts": attempt + 1, "source": src, "frame": r.get("frame"),
+                    "fitness": fitness}
         except Exception as e:  # noqa: BLE001
             last_err = f"{type(e).__name__}: {e}"
     return {"ok": False, "error": f"3 次都没成功，最后错误: {last_err[:300]}"}
@@ -142,7 +163,14 @@ def improve_game(image: str | None = None) -> dict[str, Any]:
     if not source:
         return {"ok": False, "error": "当前没有游戏", "next": "先说一句话生成游戏"}
     good_source = source if not gr.LAST_ERROR else None  # 只在场景健康时才当回滚点
+    # 把上一版客观分数带进复盘 prompt——AI 第一次能看到"玩家有没有进步"
+    prev_fitness = fitness_of(source)
     extra = ""
+    if prev_fitness.get("fitness") is not None:
+        extra = (f"上一版客观评分: {prev_fitness['fitness']}/100；"
+                 f"学习增益 gain={prev_fitness.get('learning_gain')} "
+                 f"({prev_fitness.get('mastery_space')})。\n"
+                 + "改进建议: " + "; ".join(prev_fitness.get("hints", [])[:3]))
     last_err = ""
     src = ""
     for attempt in range(3):
@@ -172,8 +200,10 @@ def improve_game(image: str | None = None) -> dict[str, Any]:
             last_err = f"VM 运行错误: {gr.LAST_ERROR}"
             extra = last_err
             continue
+        fitness = fitness_of(src)
         return {"ok": True, "title": r["title"], "reason": r["reason"],
-                "preview": r["preview"], "source": src, "attempts": attempt + 1}
+                "preview": r["preview"], "source": src, "attempts": attempt + 1,
+                "fitness": fitness, "previous_fitness": prev_fitness}
     # 失败回滚：绝不能把一个跑不起来的坏场景留给用户
     if good_source:
         gr.start(good_source)

@@ -9,6 +9,23 @@
       "preset"
     ]
   },
+  "playability_check": {
+    "params": [
+      "frames",
+      "path",
+      "source"
+    ],
+    "required": []
+  },
+  "learning_curve": {
+    "params": [
+      "episodes",
+      "path",
+      "seed",
+      "source"
+    ],
+    "required": []
+  },
   "audio_library": {
     "params": [],
     "required": []

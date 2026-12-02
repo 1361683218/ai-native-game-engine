@@ -57,7 +57,14 @@
 
 `tools/playability.py` 原型已建（见本仓库），当前能跑 8 种输入探针给客观分，但只测了终局快照——**要改成按帧采样轨迹**，才能算 learning gain。
 
-**MVP-1（1-2 天）**：虚拟玩家 + learning curve
+**MVP-1（已完成 2026-12-03）**：虚拟玩家 + learning curve
+
+已落地：`tools/playability.py`（按帧采样指纹 + 8 探针评分 + 反刷分守卫 + 确定性 learning_curve），
+MCP 工具 `playability_check` / `learning_curve`，game_maker 写完/复盘**都必须跑分数**，
+上一版分数和 hints 注入下一轮 LLM prompt，前端显示客观分 + 增益 + 刷分警告。
+验证：刷分游戏 fitness 30 且被抓，真游戏 58.9；gain 确定性复现；9 个测试全过。
+
+原计划（留作下一步参考）：
 1. 写一个启发式 bot（追最近目标 / 避障），吃 PNG 或直接用 VM trace（先用 trace，快 100 倍）
 2. 同一游戏跑 10 局，bot 带跨局记忆（简单版：记住上局得分最高的方向偏好）
 3. 算 learning gain = 后3局均分 − 前3局均分，slope = OLS 斜率

@@ -56,29 +56,69 @@ def _run(source: str, frames: int, held: str) -> dict[str, Any]:
 
 
 def _signature(result: dict) -> tuple:
-    """把一次运行的最终状态压成可比较的签名（行为指纹）。"""
+    """按帧采样的行为指纹——不是终局快照。
+
+    采样 10 个时间点，看玩家/实体位置轨迹和 score 曲线形状。
+    全程按 D 跑出界 vs 精细绕行，终局可能一样，但轨迹完全不同。
+    """
     if not result.get("ok"):
         return ("error",)
-    scene = result.get("scene", {})
-    ents = scene.get("entities", [])
-    pos = tuple(
-        tuple(round(float(x), 1) for x in e.get("position", [0, 0, 0]))
-        for e in ents
-    )
     trace = result.get("trace", [])
-    vars_final = trace[-1].get("vars", {}) if trace else {}
-    score = float(vars_final.get("score", 0))
+    if not trace:
+        return ("empty",)
+    step = max(1, len(trace) // 10)
+    samples = trace[::step][:10]
+    # 采样每个时间点的全部数值型 vars（score/速度/自定义状态都算），
+    # 拼成时序指纹——不依赖 AI 是否写了 px/pz 这种特定变量名。
+    keys = set()
+    for f in samples:
+        for k, v in f.get("vars", {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                keys.add(k)
+    keys = sorted(keys - {"dt", "time", "frame"})  # 排除内置量
+    traj = []
+    for f in samples:
+        v = f.get("vars", {})
+        traj.append(tuple(round(float(v.get(k, 0)), 1) for k in keys))
     events = sum(len(f.get("events", [])) for f in trace)
-    return (pos, round(score, 1), events)
+    return (tuple(traj), events)
 
 
-def learning_curve(source: str, episodes: int = 10, frames: int = 120) -> dict[str, Any]:
+def _anti_cheat(source: str, result: dict) -> dict[str, Any]:
+    """反刷分守卫：识破"score 无条件增长"的假游戏。
+
+    DGM 教训：生成器会学会让 score=score+dt 刷指标。
+    检测：如果一个 idle（无输入）运行也能拿分，且分数曲线是线性的，
+    判定为刷分——这种游戏没有技能梯度。
+    """
+    if not result.get("ok"):
+        return {"suspected": False}
+    trace = result.get("trace", [])
+    scores = [float(f.get("vars", {}).get("score", 0)) for f in trace]
+    if not scores or max(scores) <= 0:
+        return {"suspected": False}
+    # idle 下能拿分 → 高度可疑
+    n = len(scores)
+    first, last = scores[0], scores[-1]
+    linear = all(abs(scores[i] - (first + (last - first) * i / max(1, n - 1))) < 0.5
+                 for i in range(n))
+    if linear and last > 1.0:
+        return {"suspected": True,
+                "reason": "分数随时间线性增长且与输入无关（疑似 score=score+dt 刷分）",
+                "fix": "让得分依赖玩家动作，如 overlap 检测后才加分"}
+    return {"suspected": False}
+
+
+def learning_curve(source: str, episodes: int = 10, frames: int = 120,
+                   seed: int = 42) -> dict[str, Any]:
     """虚拟玩家的学习曲线——PlayCraft 的核心 fitness。
 
     bot 跨局保留记忆（上局得分最高的输入偏好），游戏重置而记忆不重置。
     返回 learning_gain（后3局均分 − 前3局均分）和 slope（OLS 斜率）。
     收集方块类游戏精通空间为零 → gain≈0，自动暴露。
     """
+    import random as _rnd
+    rng = _rnd.Random(seed)  # 确定性：AI 自检可复现
     actions = ["d", "a", "w", "s", "d,w", "a,s"]
     memory = {a: 0.0 for a in actions}   # 跨局记忆：每个动作的期望收益
     scores: list[float] = []
@@ -86,8 +126,8 @@ def learning_curve(source: str, episodes: int = 10, frames: int = 120) -> dict[s
     for ep in range(episodes):
         # epsilon-greedy：早期探索，后期利用记忆
         eps = max(0.15, 1.0 - ep / episodes)
-        if ep == 0 or __import__("random").random() < eps:
-            chosen = __import__("random").choice(actions)
+        if ep == 0 or rng.random() < eps:
+            chosen = rng.choice(actions)
         else:
             chosen = max(memory, key=memory.get)
         r = _run(source, frames, chosen)
@@ -131,6 +171,7 @@ def evaluate(source: str | None = None, path: str | Path | None = None,
 
     failures = {n: r.get("error", "VM error") for n, r in runs.items() if not r.get("ok")}
     ok_runs = {n: r for n, r in runs.items() if r.get("ok")}
+    cheat = _anti_cheat(source, ok_runs.get("idle", {}))
     if not ok_runs:
         return {"ok": False, "error": "所有输入序列都跑失败了", "failures": failures}
 
@@ -183,6 +224,9 @@ def evaluate(source: str | None = None, path: str | Path | None = None,
         hints.append(f"VM 报错 {errors} 次：检查未定义变量/越界")
     if event_score < 20:
         hints.append("没有事件触发：加 audio_play(音效) 或 emit(信号) 给玩家反馈")
+    if cheat.get("suspected"):
+        hints.append("反刷分警告: " + cheat["reason"] + " → " + cheat["fix"])
+        total = min(total, 30.0)  # 刷分游戏直接压到低分
 
     return {
         "ok": True,
@@ -199,6 +243,7 @@ def evaluate(source: str | None = None, path: str | Path | None = None,
         "probes_failed": failures,
         "hints": hints,
         "trace_available": True,
+        "anti_cheat": cheat,
     }
 
 

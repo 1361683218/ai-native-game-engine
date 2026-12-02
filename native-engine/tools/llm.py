@@ -277,13 +277,14 @@ def review_game(source: str, trajectory: list, fps: float, image: str | None = N
         return {"ok": False, "error": "没配 LLM", "next": "配 LLM_API_KEY 或 llm_config.json"}
     cfg = config()
     sys_p = review_prompt(source, trajectory, fps)
+    prompt = "请复盘并改进这个游戏，输出完整 AGX 源码 JSON。目标是提高客观可玩性评分和 learning gain。"
+    if extra:
+        # extra 可能装的是客观分数，也可能是编译/运行错误——中性措辞，让 AI 自己判断
+        prompt += f"\n\n【上一版的客观反馈与诊断】\n{extra}\n\n请据此重新输出完整 AGX 源码。"
     try:
         if cfg.get("protocol") == "anthropic":
-            raw = _call_anthropic(cfg, "请复盘并改进这个游戏，输出完整 AGX 源码 JSON。")
+            raw = _call_anthropic(cfg, prompt)
         else:
-            prompt = "请复盘并改进这个游戏，输出完整 AGX 源码 JSON。"
-            if extra:
-                prompt += f"\n\n【上次你改的代码出错了，必须修掉】\n{extra}\n\n请重新输出完整 AGX 源码。"
             raw = _call_openai(cfg, prompt, image=image, custom_system=sys_p)
         parsed = _parse_json(raw)
         src = parsed.get("source", "")

@@ -112,6 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
+    "ai_fitness": ["playability_check", "learning_curve"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -252,6 +253,29 @@ TOOLS = [
             },
             "required": ["preset"],
         },
+    },
+    {
+        "name": "playability_check",
+        "description": ("【AI 写完游戏必查】给 AGX 游戏打客观可玩性分(0-100)："
+                        "8种输入探针跑VM，测响应性/进展性/多样性/稳定性/事件反馈，"
+                        "并识破 score 无条件增长的刷分作弊。返回可执行改进建议。"
+                        "这是把'生成问题'变'搜索问题'的适应度函数——别再靠自己看图自评。"),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string", "description": "AGX 源码（与 path 二选一）"},
+            "path": {"type": "string", "description": ".agx 文件路径"},
+            "frames": {"type": "integer", "description": "每种探针跑多少帧，默认 180"},
+        }},
+    },
+    {
+        "name": "learning_curve",
+        "description": ("【测游戏有没有'精通空间'】虚拟玩家跨局带记忆地玩10局，"
+                        "返回 learning_gain(后3局-前3局)和slope。gain≈0=无技能梯度(如收集方块)；"
+                        "gain>0=玩家能进步。PlayCraft论文的核心fitness。确定性可复现。"),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string"}, "path": {"type": "string"},
+            "episodes": {"type": "integer", "description": "玩几局，默认 10"},
+            "seed": {"type": "integer", "description": "随机种子，默认 42（可复现）"},
+        }},
     },
     {
         "name": "audio_library",
@@ -2461,6 +2485,22 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out.write_text(generate_cube(preset, size))
         return {"ok": True, "path": str(out.relative_to(ROOT)),
                 "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "playability_check":
+        from playability import evaluate as _eval
+        src = args.get("source")
+        if not src and args.get("path"):
+            src = (ROOT / args["path"]).read_text(encoding="utf-8") if (ROOT / args["path"]).exists() else Path(args["path"]).read_text(encoding="utf-8")
+        return _eval(source=src, frames=int(args.get("frames", 180)))
+
+    if name == "learning_curve":
+        from playability import learning_curve as _lc
+        src = args.get("source")
+        if not src and args.get("path"):
+            p = ROOT / args["path"]
+            src = p.read_text(encoding="utf-8") if p.exists() else Path(args["path"]).read_text(encoding="utf-8")
+        return _lc(source=src, episodes=int(args.get("episodes", 10)),
+                   seed=int(args.get("seed", 42)))
 
     if name == "audio_library":
         sfx = ROOT / "assets" / "sfx"
