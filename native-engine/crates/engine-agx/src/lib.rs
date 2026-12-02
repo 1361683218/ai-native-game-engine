@@ -1620,4 +1620,65 @@ func _ready():\n    add_light(Vector3(0,5,0), Vector3(1,1,1), intesity=9.9)\n";
         assert_eq!(r["ok"], false, "拼错关键字必须报错: {}", r);
         assert!(r["error"].as_str().unwrap().contains("不认识参数"));
     }
+
+    // v1.4 协程：yield_wait 真正挂起函数体，到期后从下一行恢复
+    #[test]
+    fn vm_yield_wait_suspends_and_resumes() {
+        let src = r#"
+scene "yield":
+    mood day
+func _update(dt):
+    print("A")
+    yield_wait(1.0)
+    print("B")
+"#;
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.expect("应有 _update body");
+        let mut rt = vm::Runtime::new(scene);
+        // 0.1s/帧：yield 在第 1 帧(t=0.1)执行，到期 t=1.1（第 11 帧）
+        for _ in 0..10 { rt.step(&body, 0.1).unwrap(); }
+        assert_eq!(rt.prints.iter().filter(|p| *p == "A").count(), 1, "A 只执行一次");
+        assert_eq!(rt.prints.iter().filter(|p| *p == "B").count(), 0, "挂起期间不应有 B");
+        // 第 11 帧 t≈1.1 到期：从 yield 下一句恢复，打印 B
+        rt.step(&body, 0.1).unwrap();
+        assert_eq!(rt.prints.iter().filter(|p| *p == "B").count(), 1,
+                   "到期后应恢复执行 B; prints={:?}; time={}", rt.prints, rt.time);
+        // 后续帧不再重跑 A/B（协程已结束）
+        for _ in 0..3 { rt.step(&body, 0.1).unwrap(); }
+        assert_eq!(rt.prints.len(), 2, "协程结束后不应重复打印: {:?}", rt.prints);
+    }
+
+    #[test]
+    fn vm_yield_wait_zero_resumes_next_frame() {
+        let src = r#"
+scene "yield0":
+    mood day
+func _update(dt):
+    print("X")
+    yield_wait(0)
+    print("Y")
+"#;
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.expect("应有 _update body");
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.1).unwrap();
+        assert_eq!(rt.prints, vec!["X"], "yield_wait(0) 当帧也应挂起");
+        rt.step(&body, 0.1).unwrap();
+        assert_eq!(rt.prints, vec!["X", "Y"], "下一帧恢复");
+    }
+
+    #[test]
+    fn vm_yield_wait_rejects_negative() {
+        let src = r#"
+scene "yieldneg":
+    mood day
+func _update(dt):
+    yield_wait(-1.0)
+"#;
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.expect("应有 _update body");
+        let mut rt = vm::Runtime::new(scene);
+        let err = rt.step(&body, 0.1).unwrap_err();
+        assert!(err.msg.contains("不能为负"), "负秒数应报错: {}", err.msg);
+    }
 }

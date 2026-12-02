@@ -100,10 +100,20 @@ pub struct UserFunc {
     pub defaults: HashMap<String, Expr>,  // v0.9 默认参数：调用时缺的参数用这里补
 }
 
+/// 协程挂起点：在 Stmt.line 处 yield_wait，下一帧从 resume_line 继续。
+#[derive(Clone, Debug)]
+struct Suspend {
+    resume_index: usize,  // body 数组里的下一句索引（不依赖行号）
+    until_time: f64,      // 绝对时间，到点才恢复
+}
+
 /// 运行时状态：变量表 + 场景数据（实体属性可读写）+ 流送账本
 #[derive(Clone, Debug)]
 pub struct Runtime {
     pub vars: HashMap<String, Value>,
+    suspend: Option<Suspend>,  // v1.4: 协程挂起点（yield_wait）
+    current_index: usize,      // step 循环当前语句索引（yield_wait 记录恢复点用）
+    coroutine_done: bool,      // yield 恢复后跑完剩余语句 → 一次性脚本结束，后续帧不再重跑
     pub scene: Value,
     pub frame: usize,
     pub time: f64,
@@ -118,6 +128,9 @@ impl Runtime {
     pub fn new(scene: Value) -> Runtime {
         Runtime {
             vars: HashMap::new(),
+            suspend: None,
+            current_index: 0,
+            coroutine_done: false,
             scene,
             frame: 0,
             time: 0.0,
@@ -150,14 +163,33 @@ impl Runtime {
         self.vars.insert("dt".into(), json!(dt));
         self.vars.insert("time".into(), json!(self.time));
         self.vars.insert("frame".into(), json!(self.frame));
+        // 一次性协程：yield 恢复并跑完后，后续帧不再重头执行
+        if self.coroutine_done { return Ok(()); }
+        // 协程：挂起未到期就整帧跳过；到期则从 yield 的下一句恢复执行
+        let resuming = self.suspend.is_some();
+        let resume_index = match &self.suspend {
+            // 1e-9 容差：0.1 累加 10 次 = 0.9999999999999999，不能因浮点误差多挂一帧
+            Some(sus) if self.time + 1e-9 < sus.until_time => return Ok(()),
+            Some(sus) => { let i = sus.resume_index; self.suspend = None; Some(i) }
+            None => None,
+        };
         let mut flow = Flow::Normal;
-        for s in body {
+        for (i, s) in body.iter().enumerate() {
+            if let Some(r) = resume_index {
+                if i < r { continue; }  // 跳过 yield 之前已执行过的语句
+            }
+            self.current_index = i;
             self.exec_stmt(s, &mut flow)?;
+            if self.suspend.is_some() { break; }  // yield_wait 挂起：本帧到此为止
             if !matches!(flow, Flow::Normal) { break; }
         }
         if matches!(flow, Flow::Break | Flow::Continue) {
             return Err(verr(0, "break/continue 不在循环里".into(),
                 "break/continue 只能写在 while / for 循环体内".into()));
+        }
+        // 恢复帧跑完剩余语句（且没再次 yield）→ 一次性协程结束
+        if resuming && self.suspend.is_none() {
+            self.coroutine_done = true;
         }
         Ok(())
     }
@@ -376,6 +408,21 @@ impl Runtime {
                             verr(s.line, "timer 需要秒数".into(), "timer(\"name\", 2.0)".into()))?;
                         self.timers.insert(tname.clone(), self.time + sec);
                         self.vars.insert(format!("__timer_{}", tname), json!(self.time + sec));
+                    }
+                    // v1.4 yield_wait(sec)：协程挂起——本帧停在这里，sec 秒后从下一行继续。
+                    // 与 timer 的区别：timer 只是查询（逻辑仍每帧跑完整 body）；
+                    // yield_wait 真正跳过后续语句，让 AI 能写"等 2 秒 → 再做 B"的顺序脚本。
+                    "yield_wait" => {
+                        let sec = vals.first().and_then(|v| v.as_f64()).ok_or_else(||
+                            verr(s.line, "yield_wait 需要秒数".into(), "yield_wait(2.0)".into()))?;
+                        if sec < 0.0 {
+                            return Err(verr(s.line, "yield_wait 秒数不能为负".into(),
+                                "yield_wait(0) 表示下一帧继续".into()));
+                        }
+                        self.suspend = Some(Suspend {
+                            resume_index: self.current_index + 1,
+                            until_time: self.time + sec,
+                        });
                     }
                     // v0.8 print：把参数拼成字符串记进 trace，可调试也可评分
                     "print" => {

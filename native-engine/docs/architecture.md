@@ -91,6 +91,19 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## AGX 协程（yield_wait）
+
+`yield_wait(sec)` 让 AI 写顺序时序脚本，不用把逻辑拆成每帧 if：
+
+```
+func _update(dt):
+    print("start")
+    yield_wait(0.5)
+    print("after-half-second")   # 0.5 秒后才执行
+```
+
+实现：`Runtime.suspend` 记恢复点（body 数组索引，不依赖行号）+ 到期绝对时间；`step()` 未到期整帧跳过、到期从下一句恢复、跑完标记 `coroutine_done` 一次性结束。与 `timer_done()` 的区别：timer 只查询（逻辑仍每帧跑完）、yield_wait 真挂起后续语句。AGX 能力列表（`agx_capabilities`）已声明。测试：`tests/test_yield.py` + engine-agx 3 个 Rust 单测。
+
 ## 可编排后处理链（SRP 缩小版）
 
 `post.pass_order`（`scene.json` 里）是 AI 编排渲染管线的入口：

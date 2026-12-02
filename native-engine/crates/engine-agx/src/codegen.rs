@@ -107,7 +107,8 @@ pub fn capabilities() -> Value {
             "v0.9: dict.duplicate/merged/原地 merge",
             "v1.0: var x: int = 1（类型注解生效并校验）/ try: ... except as e: ...（错误恢复）",
             "v1.2: camera.position = Vector3(...) / camera.look_at = Vector3(...)（运行时自由相机，逐帧穿越）",
-            "v1.2: add_model(\"id\", \"model.gltf\", scale=12)（真缩放；target_height 只用于编译期取景）"
+            "v1.2: add_model(\"id\", \"model.gltf\", scale=12)（真缩放；target_height 只用于编译期取景）",
+            "v1.4: yield_wait(sec)（协程挂起：本帧停在这，sec 秒后从下一句继续；一次性脚本跑完不再重跑）"
         ],
         "operators": ["+", "-", "*", "/", "%", ">", "<", ">=", "<=", "==", "!=", "and", "or", "not",
                       "v0.4: 字符串 + 拼接、Vector3 + - *（向量/标量）",
@@ -128,7 +129,8 @@ pub fn capabilities() -> Value {
                          "v0.9 事件驱动 signal+emit+pending+emit_count、定时器 after/every/timer/timer_done",
                          "v0.9 事件进 trace.events、位运算、字符串/数组/字典方法大补全",
                          "v1.0 类型系统：var/persist/const 注解生效，类型不匹配带行号报错",
-                         "v1.0 错误恢复：try/except as e 捕获运行时错误，errors 进 trace，errmsg/errline 变量"],
+                         "v1.0 错误恢复：try/except as e 捕获运行时错误，errors 进 trace，errmsg/errline 变量",
+                         "v1.4 协程 yield_wait(sec)：挂起函数体，到期从下一句恢复；一次性脚本跑完不再重跑"],
             "stream_api": {
                 "stream_capacity(n)": "设置常驻预算（字节）；0 表示无限制",
                 "stream_load(id, lod, bytes)": "请求加载 → 1 成功 / 0 拒绝（超预算或已常驻）",
