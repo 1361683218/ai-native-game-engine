@@ -109,6 +109,74 @@ def _anti_cheat(source: str, result: dict) -> dict[str, Any]:
     return {"suspected": False}
 
 
+# ---- MVP-3：对抗 bot 池与 regret ----
+# Protagonist（弱）: 只会单方向移动；Antagonist（强）: 组合键 + 利用记忆
+BOT_PROTAGONIST = ["d", "a", "w", "s"]        # 简单方向探索
+BOT_ANTAGONIST = ["d,w", "a,s", "d,s", "a,w", "space", "d,space", "a,w,space"]
+
+
+def _bot_score(source: str, action: str, frames: int) -> float:
+    """一个 bot 用固定动作跑一局拿到的分。"""
+    r = _run(source, frames, action)
+    if not r.get("ok"):
+        return 0.0
+    tr = r.get("trace", [])
+    return float(tr[-1].get("vars", {}).get("score", 0)) if tr else 0.0
+
+
+def adversarial_regret(source: str, frames: int = 120) -> dict[str, Any]:
+    """对抗 regret = 强bot最好分 − 弱bot均分（PAIRED/红队机制）。
+
+    - 漏洞信号：idle 也能拿高分 → 无输入刷分（作弊）
+    - regret≈0 且分数都低 → 游戏太难/no progression
+    - regret≈0 且分数都高 → 太简单（无技巧空间）
+    - regret>0 且弱bot有分 → 理想：有技巧梯度但可解
+    """
+    idle = _bot_score(source, "", frames)
+    proto = [_bot_score(source, a, frames) for a in BOT_PROTAGONIST]
+    antagonist = [_bot_score(source, a, frames) for a in BOT_ANTAGONIST]
+    p_mean = sum(proto) / max(1, len(proto))
+    a_max = max(antagonist) if antagonist else 0.0
+    regret = a_max - p_mean
+    # 归一化到每秒得分，避免短帧漏检 / 长帧误报
+    secs = max(0.1, frames * 0.033)
+    idle_rate = idle / secs
+
+    # 漏洞诊断
+    exploits = []
+    if idle_rate > 0.5:
+        exploits.append({"type": "idle_farming",
+                         "detail": f"什么都不按也能拿 {idle:.1f} 分（{idle_rate:.1f}分/秒）",
+                         "fix": "让得分依赖 input_* 或 overlap 检测"})
+    if a_max > 0 and p_mean == 0:
+        exploits.append({"type": "unreachable_to_weak",
+                         "detail": "只有组合键能得分，简单探索拿不到",
+                         "fix": "降低首次得分门槛，让单方向移动也能触发"})
+    if a_max == 0 and idle == 0:
+        exploits.append({"type": "no_progress",
+                         "detail": "所有 bot 都拿不到分",
+                         "fix": "检查得分条件是否可达"})
+
+    if idle_rate > 0.5:
+        verdict = "cheatable"
+    elif a_max == 0:
+        verdict = "unsolvable"
+    elif regret < 0.5:
+        verdict = "trivial"
+    elif p_mean < 0.5:
+        verdict = "too_hard"
+    else:
+        verdict = "good_challenge"
+
+    return {"ok": True, "verdict": verdict,
+            "regret": round(regret, 2), "idle_score": round(idle, 2),
+            "protagonist_mean": round(p_mean, 2), "antagonist_max": round(a_max, 2),
+            "protagonist_scores": [round(x, 1) for x in proto],
+            "antagonist_scores": [round(x, 1) for x in antagonist],
+            "exploits": exploits,
+            "hints": [f"{e['type']}: {e['detail']} → {e['fix']}" for e in exploits]}
+
+
 def learning_curve(source: str, episodes: int = 10, frames: int = 120,
                    seed: int = 42) -> dict[str, Any]:
     """虚拟玩家的学习曲线——PlayCraft 的核心 fitness。

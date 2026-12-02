@@ -112,7 +112,8 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
-    "ai_fitness": ["playability_check", "learning_curve", "evolution_archive"],
+    "ai_fitness": ["playability_check", "learning_curve", "adversarial_check",
+                   "contract_checklist", "evolution_archive"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -253,6 +254,27 @@ TOOLS = [
             },
             "required": ["preset"],
         },
+    },
+    {
+        "name": "adversarial_check",
+        "description": ("对抗红队：用 bot 池找游戏漏洞(无输入刷分/只有组合键能赢/无解)，"
+                        "算 PAIRED 式 regret(强bot最好分−弱bot均分)。返回 verdict + 漏洞诊断 + 修复建议。"
+                        "与 playability_check 一起用——前者测能不能玩，这个测有没有漏洞。"),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string"}, "path": {"type": "string"},
+            "frames": {"type": "integer", "description": "每bot跑多少帧，默认 120"},
+        }},
+    },
+    {
+        "name": "contract_checklist",
+        "description": ("持久契约：历轮发现的漏洞/bug 积累成强制规则，generator 每轮必读，"
+                        "防止同样的错误重复犯(DGM 刷分教训)。action=show 看契约，"
+                        "action=add 手动加规则，action=from_source 从源码做对抗体检并回写。"),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["show", "add", "from_source"]},
+            "rule": {"type": "string", "description": "add 时的规则文本"},
+            "source": {"type": "string", "description": "from_source 时的 AGX 源码"},
+        }},
     },
     {
         "name": "evolution_archive",
@@ -2497,6 +2519,37 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out.write_text(generate_cube(preset, size))
         return {"ok": True, "path": str(out.relative_to(ROOT)),
                 "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "adversarial_check":
+        from playability import adversarial_regret as _adv
+        src = args.get("source")
+        if not src and args.get("path"):
+            pp = ROOT / args["path"]
+            src = pp.read_text(encoding="utf-8") if pp.exists() else Path(args["path"]).read_text(encoding="utf-8")
+        return _adv(source=src, frames=int(args.get("frames", 120)))
+
+    if name == "contract_checklist":
+        from contract import Contract
+        action = args.get("action", "show")
+        c = Contract.load()
+        if action == "add":
+            rule = str(args.get("rule", "")).strip()
+            if not rule:
+                return {"ok": False, "error": "add 需要 rule"}
+            c.add(f"manual_{rule[:40]}", rule, "human")
+            c.save()
+        elif action == "from_source":
+            src = args.get("source", "")
+            if not src:
+                return {"ok": False, "error": "from_source 需要 source"}
+            from playability import adversarial_regret as _adv2
+            rep = _adv2(source=src, frames=90)
+            added = c.add_from_regret(rep)
+            c.save()
+            return {"ok": True, "added_rules": added, "total": len(c),
+                    "verdict": rep["verdict"], "prompt": c.as_prompt()}
+        return {"ok": True, "count": len(c), "rules": c.rules,
+                "prompt": c.as_prompt(), "path": str(c.path)}
 
     if name == "evolution_archive":
         from map_elites import Archive, evolve

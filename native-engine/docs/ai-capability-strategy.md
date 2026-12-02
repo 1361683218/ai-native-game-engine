@@ -85,7 +85,18 @@ MCP `evolution_archive` 工具（status/evolve/elite）。
 3. Generator 用现有 LLM：给一个种子游戏 + "只改 _update 的第 N 行"的局部变异指令
 4. 编译失败直接丢弃（AGX 校验天然是硬约束过滤器）
 
-**MVP-3（2-3 周）**：对抗 + 契约积累
+**MVP-3（已完成 2026-12-03）**：对抗 + 契约积累
+
+已落地：`tools/playability.py` 加 bot 池（弱=单方向 / 强=组合键）和 PAIRED 式
+`adversarial_regret`（强bot最好分 − 弱bot均分），verdict 五分类：
+cheatable / unsolvable / trivial / too_hard / good_challenge；
+检测 idle_farming（无输入刷分，按每秒得分归一化，跨帧数稳定）。
+`tools/contract.py` 持久契约：漏洞写规则 → 下轮 generator system prompt 必读 →
+重复命中计数（RSIGame 机制，防 DGM 式刷分作弊）。
+MCP adversarial_check / contract_checklist（工具 66→68）。
+实测四类区分：刷分=cheatable、无解=unsolvable、好游戏=good_challenge(regret 1.5)。
+
+原计划（留作下一步参考）：
 1. 加 adversary bot 找游戏漏洞（如"站着不动也能刷分"），fitness 改成 regret
 2. 每轮发现的 bug 写进持久 checklist，下轮 generator 必读
 3. 档案里的精英汇成游戏作品集，studio 里可以浏览/试玩

@@ -126,12 +126,13 @@ def _parse_json(text: str) -> dict[str, Any]:
     raise ValueError(f"LLM 输出不是合法 JSON: {text[:200]}")
 
 
-def _call_anthropic(cfg: dict[str, str], user_text: str) -> str:
+def _call_anthropic(cfg: dict[str, str], user_text: str,
+                    custom_system: str | None = None) -> str:
     url = cfg["base_url"].rstrip("/") + "/v1/messages"
     payload = {
         "model": cfg.get("model", "claude-sonnet-4-5"),
         "max_tokens": 4096,  # 复盘要输出完整源码（60+行），thinking 另算  # reasoning 模型的 thinking 会吃掉大部分预算
-        "system": system_prompt(),
+        "system": custom_system or system_prompt(),
         "messages": [{"role": "user", "content": user_text}],
     }
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={

@@ -9,6 +9,22 @@
       "preset"
     ]
   },
+  "adversarial_check": {
+    "params": [
+      "frames",
+      "path",
+      "source"
+    ],
+    "required": []
+  },
+  "contract_checklist": {
+    "params": [
+      "action",
+      "rule",
+      "source"
+    ],
+    "required": []
+  },
   "evolution_archive": {
     "params": [
       "action",

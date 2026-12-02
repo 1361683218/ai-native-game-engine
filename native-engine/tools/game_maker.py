@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import llm            # noqa: E402
 import game_runtime as gr  # noqa: E402
 import mcp_server as mcp   # noqa: E402
+import contract as _contract  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "game_maker.html"
 
@@ -103,14 +104,20 @@ def make_game(brief: str, image: str | None = None) -> dict[str, Any]:
     if not llm.available():
         return {"ok": False, "error": "没配 LLM", "next": "配 LLM_API_KEY 或 llm_config.json"}
     cfg = llm.config()
+    # 生成前必读历史契约——RSIGame 机制：同样的错误不许犯第二次
+    system = MAKE_PROMPT
+    c = _contract.Contract.load()
+    contract_text = c.as_prompt()
+    if contract_text:
+        system = system + "\n\n" + contract_text
     user = f"做一个游戏：{brief}。直接输出完整 AGX 源码 JSON。"
     last_err = ""
     for attempt in range(3):
         try:
             if cfg.get("protocol") == "anthropic":
-                raw = llm._call_anthropic(cfg, user)
+                raw = llm._call_anthropic(cfg, user, system=system)
             else:
-                raw = llm._call_openai(cfg, user, image=image, custom_system=MAKE_PROMPT)
+                raw = llm._call_openai(cfg, user, image=image, custom_system=system)
             parsed = llm._parse_json(raw)
             src = parsed.get("source", "")
             if "func _update" not in src:
@@ -146,6 +153,13 @@ def make_game(brief: str, image: str | None = None) -> dict[str, Any]:
                         "请重写完整 AGX 源码 JSON。")
                 continue
             fitness = fitness_of(src)
+            # 对抗体检 + 漏洞写入持久契约（下轮必读）
+            from playability import adversarial_regret
+            adv = adversarial_regret(src, frames=90)
+            c.add_from_regret(adv)
+            c.add_from_fitness(fitness)
+            c.save()
+            fitness["adversarial"] = adv
             return {"ok": True, "title": parsed.get("title", "新游戏"),
                     "reason": parsed.get("reason", ""), "preview": parsed.get("preview", ""),
                     "attempts": attempt + 1, "source": src, "frame": r.get("frame"),
