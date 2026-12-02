@@ -84,12 +84,13 @@ def _signature(result: dict) -> tuple:
     return (tuple(traj), events)
 
 
-def _anti_cheat(source: str, result: dict) -> dict[str, Any]:
+def _anti_cheat(source: str, result: dict, all_runs: dict | None = None) -> dict[str, Any]:
     """反刷分守卫：识破"score 无条件增长"的假游戏。
 
-    DGM 教训：生成器会学会让 score=score+dt 刷指标。
-    检测：如果一个 idle（无输入）运行也能拿分，且分数曲线是线性的，
-    判定为刷分——这种游戏没有技能梯度。
+    DGM 教训：生成器会学会刷指标。端到端验收发现两种作弊：
+      A) idle 也能拿分（score=score+dt）
+      B) 定时无条件加分（timer>=10: score+=10）——idle 抓不到，
+         要比较"不同输入下分数是否几乎一样"才能发现。
     """
     if not result.get("ok"):
         return {"suspected": False}
@@ -97,15 +98,32 @@ def _anti_cheat(source: str, result: dict) -> dict[str, Any]:
     scores = [float(f.get("vars", {}).get("score", 0)) for f in trace]
     if not scores or max(scores) <= 0:
         return {"suspected": False}
-    # idle 下能拿分 → 高度可疑
     n = len(scores)
-    first, last = scores[0], scores[-1]
-    linear = all(abs(scores[i] - (first + (last - first) * i / max(1, n - 1))) < 0.5
-                 for i in range(n))
-    if linear and last > 1.0:
+    secs = max(0.1, n * 0.033)
+
+    # A) idle 每秒得分
+    if scores[-1] / secs > 0.5:
         return {"suspected": True,
-                "reason": "分数随时间线性增长且与输入无关（疑似 score=score+dt 刷分）",
+                "reason": f"什么都不按也能拿 {scores[-1]:.1f} 分（{scores[-1]/secs:.1f}分/秒）",
                 "fix": "让得分依赖玩家动作，如 overlap 检测后才加分"}
+
+    # B) 跨输入分数雷同：比较所有探针的最终分，若几乎一样 → 与输入无关
+    if all_runs:
+        finals = []
+        for name, r in all_runs.items():
+            if not r.get("ok"):
+                continue
+            tr = r.get("trace", [])
+            if tr:
+                finals.append(float(tr[-1].get("vars", {}).get("score", 0)))
+        if len(finals) >= 3:
+            spread = max(finals) - min(finals)
+            mean = sum(finals) / len(finals)
+            if mean > 1.0 and spread < max(1.0, mean * 0.15):
+                return {"suspected": True,
+                        "reason": f"所有输入下得分几乎一样（{min(finals):.1f}~{max(finals):.1f}），"
+                                  "疑似定时/无条件加分",
+                        "fix": "让得分依赖玩家具体动作，不同策略应有不同结果"}
     return {"suspected": False}
 
 
@@ -122,6 +140,28 @@ def _bot_score(source: str, action: str, frames: int) -> float:
         return 0.0
     tr = r.get("trace", [])
     return float(tr[-1].get("vars", {}).get("score", 0)) if tr else 0.0
+
+
+def long_run_check(source: str, frames: int = 350) -> dict[str, Any]:
+    """长周期体检：抓"短评估看不见、长跑才暴露"的死代码/崩溃。
+
+    端到端验收发现：LLM 写的 10 秒计时器在 90 帧(3秒)窗口内不触发，
+    但 350 帧时 add_entity 在 _update 里触发 '__kw' 运行时错误——假游戏骗过了短评估。
+    """
+    results = {}
+    for held in ("", "d"):
+        r = _run(source, frames, held)
+        tr = r.get("trace", [])
+        results[held or "idle"] = {
+            "ok": r.get("ok", False),
+            "error": str(r.get("error", ""))[:200],
+            "frames_run": len(tr),
+            "final_score": float(tr[-1]["vars"].get("score", 0)) if tr else 0.0,
+        }
+    failures = {k: v for k, v in results.items() if not v["ok"]}
+    return {"ok": not failures, "results": results, "failures": failures,
+            "hint": ("长跑崩溃：短评估帧数内没触发的代码分支出错了（常见：_update 里 add_entity / "
+                     "未定义变量 / 关键字参数）" if failures else "长跑稳定")}
 
 
 def adversarial_regret(source: str, frames: int = 120) -> dict[str, Any]:
@@ -226,7 +266,7 @@ def learning_curve(source: str, episodes: int = 10, frames: int = 120,
 
 
 def evaluate(source: str | None = None, path: str | Path | None = None,
-             frames: int = 180) -> dict[str, Any]:
+             frames: int = 350, probes: int | None = None) -> dict[str, Any]:
     """给游戏打可玩性分（0-100）+ 各维度诊断。"""
     if source is None and path:
         source = Path(path).read_text(encoding="utf-8")
@@ -234,12 +274,16 @@ def evaluate(source: str | None = None, path: str | Path | None = None,
         return {"ok": False, "error": "需要 source 或 path"}
 
     runs: dict[str, dict] = {}
-    for name, held in PROBES.items():
+    items = list(PROBES.items())
+    if probes:
+        # 保证 idle 在（反刷分守卫需要），其余取前 N-1 个
+        items = items[:1] + items[1:probes]
+    for name, held in items:
         runs[name] = _run(source, frames, held)
 
     failures = {n: r.get("error", "VM error") for n, r in runs.items() if not r.get("ok")}
     ok_runs = {n: r for n, r in runs.items() if r.get("ok")}
-    cheat = _anti_cheat(source, ok_runs.get("idle", {}))
+    cheat = _anti_cheat(source, ok_runs.get("idle", {}), ok_runs)
     if not ok_runs:
         return {"ok": False, "error": "所有输入序列都跑失败了", "failures": failures}
 

@@ -112,7 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
-    "ai_fitness": ["playability_check", "learning_curve", "adversarial_check",
+    "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
@@ -254,6 +254,17 @@ TOOLS = [
             },
             "required": ["preset"],
         },
+    },
+    {
+        "name": "long_run_check",
+        "description": ("长周期体检：抓'短评估看不见、长跑才暴露'的死代码/崩溃。"
+                        "端到端验收发现：LLM 写的10秒计时器在90帧(3秒)内不触发，"
+                        "350帧时触发 _update 里 add_entity 的 '__kw' 运行时错误。"
+                        "AI 写完游戏必须做这个检查，否则 fitness 是假象。"),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string"}, "path": {"type": "string"},
+            "frames": {"type": "integer", "description": "长跑帧数，默认350(约11秒)"},
+        }},
     },
     {
         "name": "adversarial_check",
@@ -2519,6 +2530,14 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out.write_text(generate_cube(preset, size))
         return {"ok": True, "path": str(out.relative_to(ROOT)),
                 "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "long_run_check":
+        from playability import long_run_check as _lrc
+        src = args.get("source")
+        if not src and args.get("path"):
+            pp = ROOT / args["path"]
+            src = pp.read_text(encoding="utf-8") if pp.exists() else Path(args["path"]).read_text(encoding="utf-8")
+        return _lrc(source=src, frames=int(args.get("frames", 350)))
 
     if name == "adversarial_check":
         from playability import adversarial_regret as _adv

@@ -9,6 +9,14 @@
       "preset"
     ]
   },
+  "long_run_check": {
+    "params": [
+      "frames",
+      "path",
+      "source"
+    ],
+    "required": []
+  },
   "adversarial_check": {
     "params": [
       "frames",

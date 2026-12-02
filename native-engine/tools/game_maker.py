@@ -83,9 +83,10 @@ def validate(source: str) -> dict[str, Any]:
 def fitness_of(src: str) -> dict[str, Any]:
     """客观可玩性评分——AI 写完游戏必须看到这个，不再靠自己看图自评。"""
     try:
-        from playability import evaluate as ev, learning_curve as lc
+        from playability import evaluate as ev, learning_curve as lc, long_run_check as lrc
         check = ev(source=src, frames=120)
         curve = lc(source=src, episodes=8, frames=60)
+        longrun = lrc(source=src, frames=350)
         return {
             "fitness": check.get("fitness"),
             "dimensions": check.get("dimensions", {}),
@@ -94,6 +95,8 @@ def fitness_of(src: str) -> dict[str, Any]:
             "learning_gain": curve.get("gain"),
             "learning_slope": curve.get("slope"),
             "mastery_space": curve.get("mastery_space"),
+            "long_run_ok": longrun.get("ok"),
+            "long_run_hint": longrun.get("hint"),
         }
     except Exception as e:  # noqa: BLE001
         return {"fitness": None, "error": f"{type(e).__name__}: {e}"}
