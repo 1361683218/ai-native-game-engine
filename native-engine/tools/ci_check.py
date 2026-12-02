@@ -60,6 +60,10 @@ def main() -> int:
     for name in ASSET_FREE_TESTS:
         rc, out = run([sys.executable, str(ROOT / "tests" / f"{name}.py")])
         if rc != 0:
+            # 打印完整输出：CI runner 上没有本地环境，需要看到具体 traceback 才能定位
+            print(f"\n--- FAILED: {name} (exit {rc}) ---")
+            print(out[-2500:])
+            print(f"--- END {name} ---\n", flush=True)
             failed_files.append(f"{name}: {out.strip().splitlines()[-1][:100]}")
     checks.append({"name": f"Python 无资产测试（{len(ASSET_FREE_TESTS)} 文件）",
                    "ok": not failed_files, "detail": "; ".join(failed_files) if failed_files else "全部通过"})

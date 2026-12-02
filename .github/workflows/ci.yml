@@ -38,4 +38,4 @@ jobs:
 
       - name: Python tests (no-asset subset)
         working-directory: native-engine
-        run: python3 tools/ci_check.py --skip-build
+        run: python3 tools/ci_check.py --skip-build 2>&1 | tee ci_python_tests.log
