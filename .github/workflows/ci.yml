@@ -19,6 +19,10 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # macOS runner 的 python3 不带 Pillow；考试评分器的像素指纹依赖它
+      - name: Install Python deps
+        run: python3 -m pip install --user pillow
+
       - name: Cache cargo
         uses: actions/cache@v4
         with:
