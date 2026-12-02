@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>游戏运行中 · Game Runtime</title>
+<style>
+  :root{--bg:#f6f7fb;--panel:#fff;--ink:#111827;--muted:#6b7280;--line:#e8e9f0;
+        --brand:#6d5efc;--brand-soft:#efedff;--ok:#10b981;--danger:#dc2626}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{height:56px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 22px}
+  header h1{font-size:16px;margin:0}
+  .badge{font-size:11px;background:var(--brand-soft);color:var(--brand);padding:3px 9px;border-radius:999px;font-weight:600}
+  .live{margin-left:auto;display:flex;gap:14px;align-items:center;font-size:12px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:#9ca3af;display:inline-block;margin-right:5px}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(16,185,129,.18)}
+  .wrap{display:grid;grid-template-columns:1fr 400px;gap:18px;max-width:1440px;margin:0 auto;padding:20px 22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card h2{font-size:14px;margin:0 0 10px}
+  .sub{font-size:11px;color:var(--muted);margin-bottom:12px}
+  #game{width:100%;aspect-ratio:16/9;background:#0f172a;border-radius:10px;display:block}
+  .hud{display:flex;gap:18px;margin-top:12px;font-size:12px;color:var(--muted)}
+  .hud b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .keys{display:grid;grid-template-columns:repeat(3,46px);gap:6px;justify-content:center;margin:14px 0}
+  .key{height:42px;border:1.5px solid var(--line);border-radius:8px;background:#fff;display:grid;place-items:center;
+       font-weight:700;font-size:14px;user-select:none;transition:.08s}
+  .key.down{background:var(--brand);color:#fff;border-color:var(--brand);transform:translateY(2px)}
+  .key.blank{background:transparent;border-color:transparent}
+  button{font:inherit;cursor:pointer;border-radius:9px;padding:8px 14px;font-weight:650;border:1px solid transparent}
+  .btn-primary{background:var(--brand);color:#fff}
+  .btn-ghost{background:#fff;border-color:var(--line);color:var(--muted)}
+  textarea{width:100%;min-height:300px;border:1px solid var(--line);border-radius:9px;padding:10px;
+           font:11.5px/1.5 ui-monospace,Menlo,monospace;resize:vertical;background:#fcfdff;color:var(--ink)}
+  .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .status{font-size:11px;color:var(--muted);min-height:16px;margin-top:8px}
+  .status.ok{color:var(--ok)}.status.err{color:var(--danger)}
+  .hint{font-size:11px;color:var(--muted);line-height:1.7}
+  code{background:#eef2f7;border-radius:4px;padding:1px 5px;font-size:11px}
+  pre.err{font:10px/1.5 Menlo,monospace;color:var(--danger);background:#fef2f2;padding:8px;border-radius:7px;display:none;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 游戏运行中</h1>
+  <span class="badge">Native Engine v0.0.1</span>
+  <div class="live">
+    <span><i class="dot" id="liveDot"></i><span id="liveText">未启动</span></span>
+    <span>帧 <b id="frameNo">0</b></span>
+    <span>FPS <b id="fpsVal">0</b></span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <h2>画面</h2>
+    <div class="sub">真实引擎渲染 · WASD 控制蓝色方块移动</div>
+    <img id="game" src="" alt="游戏画面">
+    <div class="hud">
+      <span>玩家坐标 <b id="coords">0, 0, 0</b></span>
+      <span>按住 <b id="heldKeys">—</b></span>
+    </div>
+    <div class="keys">
+      <div class="key blank"></div><div class="key" data-k="w">W</div><div class="key blank"></div>
+      <div class="key" data-k="a">A</div><div class="key" data-k="s">S</div><div class="key" data-k="d">D</div>
+    </div>
+    <div class="hint">点一下画面区域获得键盘焦点，然后按 <code>W A S D</code> 移动。也可以直接点上面的按钮。</div>
+  </div>
+
+  <div class="card">
+    <h2>游戏代码（AGX）</h2>
+    <div class="sub">人改代码 → AI 能读到；AI 改 → 人能看到。同一份源码</div>
+    <textarea id="code" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="btn-primary" id="btnRun">▶ 运行游戏</button>
+      <button class="btn-ghost" id="btnStop">停止</button>
+      <button class="btn-ghost" id="btnDefault">恢复示例</button>
+    </div>
+    <div class="status" id="status"></div>
+    <pre class="err" id="errBox"></pre>
+    <div class="hint" style="margin-top:12px">
+      <code>func _update(dt)</code> 每帧执行；<code>input_w</code> 按住=1。
+      改完点「运行游戏」立即生效。这是 AGX 封闭语法——写错当场报错并给建议。
+    </div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let running=false, lastFrame=0;
+
+function status(msg,kind=""){const s=$("status");s.textContent=msg;s.className="status "+kind;}
+function setKeys(held){
+  document.querySelectorAll(".key[data-k]").forEach(el=>el.classList.toggle("down",held.includes(el.dataset.k)));
+  $("heldKeys").textContent=held.length?held.join(" "):"—";
+}
+async function api(p,opt){return (await fetch(p,opt)).json();}
+async function poll(){
+  try{
+    const st=await api("/api/state");
+    $("code").value=st.source||"";
+    running=st.running;
+    $("liveDot").classList.toggle("on",running);
+    $("liveText").textContent=running?"运行中":"未启动";
+    setKeys(st.held||[]);
+    const f=await api("/api/frame");
+    if(f.ok){
+      if(f.frame!==lastFrame){
+        lastFrame=f.frame;
+        $("game").src=f.png+"?t="+Date.now();
+        $("frameNo").textContent=f.frame;
+        $("fpsVal").textContent=f.fps||"—";
+        const p=f.player||[0,0,0];
+        $("coords").textContent=p.map(x=>Number(x).toFixed(1)).join(", ");
+      }
+      if(f.error){$("errBox").style.display="block";$("errBox").textContent=f.error;}
+      else $("errBox").style.display="none";
+    }
+  }catch(e){/* 服务未起 */}
+}
+setInterval(poll,300);
+
+$("btnRun").onclick=async()=>{
+  status("启动中…");
+  const r=await api("/api/start",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({source:$("code").value})});
+  if(r.ok){status("✓ 运行中，按 WASD 移动","ok");lastFrame=0;}
+  else{status("启动失败","err");$("errBox").style.display="block";$("errBox").textContent=r.error||"";}
+};
+$("btnStop").onclick=async()=>{await api("/api/stop",{method:"POST"});status("已停止");};
+$("btnDefault").onclick=async()=>{
+  const st=await api("/api/state");
+  // 从服务端拿默认源码：先清空让它用 DEFAULT_GAME
+  const r=await api("/api/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:""})});
+  if(r.ok){status("示例已载入","ok");poll();}
+};
+
+// 按键：按住持续，松开释放
+const held=new Set();
+function sendKey(k,down){
+  if(down)held.add(k);else held.delete(k);
+  setKeys([...held]);
+  api("/api/key",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({key:k,down})});
+}
+const MAP={KeyW:"w",KeyA:"a",KeyS:"s",KeyD:"d",ArrowUp:"w",ArrowLeft:"a",ArrowDown:"s",ArrowRight:"d"};
+document.addEventListener("keydown",e=>{
+  const k=MAP[e.code];if(!k)return;
+  if(document.activeElement===$("code"))return;  // 编辑代码时不劫持
+  e.preventDefault();if(!held.has(k))sendKey(k,true);
+});
+document.addEventListener("keyup",e=>{
+  const k=MAP[e.code];if(!k)return;
+  e.preventDefault();sendKey(k,false);
+});
+document.querySelectorAll(".key[data-k]").forEach(el=>{
+  const k=el.dataset.k;
+  el.addEventListener("mousedown",e=>{e.preventDefault();sendKey(k,true);});
+  el.addEventListener("mouseup",()=>sendKey(k,false));
+  el.addEventListener("mouseleave",()=>{if(held.has(k))sendKey(k,false);});
+});
+poll();
+</script>
+</body>
+</html>

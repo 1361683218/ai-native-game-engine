@@ -118,6 +118,18 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## 游戏运行时 daemon（v7.3）
+
+"做游戏"和"出片"的分界线：浏览器 WASD 让实体真的动。
+`native-engine --daemon scene.agx`：GPU/Renderer 初始化一次，stdin 每帧 JSON
+（`held` 按键 + `dt`）→ `Runtime::step(_update)` → `apply_runtime` 同步 scene → `render_to_png`。
+`tools/game_runtime.py` 管这个子进程，HTTP 暴露 /api/key /api/frame；
+`game_runtime.html` 收键盘事件 + 拉 PNG 流（13 FPS，640×360 预览）。
+
+关键坑：daemon 里 VM step 的条件写错（`if let (Some(body),Some(err))` 永远 false）导致
+实体不动——`tests/test_game_runtime.py` 钉住"位置逐帧变化"，不再只测"能出图"。
+AGX 运行时实体引用直接按 id（`player.position.z`），`var` 只支持 `add_model`。
+
 ## Game Studio 引导式创作（v7.1）
 
 用户的产品定义：这不是"给 AI 的渲染工具"，是**AI 原生游戏引擎**——人打开 app，
