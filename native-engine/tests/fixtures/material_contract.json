@@ -1,0 +1,131 @@
+{
+  "name": "material-contract-fixture",
+  "description": "v5.9 材质视觉契约体检场景：四种材质预设各一立方体",
+  "mood": "studio",
+  "camera": {
+    "distance": 16.0,
+    "fov": 60.0,
+    "height": 11.0,
+    "target_y": 1.5
+  },
+  "light": {
+    "color": [
+      1.0,
+      0.98,
+      0.95
+    ],
+    "direction": [
+      0.4,
+      -1.0,
+      0.3
+    ],
+    "intensity": 1.2
+  },
+  "fog": {
+    "color": [
+      0.68,
+      0.77,
+      0.84
+    ],
+    "density": 0.015
+  },
+  "sky": {
+    "procedural": false,
+    "time_of_day": 12.0
+  },
+  "subject_height": 3.0,
+  "entities": [
+    {
+      "id": "m_marble",
+      "shape": "cube",
+      "position": [
+        -6.0,
+        1.5,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "material": "marble",
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0
+    },
+    {
+      "id": "m_brick",
+      "shape": "cube",
+      "position": [
+        -2.0,
+        1.5,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "material": "brick",
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0
+    },
+    {
+      "id": "m_wood",
+      "shape": "cube",
+      "position": [
+        2.0,
+        1.5,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "material": "wood",
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0
+    },
+    {
+      "id": "m_terrazzo",
+      "shape": "cube",
+      "position": [
+        6.0,
+        1.5,
+        0.0
+      ],
+      "scale": [
+        3.0,
+        3.0,
+        3.0
+      ],
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "material": "terrazzo",
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "emissive": 0.0
+    }
+  ]
+}

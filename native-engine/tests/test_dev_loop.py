@@ -54,3 +54,42 @@ class TestDevLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDevLoopMaterialContract(unittest.TestCase):
+    """v5.9：材质相关改动必须在默认档触发语义体检。"""
+
+    def test_shader_change_triggers_material_contract(self):
+        c = dl.classify(["crates/engine-renderer/src/shaders/lighting.wgsl"])
+        self.assertTrue(c["material_related"])
+        names = [p["name"] for p in dl.build_plan(c, full=False)]
+        self.assertIn("material contract", names)
+
+    def test_material_tool_change_triggers_contract(self):
+        c = dl.classify(["tools/visual_contract.py"])
+        self.assertTrue(c["material_related"])
+        names = [p["name"] for p in dl.build_plan(c, full=False)]
+        self.assertIn("material contract", names)
+
+    def test_unrelated_doc_change_does_not_trigger(self):
+        c = dl.classify(["docs/architecture.md"])
+        self.assertFalse(c["material_related"])
+        names = [p["name"] for p in dl.build_plan(c, full=False)]
+        self.assertNotIn("material contract", names)
+
+    def test_full_no_duplicate_contract(self):
+        c = dl.classify(["crates/engine-renderer/src/shaders/lighting.wgsl"])
+        names = [p["name"] for p in dl.build_plan(c, full=True)]
+        self.assertEqual(names.count("material contract"), 1)
+
+
+class TestDevLoopFeedbackFixes(unittest.TestCase):
+    """AI 反馈的两个边界问题。"""
+
+    def test_arbitrary_material_path_does_not_trigger(self):
+        c = dl.classify(["docs/material.md"])
+        self.assertFalse(c["material_related"], "宽泛路径匹配会误触发体检")
+
+    def test_fixture_change_triggers(self):
+        c = dl.classify(["tests/fixtures/material_contract.json"])
+        self.assertTrue(c["material_related"])

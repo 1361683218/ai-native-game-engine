@@ -193,7 +193,15 @@ func _update(dt):
 python3 tools/dev_loop.py           # 自动定位改动 → 只跑相关 check/test；不构建不渲染
 python3 tools/dev_loop.py --dry-run # 先看会跑什么，不执行
 python3 tools/dev_loop.py --full    # 加轻量门禁；渲染相关改动才重编+跑渲染基线
+python3 tools/check_material_contract.py  # 单独跑材质体检（0.5s），退出码可接 CI
 ```
+
+**v5.9 材质体检已接入 dev_loop**：改了 shader / 材质相关 crate / 视觉工具时，
+默认档就自动跑 `material contract`（0.5s 单一小场景，不是全量渲染基线）。
+脚本自带源码新鲜度检查——源码比 release 二进制新时输出 `[SKIP]`（退出码 0）
+并提示重编，避免在旧二进制上误判。`--full` 的重编之后会再跑一次体检 + 渲染哈希基线。
+触发条件精确匹配材质资产路径（不用 `"material" in path` 宽泛匹配，避免 `docs/material.md`
+误触发）；JSON 输出路径允许在仓库外（`/tmp`），不会因 `relative_to` 抛异常。
 
 它从 `git diff` 映射改动到 crate/工具/文档，精准选检查项；改了验收体系本身
 （评分器/基线/门禁测试）会醒目警告；输出 JSON 带 `next[]` 告诉 AI 下一步。

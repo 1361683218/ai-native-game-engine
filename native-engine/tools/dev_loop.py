@@ -111,6 +111,14 @@ def classify(files: list[str]) -> dict:
             if line.startswith("tests/test_") and line.endswith(".py"):
                 related_tests.add(Path(line).stem)
 
+    # v5.9: 材质/视觉相关改动 → 默认档也跑材质契约体检（0.4s，脚本自带新鲜度 SKIP）
+    material_tools = {"visual_contract", "visual_probe", "check_material_contract"}
+    # 具体材质资产路径，不用宽泛的 "material" in f（否则 docs/material.md 会误触发）
+    material_files = {"tests/fixtures/material_contract.json"}
+    material_related = (shaders
+                        or bool(set(crates) & {"engine-renderer", "engine-scene"})
+                        or bool(set(tools) & material_tools)
+                        or any(f in material_files for f in files))
     return {
         "files": files,
         "crates": sorted(crates),
@@ -120,6 +128,7 @@ def classify(files: list[str]) -> dict:
         "shaders": shaders,
         "docs": docs,
         "agx_lang": agx_lang,
+        "material_related": material_related,
         "guardrails": guardrails,
     }
 
@@ -149,6 +158,11 @@ def build_plan(c: dict, full: bool) -> list[dict]:
         plan.append({"name": "docs check", "cmd": ["python3", "tools/check_docs.py"],
                      "timeout": 120})
 
+    # v5.9 材质相关改动：默认档也跑语义体检（0.4s，自带新鲜度 SKIP，不拖机器）
+    if c["material_related"]:
+        plan.append({"name": "material contract", "cmd":
+                     ["python3", "tools/check_material_contract.py"], "timeout": 180})
+
     # --full：加轻量门禁
     if full:
         plan.append({"name": "light gates", "cmd":
@@ -162,6 +176,11 @@ def build_plan(c: dict, full: bool) -> list[dict]:
             plan.append({"name": "build release", "cmd":
                          ["cargo", "build", "--release", "--bin", "native-engine"],
                          "timeout": 600})
+            # v5.9: 材质/渲染改动先跑语义体检（默认档已加则跳过，避免重复）
+            if not c["material_related"]:
+                plan.append({"name": "material contract", "cmd":
+                             ["python3", "tools/check_material_contract.py"],
+                             "timeout": 180})
             plan.append({"name": "render baseline", "cmd":
                          ["python3", "tools/verify_all.py", "--only", "render"],
                          "timeout": 600})
@@ -180,6 +199,9 @@ def next_steps(c: dict, full: bool) -> list[str]:
                      "（会重编 release + 渲染基线）")
     if c["shaders"]:
         steps.append("shader 改了：必须看渲染图确认，不只是哈希对比")
+    if c["material_related"]:
+        steps.append("材质/视觉相关改动：material contract 已跑语义体检；"
+                     "若显示 SKIP 说明源码比二进制新，先 cargo build --release 再重跑")
     if c["agx_lang"] and not full:
         steps.append("AGX 语言改了：跑 python3 tools/dev_loop.py --full 验考试无回归")
     if c["guardrails"]:
@@ -240,7 +262,11 @@ def main() -> int:
     jp = Path(args.json)
     jp.parent.mkdir(parents=True, exist_ok=True)
     jp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"  JSON: {jp.relative_to(ROOT)}")
+    try:
+        shown = jp.relative_to(ROOT)
+    except ValueError:
+        shown = jp
+    print(f"  JSON: {shown}")
     return 0 if report["ok"] else 1
 
 
