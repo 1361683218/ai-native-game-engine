@@ -112,6 +112,7 @@ TOOL_GROUPS = {
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
+    "audio": ["audio_library", "audio_mix"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
     "asset": ["asset_info", "inspect_model", "match_model", "frame_subject"],
@@ -251,6 +252,23 @@ TOOLS = [
             },
             "required": ["preset"],
         },
+    },
+    {
+        "name": "audio_library",
+        "description": ("列出可用音效（游戏事件音：coin/jump/hit/laser/explosion/level_up/select/powerup）。"
+                        "AI 写游戏时先查这个，再用 AGX 的 audio_play(\"coin\") 触发；"
+                        "运行时由 engine-audio 混音播放。"),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "audio_mix",
+        "description": ("把一组音效事件混成 WAV（空间距离衰减+限幅），AI 自检听效果用。"
+                        "events: [{sound:'coin', distance:0, volume:1}, ...]"),
+        "parameters": {"type": "object", "properties": {
+            "events": {"type": "array", "items": {"type": "object"}, "description": "音效事件列表"},
+            "duration": {"type": "number", "description": "输出时长秒，默认 2"},
+            "out": {"type": "string", "description": "输出 wav 路径，默认 projects/.audio/mix.wav"},
+        }},
     },
     {
         "name": "gpu_capabilities",
@@ -2437,6 +2455,49 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out.write_text(generate_cube(preset, size))
         return {"ok": True, "path": str(out.relative_to(ROOT)),
                 "hint": "用 patch_scene 设置 post.lut_file 为该路径，post.lut_intensity 控制混合强度（0~1）"}
+
+    if name == "audio_library":
+        sfx = ROOT / "assets" / "sfx"
+        names = sorted(p.stem for p in sfx.glob("*.wav")) if sfx.exists() else []
+        return {"ok": True, "sfx_dir": str(sfx), "sounds": names,
+                "short_names": [n[3:] if n.startswith("gm_") else n for n in names],
+                "usage": "AGX 里写 audio_play(\"coin\") 或 audio_play(\"gm_coin\")",
+                "count": len(names)}
+
+    if name == "audio_mix":
+        # Python stdlib wave 混音（与 Rust engine-audio 同算法），AI 自检用
+        import wave
+        import struct
+        import math
+        sfx = ROOT / "assets" / "sfx"
+        duration = float(args.get("duration", 2.0))
+        out = ROOT / args.get("out", "projects/.audio/mix.wav")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        events = args.get("events") or []
+        rate = 44100
+        n = int(rate * duration)
+        buf = [0.0] * n
+        for ev in events:
+            snd = str(ev.get("sound", ""))
+            fp = sfx / (snd if snd.startswith("gm_") else "gm_" + snd + ".wav")
+            if not fp.exists():
+                fp = sfx / (snd + ".wav")
+            if not fp.exists():
+                continue
+            with wave.open(str(fp), "rb") as w:
+                raw = w.readframes(w.getnframes())
+            vals = struct.unpack("<" + "h" * (len(raw) // 2), raw)
+            vol = float(ev.get("volume", 1.0))
+            dist = float(ev.get("distance", 0.0))
+            gain = vol * max(0.0, 1.0 - min(dist / 20.0, 1.0))
+            for i, v in enumerate(vals[:n]):
+                buf[i] += (v / 32768.0) * gain
+        pcm = [int(max(-1.0, min(1.0, math.tanh(x))) * 32767) for x in buf]
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+            w.writeframes(struct.pack("<" + "h" * len(pcm), *pcm))
+        return {"ok": True, "wav": str(out), "duration": duration,
+                "events": len(events), "next": f"用播放器打开 {out} 听效果"}
 
     if name == "gpu_capabilities":
         global _gpu_caps_cache

@@ -1,0 +1,16 @@
+[package]
+name = "engine-rhi"
+version = "0.0.1"
+edition = "2021"
+description = "RHI 多平台抽象：统一后端选择、adapter 创建与着色器目标，零回归封装 wgpu"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+wgpu = "30"
+engine-capabilities = { path = "../engine-capabilities" }
+serde_json = "1"
+
+[dev-dependencies]
+pollster = "0.4"

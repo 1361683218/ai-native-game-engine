@@ -26,6 +26,18 @@ AI 用未定义变量会卡 frame 0。失败自动回滚到上一个能跑的版
 
 ---
 
+## 三大子系统（v7.6）：RHI / 音频 / 网络
+
+| crate | 能力 | AGX 层 |
+|---|---|---|
+| `engine-rhi` | 后端选择（Vulkan/Metal/DX12/GL/WebGPU）、能力探测、shader 目标 | `AGX_BACKEND=metal` 环境变量 |
+| `engine-audio` | WAV 解码、空间衰减、PCM 混音、限幅导出 | `audio_play("coin")` / `audio_stop` |
+| `engine-net` | UDP 房间、位置广播、超时剔除、乱序防护 | `net_send(seq)` / `net_peer("bob")` / `net_alive` |
+
+音效库在 `assets/sfx/`（8 个程序化合成 WAV，无版权风险），AI 用 `audio_library` 查、
+`audio_mix` 导出混音自检。三块都零外部运行时依赖（无 tokio/rodio），
+保持离屏可导出、AI 可自检的架构。默认行为零回归。
+
 ## 物理（v7.5）：AGX 内置纯函数
 
 AI 写玩法直接用，不用手搓包围盒：

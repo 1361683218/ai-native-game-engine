@@ -1,0 +1,8 @@
+[package]
+name = "engine-audio"
+version = "0.0.1"
+edition = "2021"
+description = "音频子系统：WAV 解码 + 空间衰减 + PCM 混音，零外部依赖"
+
+[lib]
+path = "src/lib.rs"

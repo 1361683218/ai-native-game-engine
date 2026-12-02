@@ -63,7 +63,10 @@ fn main() -> ExitCode {
                             "line": e.line, "error": e.msg, "next": e.next}));
                         return ExitCode::FAILURE;
                     }
-                    trace.push(serde_json::json!({"frame": rt.frame, "time": rt.time, "vars": rt.vars}));
+                    // 与 run_frames 同结构：events/prints/errors 也要导出（音频/信号靠 events 回传）
+                    trace.push(serde_json::json!({"frame": rt.frame, "time": rt.time,
+                        "vars": rt.vars, "stream": rt.ledger.snapshot(),
+                        "prints": rt.prints, "events": rt.events, "errors": rt.errors}));
                 }
             }
             Ok(serde_json::json!({"ok": true, "scene": rt.scene, "trace": trace, "frames": rt.frame}))

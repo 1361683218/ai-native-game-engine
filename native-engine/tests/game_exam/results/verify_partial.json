@@ -1,8 +1,8 @@
 {
-  "timestamp": "2026-12-02T21:44:59+08:00",
+  "timestamp": "2026-12-02T22:48:15+08:00",
   "all_ok": true,
-  "passed_gates": 2,
-  "total_gates": 2,
+  "passed_gates": 3,
+  "total_gates": 3,
   "gates": [
     {
       "name": "正式考试（20 题）",
@@ -1419,7 +1419,7 @@
       ],
       "score": "235/235",
       "key": "exam",
-      "seconds": 2.55
+      "seconds": 2.9
     },
     {
       "name": "裸考生答案（20 份）",
@@ -1427,7 +1427,15 @@
       "detail": "20/20 全 PASS（只凭文档写出）",
       "raw": "",
       "key": "bare",
-      "seconds": 1.72
+      "seconds": 1.59
+    },
+    {
+      "name": "渲染基线",
+      "ok": true,
+      "detail": "全部渲染结果与基线一致",
+      "raw": "977c3fa3aca6bf... luma=141.81\ncontact_shadow_demo  sha256=c774f923bb1a17c7... luma=69.66\nlut_cinematic        sha256=c8d55300a98e3b68... luma=67.92\nhzb_debug            sha256=1d97075609e85ddf... luma=92.05\ncull_stress          sha256=dac81b64bb7ac248... luma=153.95\ncsm-near-showcase    sha256=266421dab8a46432... luma=144.8\nao-disabled-demo     sha256=d9bc6fd56b703799... luma=152.65\n\n✓ 全部渲染结果与基线一致",
+      "key": "render",
+      "seconds": 3.65
     }
   ]
 }

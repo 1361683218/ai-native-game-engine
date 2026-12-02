@@ -51,7 +51,14 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
         Scene::load(Path::new(scene_path)).unwrap_or_else(|e| panic!("{}", e))
     };
     println!("场景: {} ({} 个实体)", scene.name, scene.entities.len());
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    // v7.6 RHI：AGX_BACKEND=vulkan|metal|dx12|gl 限定后端；默认 all 零回归
+    let (backend, warn) = engine_rhi::Backend::from_env();
+    if let Some(w) = warn { eprintln!("RHI_WARN:{}", w); }
+    println!("RHI_BACKEND_JSON:{{\"requested\":\"{}\",\"shaders\":[\"wgsl\",\"spirv\",\"msl\",\"dxil\"]}}", backend.as_str());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: backend.wgpu_backends(),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,

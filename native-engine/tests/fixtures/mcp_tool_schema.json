@@ -9,6 +9,18 @@
       "preset"
     ]
   },
+  "audio_library": {
+    "params": [],
+    "required": []
+  },
+  "audio_mix": {
+    "params": [
+      "duration",
+      "events",
+      "out"
+    ],
+    "required": []
+  },
   "gpu_capabilities": {
     "params": [],
     "required": []

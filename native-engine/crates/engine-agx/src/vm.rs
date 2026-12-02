@@ -387,6 +387,28 @@ impl Runtime {
                         if let Some(n) = vals.first().and_then(|v| v.as_f64()) { self.ledger.capacity = n; }
                     }
                     "stream_clear" => { self.ledger.tiles.clear(); self.ledger.used = 0.0; }
+                    // v7.6 音频：audio_play("coin") → events，由运行时 engine-audio 消费
+                    "audio_play" | "audio_stop" => {
+                        let sound = vals.first().and_then(|v| v.as_str()).ok_or_else(|| {
+                            let c = if name == "audio_play" { "play" } else { "stop" };
+                            verr(s.line, format!("audio_{} 需要音效名字符串", c),
+                                 format!("audio_{}(\"coin\")", c))
+                        })?.to_string();
+                        self.events.push(json!({
+                            "event": name, "sound": sound,
+                            "volume": vals.get(1).and_then(|v| v.as_f64()).unwrap_or(1.0),
+                            "distance": vals.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                            "frame": self.frame, "time": self.time
+                        }));
+                    }
+                    // v7.6 网络：net_send(seq) → events，运行时 engine-net 广播位置
+                    "net_send" => {
+                        let seq = vals.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                        self.events.push(json!({
+                            "event": "net_send", "seq": seq,
+                            "frame": self.frame, "time": self.time
+                        }));
+                    }
                     // v0.9 emit：事件进 trace.events，同时设 sig_<name> 变量供脚本读取
                     "emit" => {
                         let ev = vals.first().and_then(|v| v.as_str()).ok_or_else(||
@@ -1254,6 +1276,24 @@ fn eval_call(
             let dt = vars.get("dt").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let fire = (now / sec).floor() > ((now - dt) / sec).floor();
             return Ok(json!(fire));
+        }
+        // v7.6 网络查询：运行时把远端 peer 位置注入 vars（__net_peer_<id>_x 等）
+        "net_peer" => {
+            if vals.len() != 1 {
+                return Err(verr(line, "net_peer 需要 peer id".into(), "net_peer(\"bob\")".into()));
+            }
+            let id = vals[0].as_str().ok_or_else(||
+                verr(line, "net_peer 的 id 要是字符串".into(), "net_peer(\"bob\")".into()))?;
+            let get = |axis: &str| vars.get(&format!("__net_peer_{}_{}", id, axis))
+                .and_then(|v| v.as_f64()).unwrap_or(0.0);
+            return Ok(json!([get("x"), get("y"), get("z")]));
+        }
+        "net_alive" => {
+            if vals.len() != 1 {
+                return Err(verr(line, "net_alive 需要 peer id".into(), "net_alive(\"bob\")".into()));
+            }
+            let id = vals[0].as_str().unwrap_or("");
+            return Ok(json!(vars.contains_key(&format!("__net_peer_{}_x", id))));
         }
         // v7.5 重力辅助（纯函数）：AI 维护 persist vy，用这两个函数做积分+落地
         "fall_y" => {

@@ -24,6 +24,9 @@ engine-renderer = { path = "crates/engine-renderer" }
 engine-window = { path = "crates/engine-window" }
 engine-capabilities = { path = "crates/engine-capabilities" }
 engine-adaptive = { path = "crates/engine-adaptive" }
+engine-audio = { path = "crates/engine-audio" }
+engine-net = { path = "crates/engine-net" }
+engine-rhi = { path = "crates/engine-rhi" }
 wgpu = "30"
 bytemuck = { version = "1", features = ["derive"] }
 serde_json = "1"

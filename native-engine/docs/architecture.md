@@ -118,6 +118,21 @@ AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
 add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
 `tests/test_animation_blend.py` 固化。
 
+## 三大子系统（v7.6）
+
+用户："RHI/音频/网络没做 做啊"。三块都做成 crate + AGX 语言层下沉（不只 Rust 库）：
+- `engine-rhi`：wgpu 是底层 RHI，这层只管"在哪跑"——`AGX_BACKEND` 限定后端，
+  instance 创建透传 backends；默认 all 零回归。复用 engine-capabilities 做能力探测。
+- `engine-audio`：纯 stdlib WAV 解码 + 空间衰减 + tanh 限幅混音，不绑定系统音频设备
+  （离屏/导出/AI 自检同逻辑）。AGX `audio_play` 进 VM events，运行时消费。
+  音效库程序化合成 8 个 WAV 在 assets/sfx/。MCP audio_library/audio_mix 给 AI 查和自检。
+- `engine-net`：std::net::UdpSocket + JSON schema，房间隔离/seq 乱序防护/超时剔除。
+  AGX `net_send` 进 events，远端位置由运行时注入 vars（`__net_peer_<id>_x`）供 `net_peer` 读。
+
+关键坑：agxc --vm 带 --input 的分支 trace 曾丢掉 events/prints，导致音频/网络事件
+"看不见"——已修成与 run_frames 同结构。
+`tests/test_subsystems.py` + 各 crate 单测固化。
+
 ## 桌面端 Rust GUI + 物理（v7.5）
 
 用户指出前端该用 Rust（web 系列成熟方案、Electron 太臃肿）——项目里其实早有

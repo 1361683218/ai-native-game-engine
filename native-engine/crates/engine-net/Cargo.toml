@@ -1,0 +1,11 @@
+[package]
+name = "engine-net"
+version = "0.0.1"
+edition = "2021"
+description = "网络子系统：UDP 状态同步（房间/peer/位置广播），零外部依赖"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
