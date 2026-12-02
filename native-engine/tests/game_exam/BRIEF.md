@@ -50,6 +50,7 @@ AGX 是本项目自研的场景+运行时语言：
 ## 核心能力（务必按真实语义写）
 - `scene "name":` 头 + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=...)`、`add_model`、`add_light`
   - **v5.5 程序化图案**：`add_entity("floor", "plane", ..., pattern="checker", pattern_scale=3)`——合法值 `none/checker/stripe/noise`，不用外部贴图；图案按世界坐标生成，`pattern_scale` 越大格子越密
+  - **v6.2 动画混合树**：`var fox = add_model("fox", "assets/models/Fox/Fox.gltf", animation="Walk", animation_blend_to="Run", animation_blend=0.5)`——两段动画按权重混合；`_update` 里逐帧改 `fox.animation_blend` 做速度驱动走跑过渡
   - **v5.6 语义材质预设**：`add_entity("hero", "cube", ..., material="marble")`——合法值 `none/marble/brick/wood/terrazzo`；一个名字出完整材质（颜色+纹理+粗糙度），不用猜参数；与 pattern 互斥、material 优先
   - **v2.3 组件**：`add_component("hero", "light", color=Vector3(1,0,0), radius=8, intensity=12)`——给实体挂光源/粒子组件，编译期写进场景，引擎加载时真展开（不是死元数据）。type 只允许 `light`/`emitter`；参数必须关键字形式；位置缺省继承宿主中心，想照亮实体表面要显式给 `position=`
   - **v2.3 后处理编排**：`post.pass_order = ["fog", "ssr"]`——合法项 `ssr/ssgi/glass/fog/motion_blur/dof`；不写=默认顺序；没列出的 pass 不跑；TAA 不在此列表（用 `post.taa_enabled`）

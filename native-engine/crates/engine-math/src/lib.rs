@@ -71,6 +71,20 @@ impl Mat4 {
         }
     }
 
+    /// 逐元素线性插值（通用工具）。t=0 返回 self，t=1 返回 rhs。
+    /// 注意：骨骼动画混合**不要用这个**——旋转矩阵线性插值会塌陷，
+    /// 应在 TRS 层用四元数 slerp（见 engine-gltf::joint_matrices_blended）。
+    pub fn lerp(self, rhs: &Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let mut out = self;
+        for c in 0..4 {
+            for r in 0..4 {
+                out.cols[c][r] = self.cols[c][r] * (1.0 - t) + rhs.cols[c][r] * t;
+            }
+        }
+        out
+    }
+
     /// 透视投影，列主序，深度 0..1（wgpu 约定）
     pub fn perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> Self {
         let f = 1.0 / (fovy * 0.5).tan();

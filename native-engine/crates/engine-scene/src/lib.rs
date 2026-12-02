@@ -36,6 +36,12 @@ pub struct Entity {
     // glTF 骨骼动画：指定动画名（如 Fox 的 "Run"）；未指定用第一个
     pub animation: Option<String>,
     pub animation_speed: f32,
+    /// v6.2 动画混合树：animation_blend_to 指定第二动画名，animation_blend 是它的权重
+    /// (0=完全用 animation，1=完全用 blend_to)。两段各自按自身时长循环。
+    /// 例：animation="Walk", animation_blend_to="Run", animation_blend=0.5 → 走跑各半。
+    /// AI 可在 _update 里逐帧改 animation_blend 实现速度驱动混合。None=单动画零开销。
+    pub animation_blend_to: Option<String>,
+    pub animation_blend: f32,
     // 玻璃材质：>0 启用屏幕空间折射（值=厚度权重），GBufferC.a 透传给 Glass pass
     pub glass: f32,
 }
@@ -439,6 +445,10 @@ impl Scene {
                     },
                     animation: e.get("animation").and_then(Value::as_str).map(str::to_string),
                     animation_speed: e.get("animation_speed").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                    animation_blend_to: e.get("animation_blend_to")
+                        .and_then(Value::as_str).map(str::to_string),
+                    animation_blend: e.get("animation_blend").and_then(Value::as_f64)
+                        .unwrap_or(0.0).clamp(0.0, 1.0) as f32,
                     glass: f32_val(e, "glass", 0.0),
                 });
             }

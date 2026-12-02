@@ -827,3 +827,23 @@ func _ready():
 - 全部按**世界坐标三平面投影**生成——地面和竖直墙面都有纹理
   （brick 的正面/侧面不会退化成纯色，这是 v5.6 实测修过的 bug）
 - 自查：`field_info("entity.material")`；四种材质必须产生四种不同画面（`tests/test_material_loop.py`）
+
+## 19. v6.2：动画混合树（2026-12-02）
+
+UE 差距分析里性价比最高的一块：两个动画按权重混合，角色移动立刻自然很多。
+
+```gdscript
+scene "fox-blend":
+    quality draft
+func _ready():
+    var fox = add_model("fox", "assets/models/Fox/Fox.gltf", animation="Walk", animation_blend_to="Run", animation_blend=0.5)
+    camera.distance = 7
+```
+
+- `animation`：主动画名；`animation_blend_to`：第二动画名；`animation_blend`：第二动画权重 0~1
+- 两段各自按自身时长循环（Walk/Run 周期不同也不会错位）
+- **逐帧混合**：在 `_update` 里写 `fox.animation_blend = speed / 10` 就能做速度驱动的走跑过渡
+- 只支持 GPU 蒙皮路径（Fox 等带 skin 的 glTF 模型）；无骨骼模型忽略这些字段
+- 实现要点：在**节点 TRS 层**混合——平移 lerp + 旋转四元数 slerp + 缩放 lerp，
+  不能直接 lerp 关节矩阵（刚体变换线性混合会让骨骼塌陷，实测狐狸会侧躺）
+- 自查：`field_info("entity.animation_blend")`；编译后场景 JSON 的实体带三个 animation 字段

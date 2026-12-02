@@ -399,6 +399,11 @@ struct AnimState {
     duration: f32,
     speed: f32,
     last_time: f32,
+    // v6.2 动画混合树：第二动画 + 权重。None=单动画零开销。
+    blend_index: Option<usize>,
+    blend_duration: f32,
+    blend_weight: f32,
+    last_blend: f32,
 }
 
 /// 解码图片为 RGBA8：自动识别 KTX2/Basis Universal（glTF KTX2 贴图走这里）。
@@ -2501,6 +2506,12 @@ impl Renderer {
                                             model: model_for_anim.clone(), sub_index, anim_index,
                                             duration: animations[anim_index].duration,
                                             speed: e.animation_speed, last_time: -1.0,
+                                            blend_index: e.animation_blend_to.as_ref()
+                                                .and_then(|n| animations.iter().position(|a| &a.name == n)),
+                                            blend_duration: e.animation_blend_to.as_ref()
+                                                .and_then(|n| animations.iter().find(|a| &a.name == n))
+                                                .map(|a| a.duration).unwrap_or(0.0),
+                                            blend_weight: e.animation_blend, last_blend: -1.0,
                                         })
                                     } else { None };
                                     (sm.vertices, sm.indices, transform,
@@ -3349,23 +3360,38 @@ impl Renderer {
         // 骨骼蒙皮：GPU 路径只上传几十个 joint 矩阵（compute 在 render 里 dispatch）；
         // CPU 路径保留作为无 GPU skin 资源的回退（逐顶点变形 + write_buffer）。
         for (mi, mesh) in self.meshes.iter_mut().enumerate() {
-            let (ai, si, spd, dur, last) = match &mesh.anim {
-                Some(a) => (a.anim_index, a.sub_index, a.speed, a.duration, a.last_time),
+            let (ai, si, spd, dur, last, blend_idx, blend_dur, last_blend) = match &mesh.anim {
+                Some(a) => (a.anim_index, a.sub_index, a.speed, a.duration, a.last_time,
+                            a.blend_index, a.blend_duration, a.last_blend),
                 None => continue,
             };
+            // v6.2：权重从 scene 每帧同步——AGX VM 可在 _update 里逐帧改 animation_blend
+            // 实现速度驱动混合；仅当 blend_index 存在时生效。
+            let w = if blend_idx.is_some() {
+                self.scene.entities.get(mesh.entity_index)
+                    .map(|e| e.animation_blend.clamp(0.0, 1.0)).unwrap_or(0.0)
+            } else { 0.0 };
             let t = if dur > 0.0 { (time * spd) % dur } else { 0.0 };
-            if (t - last).abs() <= 1e-5 { continue; }
+            // 权重变化也要触发重采样（t 没变但 w 变了）
+            if (t - last).abs() <= 1e-5 && (w - last_blend).abs() <= 1e-5 { continue; }
             if let Some(skin) = &self.gpu_skins[mi] {
                 // GPU 蒙皮：CPU 只算 joint 矩阵（几十个 mat4 = 几 KB），顶点混合交给 compute
                 let mats = {
                     let a = mesh.anim.as_ref().unwrap();
-                    a.model.submeshes.get(si)
-                        .and_then(|sub| engine_gltf::joint_matrices(&a.model, sub, ai, t).ok())
+                    a.model.submeshes.get(si).and_then(|sub| {
+                        if let Some(bi) = blend_idx {
+                            // 两段各自按自身时长循环——Walk/Run 周期不同也不会错位
+                            let tb = if blend_dur > 0.0 { (time * spd) % blend_dur } else { 0.0 };
+                            engine_gltf::joint_matrices_blended(&a.model, sub, ai, t, bi, tb, w).ok()
+                        } else {
+                            engine_gltf::joint_matrices(&a.model, sub, ai, t).ok()
+                        }
+                    })
                 };
                 if let Some(mats) = mats {
                     let flat: Vec<f32> = mats.iter().flat_map(|m| m.cols.iter().flatten().copied()).collect();
                     self.queue.write_buffer(&skin.joint_mats_buffer, 0, bytemuck::cast_slice(&flat));
-                    if let Some(a) = mesh.anim.as_mut() { a.last_time = t; }
+                    if let Some(a) = mesh.anim.as_mut() { a.last_time = t; a.last_blend = w; }
                 }
             } else {
                 // CPU 回退：逐顶点变形后写回（原有路径）
@@ -3376,7 +3402,7 @@ impl Renderer {
                 };
                 if let Some(v) = vertices {
                     self.queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(&v));
-                    if let Some(a) = mesh.anim.as_mut() { a.last_time = t; }
+                    if let Some(a) = mesh.anim.as_mut() { a.last_time = t; a.last_blend = w; }
                 }
             }
         }

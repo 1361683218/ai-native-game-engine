@@ -796,35 +796,80 @@ fn trs_mat(n: &AnimNode) -> Mat4 {
 /// anim_index: 动画序号；time: 播放时间（秒）；loop 由调用方处理。
 /// 采样动画并计算 joint 矩阵（jointWorld × inverseBind）。
 /// GPU 蒙皮路径：CPU 只算这几十个矩阵上传，顶点混合交给 compute shader。
-pub fn joint_matrices(
+fn world_of(idx: usize, nodes: &[AnimNode], cache: &mut [Option<Mat4>]) -> Mat4 {
+    if let Some(m) = cache[idx] { return m; }
+    let local = trs_mat(&nodes[idx]);
+    let world = match nodes[idx].parent {
+        Some(p) => world_of(p, nodes, cache).multiply(&local),
+        None => local,
+    };
+    cache[idx] = Some(world);
+    world
+}
+
+/// 从已求值的节点 TRS 算 joint 矩阵（jointWorld × inverseBind）。单动画/混合共用。
+fn joints_from_nodes(model: &Model, sub: &SubMesh, nodes: &[AnimNode]) -> Result<Vec<Mat4>, String> {
+    let skin = sub.skin.as_ref().ok_or("该 submesh 无 skin")?;
+    let mut cache = vec![None; nodes.len()];
+    let _ = world_of(sub.mesh_node, nodes, &mut cache);
+    let mut joint_mats = Vec::with_capacity(skin.joints.len());
+    for &j in &skin.joints {
+        let j = j.min(nodes.len().saturating_sub(1));
+        let w = world_of(j, nodes, &mut cache);
+        let ib = skin.inverse_bind.get(joint_mats.len()).copied().unwrap_or_else(Mat4::identity);
+        joint_mats.push(w.multiply(&ib));
+    }
+    Ok(joint_mats)
+}
+
+fn joint_matrices_at(
     model: &Model, sub: &SubMesh, anim_index: usize, time: f32,
 ) -> Result<Vec<Mat4>, String> {
-    let skin = sub.skin.as_ref().ok_or("该 submesh 无 skin")?;
     let anim = model.animations.get(anim_index).ok_or("动画序号越界")?;
     let mut nodes = model.nodes.clone();
     for ch in &anim.channels {
         if ch.node < nodes.len() { sample_channel(ch, time, &mut nodes[ch.node]); }
     }
-    fn world_of(idx: usize, nodes: &[AnimNode], cache: &mut [Option<Mat4>]) -> Mat4 {
-        if let Some(m) = cache[idx] { return m; }
-        let local = trs_mat(&nodes[idx]);
-        let world = match nodes[idx].parent {
-            Some(p) => world_of(p, nodes, cache).multiply(&local),
-            None => local,
-        };
-        cache[idx] = Some(world);
-        world
+    joints_from_nodes(model, sub, &nodes)
+}
+
+/// 单动画采样（对外入口）。
+pub fn joint_matrices(
+    model: &Model, sub: &SubMesh, anim_index: usize, time: f32,
+) -> Result<Vec<Mat4>, String> {
+    joint_matrices_at(model, sub, anim_index, time)
+}
+
+/// 动画混合树（v6.2）：两条动画在**节点 TRS 层**混合，再重算世界矩阵。
+/// 关键：不能直接 lerp 关节矩阵——旋转是刚体变换，线性混合会塌陷/翻转骨骼
+/// （实测狐狸混合成侧躺）。必须 translation lerp + rotation **slerp** + scale lerp。
+/// weight=0 完全用 anim_a（Walk），weight=1 完全用 anim_b（Run）。
+pub fn joint_matrices_blended(
+    model: &Model, sub: &SubMesh,
+    anim_a: usize, time_a: f32,
+    anim_b: usize, time_b: f32,
+    weight: f32,
+) -> Result<Vec<Mat4>, String> {
+    let w = weight.clamp(0.0, 1.0);
+    let anim_a_ref = model.animations.get(anim_a).ok_or("动画 A 序号越界")?;
+    let anim_b_ref = model.animations.get(anim_b).ok_or("动画 B 序号越界")?;
+    let mut a = model.nodes.clone();
+    let mut b = model.nodes.clone();
+    for ch in &anim_a_ref.channels {
+        if ch.node < a.len() { sample_channel(ch, time_a, &mut a[ch.node]); }
     }
-    let mut cache = vec![None; nodes.len()];
-    let _ = world_of(sub.mesh_node, &nodes, &mut cache);
-    let mut joint_mats = Vec::with_capacity(skin.joints.len());
-    for &j in &skin.joints {
-        let j = j.min(nodes.len().saturating_sub(1));
-        let w = world_of(j, &nodes, &mut cache);
-        let ib = skin.inverse_bind.get(joint_mats.len()).copied().unwrap_or_else(Mat4::identity);
-        joint_mats.push(w.multiply(&ib));
+    for ch in &anim_b_ref.channels {
+        if ch.node < b.len() { sample_channel(ch, time_b, &mut b[ch.node]); }
     }
-    Ok(joint_mats)
+    if w <= 0.0 { return joints_from_nodes(model, sub, &a); }
+    if w >= 1.0 { return joints_from_nodes(model, sub, &b); }
+    // TRS 层混合：旋转走四元数 slerp，避免骨骼塌陷
+    for (na, nb) in a.iter_mut().zip(b.iter()) {
+        na.translation = lerp3(na.translation, nb.translation, w);
+        na.rotation = quat_slerp(na.rotation, nb.rotation, w);
+        na.scale = lerp3(na.scale, nb.scale, w);
+    }
+    joints_from_nodes(model, sub, &a)
 }
 
 pub fn skin_vertices(
@@ -928,6 +973,50 @@ mod tests {
     }
 
     #[test]
+    /// v6.2 动画混合树：端点权重必须精确等于单动画（短路正确性）。
+    #[test]
+    fn blend_endpoints_match_single_animation() {
+        require_assets!();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
+            .join("assets/models/Fox/Fox.gltf");
+        let model = load_model(&path).expect("加载狐狸模型");
+        let sub = model.submeshes.iter().find(|s| s.skin.is_some()).expect("应有蒙皮 submesh");
+        let walk = joint_matrices(&model, sub, 0, 0.35).expect("Walk 采样");
+        let run = joint_matrices(&model, sub, 2, 0.35).expect("Run 采样");
+        let b0 = joint_matrices_blended(&model, sub, 0, 0.35, 2, 0.35, 0.0).expect("blend 0");
+        let b1 = joint_matrices_blended(&model, sub, 0, 0.35, 2, 0.35, 1.0).expect("blend 1");
+        for (a, b) in walk.iter().zip(b0.iter()) {
+            for c in 0..4 { for r in 0..4 { assert!((a.cols[c][r] - b.cols[c][r]).abs() < 1e-6); } }
+        }
+        for (a, b) in run.iter().zip(b1.iter()) {
+            for c in 0..4 { for r in 0..4 { assert!((a.cols[c][r] - b.cols[c][r]).abs() < 1e-6); } }
+        }
+    }
+
+    /// v6.2：中间权重必须真的混合（不等于任一端点），且骨骼矩阵不塌陷（各列非零）。
+    #[test]
+    fn blend_middle_is_distinct_and_finite() {
+        require_assets!();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
+            .join("assets/models/Fox/Fox.gltf");
+        let model = load_model(&path).expect("加载狐狸模型");
+        let sub = model.submeshes.iter().find(|s| s.skin.is_some()).expect("应有蒙皮 submesh");
+        let a = joint_matrices(&model, sub, 0, 0.35).expect("Walk");
+        let b = joint_matrices(&model, sub, 2, 0.35).expect("Run");
+        let mid = joint_matrices_blended(&model, sub, 0, 0.35, 2, 0.35, 0.5).expect("blend 0.5");
+        let mut differs = false;
+        for (m0, (m1, mm)) in a.iter().zip(b.iter().zip(mid.iter())) {
+            for c in 0..4 { for r in 0..4 {
+                assert!(mm.cols[c][r].is_finite(), "混合矩阵不能 NaN");
+                if (mm.cols[c][r] - m0.cols[c][r]).abs() > 1e-4
+                   && (mm.cols[c][r] - m1.cols[c][r]).abs() > 1e-4 { differs = true; }
+            }}
+        }
+        assert!(differs, "中间权重应产生与两端都不同的姿态");
+        // 骨骼不能塌陷成零矩阵（矩阵 lerp 的典型 bug）
+        assert!(mid.iter().any(|m| m.cols[3][0].abs() + m.cols[3][1].abs() + m.cols[3][2].abs() > 0.01));
+    }
+
     fn parses_fox_skeletal_animation() {
         require_assets!();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()

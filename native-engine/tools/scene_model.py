@@ -102,6 +102,9 @@ SCENE_FIELDS: dict[str, Any] = {
     "entity.pattern": "none",
     "entity.pattern_scale": 1.0,
     "entity.material": "none",
+    "entity.animation": "",
+    "entity.animation_blend_to": "",
+    "entity.animation_blend": 0.0,
     "post.motion_blur_enabled": False,
     "post.motion_blur_intensity": 0.55,
     "post.motion_blur_samples": 12,
@@ -165,6 +168,19 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "entity.pattern_scale": {
         "type": "float", "min": 0.01,
         "note": "程序化图案的世界坐标重复密度；配合 entity.pattern 使用",
+    },
+    "entity.animation_blend": {
+        "type": "float", "min": 0.0, "max": 1.0,
+        "note": "动画混合树权重（v6.2）：0=完全用 animation，1=完全用 animation_blend_to。"
+                '配合 add_entity(..., animation="Walk", animation_blend_to="Run") 使用；'
+                "可在 _update 里逐帧写 hero.animation_blend = speed/10 实现速度驱动混合。",
+    },
+    "entity.animation_blend_to": {
+        "type": "string",
+        "note": '第二动画名（v6.2），如 "Run"。需与 animation 配合；两段各自按自身时长循环。',
+    },
+    "entity.animation": {
+        "type": "string", "note": 'glTF 模型里的动画名，如 "Walk" / "Run" / "Survey"（Fox 模型有三段）',
     },
     "entity.material": {
         "type": "enum", "allowed": ["none", "marble", "brick", "wood", "terrazzo"],

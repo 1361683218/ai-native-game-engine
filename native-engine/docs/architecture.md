@@ -91,6 +91,20 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 动画混合树（v6.2）
+
+UE 差距分析里性价比最高的一项：Fox 的 Survey/Walk/Run 三段动画按权重过渡。
+`add_model(..., animation="Walk", animation_blend_to="Run", animation_blend=0.5)`，
+AI 还能在 `_update` 里逐帧改 `animation_blend` 做速度驱动混合。
+
+关键实现：在**节点 TRS 层**混合（translation lerp + rotation **slerp** + scale lerp），
+再重算世界矩阵——不能直接 lerp 关节矩阵，刚体变换线性混合会让骨骼塌陷（实测狐狸侧躺）。
+两段各自按自身时长循环，端点权重短路到单动画零开销。仅 GPU 蒙皮路径生效。
+
+闭环实证：AI 用能力提示写出场景，暴露三个真 bug（scene_model 字符串未转义致模块崩、
+add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并全部修掉，
+`tests/test_animation_blend.py` 固化。
+
 ## AI 自查入口
 
 - `field_info("entity.material")` 等字段自查：MCP 工具已接线（包装 `scene_model.field_info`），
