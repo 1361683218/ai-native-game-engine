@@ -134,6 +134,15 @@ add_entity 的 animation 走数字解析、add_model 静默丢弃 kwargs）并�
 
 `tests/test_game_studio.py` 固化提案结构/四步执行/对话映射。
 
+**v7.2 接入 LLM**：`tools/llm.py` 适配层——OpenAI 兼容（腾讯云 Token Plan `hy4-flash`）
++ Anthropic，stdlib urllib 零新依赖。关键设计：
+- LLM 输出结构化 plan（JSON），不是自由文本；工具名+参数名双重白名单校验防幻觉
+- **多模态**：`hy4-flash` 能看渲染 PNG，AI 自我诊断画面问题再提方案
+- reasoning 模型（thinking 吃 token）需 max_tokens≥1536、timeout=90s
+- 无 key 自动降级规则版（chat_propose），App 永远可用
+- token 走 `llm_config.json`（gitignore）或环境变量，不进代码库
+`tests/test_llm_adapter.py` 固化 JSON 解析/白名单/降级。
+
 ## 人类场景编辑器（v7.0）
 
 之前"工具层是 Python MCP、人不需要 GUI"的判断是错的——好工具同时服务人和 AI。

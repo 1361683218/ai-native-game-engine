@@ -40,7 +40,10 @@ def tool(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     """线程安全地调 MCP 工具（bridge 是长驻进程，_current 共享）。"""
     with LOCK:
         try:
-            return mcp.handle_tool(name, args or {}) or {"ok": True}
+            r = mcp.handle_tool(name, args or {})
+            if not isinstance(r, dict):
+                return {"ok": bool(r), "raw": str(r)}
+            return r
         except Exception as e:  # noqa: BLE001 - bridge 要把异常变成前端可读错误
             return {"ok": False, "error": f"{type(e).__name__}: {e}",
                     "next": "检查参数格式；或重载场景"}

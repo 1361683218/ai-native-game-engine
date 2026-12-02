@@ -16,7 +16,9 @@ python3 tools/game_studio.py          # 打开 http://127.0.0.1:8766
 
 4 步向导：**题材**（现成高质量模板）→ **氛围**（天空/雾预设）→ **运镜**（相机路径预设）→ **出片**。
 每一步 AI 先给【提案 + 理由】，人点「确定 ✓」才执行——点确定有质感，不是盲点。
-右侧常驻对话区：说"来点粒子/画面亮点/加个运镜"→ AI 给方案 → 人点确定。
+右侧常驻对话区：说"做个赛博朋克霓虹雨夜的跑酷游戏"→ AI（LLM）给方案 → 人点确定。
+**LLM 看得见画面**：渲染后 AI 能直接看 PNG 自我诊断（"球体过曝/柱顶被切"）再提改进方案。
+支持 OpenAI 兼容端点（含腾讯云 Token Plan `hy4-flash`）+ Anthropic；无 key 自动降级规则版。
 
 人和 AI 双向打通：工程落在 `projects/.studio/current_game.json`，AI 用 MCP `load_scene` 读、
 `set_entity` 改；GUI 改动 AI 立刻能看到。底层全部复用 `mcp_server` 的 60 个工具。
@@ -873,3 +875,18 @@ Python 133、Rust 57、零警告。
 **AGX v4.1（RT 阴影真正进入 BRDF）**：v4.0 的 RT 只是灰度覆盖层。本轮改为独立 R8 visibility 纹理：RT pass 输出到 `targets.rt_shadow_view`，Lighting 加 binding 13 采样，`csm_params.w` 作开关（默认 0 零回归）。关键修正——出图发现**直接替换 shadow map 会丢掉投射到地面的阴影**（ray query 只判该点能否看到光源，不含投影），改成 `min(shadow_vis, rt_v)` 取更暗者后投影恢复。RT pass 从 Particle 后移到 Lighting 前（保证同帧可见）。实测：默认场景哈希与 v4.0 完全一致、渲染基线 15 场景全一致、RT 开启画面阴影更丰富。新增 test_rt_shadow_integrated_into_lighting 钉住 min 合成。8/8 全绿。
 
 **AGX v4.3（RT 运行时门禁）**：此前 RT 只有静态 shader 源码检查——若有人改坏 RT limits（`max_blas_*` 默认 0）或 buffer 缺 `BLAS_INPUT` usage，8/8 门禁照样绿但 RT 运行时 panic。新增 `tests/test_rt.py`（跑真实引擎）：① 支持 RT 时必须建树成功（RT_BLAS_JSON.instances>0）；② `AGX_NO_RT=1` 优雅回退（ray_query=false、不建树、仍出图）；③ RT 阴影画面哈希基线稳定（钉住 v4.1 的 min 合成）。故意破坏 limits 验证过门禁会 fail、恢复后全过。Python 测试 20→21 文件，8/8 全绿。
+
+---
+
+## LLM 配置（让对话真能听懂需求）
+
+```bash
+# 方式1：环境变量（推荐，token 不落盘）
+export LLM_API_KEY=sk-...
+export LLM_BASE_URL=https://tokenhub.tencentmaas.com/plan/v3   # 腾讯云 Token Plan
+export LLM_MODEL=hy4-flash                                      # 支持看图片
+# 方式2：项目根 llm_config.json（已 gitignore）
+```
+
+LLM 输出**结构化执行计划**（JSON），只准调真实存在的 MCP 工具且参数名校验——
+不会幻觉出不存在的工具/参数。无 key 时自动降级到规则版，App 照样能跑。

@@ -72,3 +72,23 @@ class TestChatProposals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBridgeHardening(unittest.TestCase):
+    """AI 验收发现：某工具返回 bool 时 .get 崩——bridge 必须永远返回 dict。"""
+
+    def test_call_always_returns_dict(self):
+        import game_studio as gs
+        # 正常工具
+        r = gs.call("scene_templates", {})
+        self.assertIsInstance(r, dict)
+        self.assertTrue(r.get("ok"))
+        # 未知工具（handle_tool 返回 dict 错误）
+        r = gs.call("__nonexistent__", {})
+        self.assertIsInstance(r, dict)
+
+    def test_chat_apply_plan(self):
+        import game_studio as gs
+        gs.call("load_template", {"name": "shrine"})
+        r = gs.apply_choice("theme", "shrine")
+        self.assertTrue(r.get("ok"))

@@ -54,7 +54,11 @@ REASONS = {
 def call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     with LOCK:
         try:
-            return mcp.handle_tool(name, args or {}) or {"ok": True}
+            r = mcp.handle_tool(name, args or {})
+            # 工具可能返回 bool/None（不是 dict）——统一成 dict，否则下游 .get 崩
+            if not isinstance(r, dict):
+                return {"ok": bool(r), "raw": str(r)}
+            return r
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -204,12 +208,36 @@ class Handler(BaseHTTPRequestHandler):
             r["exported"] = str(PROJECT)
             self._json(r)
         elif p == "/api/chat":
-            self._json(chat_propose(str(body.get("text", ""))))
+            # v7.2：接真 LLM——听懂"做个赛博朋克跑酷游戏"这种完整需求；
+            # 无 key 自动降级到规则版，App 照样能跑
+            import llm
+            text = str(body.get("text", ""))
+            # 附上当前渲染图——多模态模型能"看到"画面再提方案（不是瞎改）
+            png = ROOT / "projects" / "studio" / "render.png"
+            image = str(png) if png.exists() else None
+            result = llm.propose(text, fallback=chat_propose, image=image)
+            result["llm_available"] = llm.available()
+            result["saw_image"] = bool(image)
+            self._json(result)
         elif p == "/api/chat-apply":
-            tool, args = body.get("tool", ""), body.get("args", {})
-            r = call(tool, args)
+            # 支持单步(规则版)和多步 plan(LLM 版)
+            steps = body.get("plan")
+            if not steps:
+                steps = [{"tool": body.get("tool", ""), "args": body.get("args", {})}]
+            results = []
+            for step in steps:
+                r = call(str(step.get("tool", "")), step.get("args") or {})
+                results.append({"tool": step.get("tool"), "ok": r.get("ok"),
+                                "error": r.get("error")})
+                if not r.get("ok"):
+                    break  # 任一步失败就停，不带着坏状态继续
+                if r.get("png"):
+                    body["_last_png"] = r["png"]
             sync()
-            r["exported"] = str(PROJECT)
+            r = {"ok": all(s["ok"] for s in results), "steps": results,
+                 "exported": str(PROJECT)}
+            if body.get("_last_png"):
+                r["png"] = body["_last_png"]
             self._json(r)
         else:
             self._json({"ok": False, "error": "404"}, 404)

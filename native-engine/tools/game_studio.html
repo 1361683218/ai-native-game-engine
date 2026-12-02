@@ -52,11 +52,11 @@
   .side{display:flex;flex-direction:column;gap:18px}
   #preview{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:#0f172a;display:block}
   #preview.empty{background:linear-gradient(135deg,#eef0f8,#e4e7f2)}
-  .chat-log{height:230px;overflow-y:auto;display:flex;flex-direction:column;gap:9px;margin-bottom:10px}
+  .chat-log{height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:9px;margin-bottom:10px}
   .msg{max-width:88%;padding:9px 12px;border-radius:12px;font-size:12.5px;line-height:1.55}
   .msg.user{align-self:flex-end;background:var(--brand);color:#fff}
   .msg.ai{align-self:flex-start;background:#f3f4f9;color:var(--ink)}
-  .proposal{border:1.5px solid var(--brand-2);border-radius:12px;padding:12px;margin-top:8px;background:#fbfaff}
+  .proposal{border:1.5px solid var(--brand-2);border-radius:12px;padding:10px;margin-top:8px;background:#fbfaff;max-height:170px;overflow-y:auto}
   .proposal .pt{font-weight:700;font-size:13px;margin-bottom:4px}
   .proposal .pd{font-size:11.5px;color:var(--muted);margin-bottom:10px}
   .proposal button{font-size:12px;padding:6px 12px}
@@ -113,6 +113,7 @@
       <div class="chat-input">
         <input id="chatText" placeholder="例如：来点粒子 / 画面亮点 / 加个运镜">
         <button id="chatSend">发送</button>
+        <button id="chatSee" class="btn-ghost" style="white-space:nowrap">👁 看画面</button>
       </div>
     </div>
   </div>
@@ -184,20 +185,32 @@ $("chatSend").onclick=async()=>{
   $("chatText").value=""; addMsg("user",text);
   const p=await (await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({text})})).json();
-  addMsg("ai",p.ai_says||"我有个想法：");
+  const n=p.plan?p.plan.length:1;
+  const source=p.source==="llm"?(p.saw_image?" 🤖👁 已看图":" 🤖"):" ⚙️规则";
+  addMsg("ai",(p.reason||p.ai_says||"我有个想法：")+source+(n>1?`\n我打算分 ${n} 步做`: ""));
   proposal=p; const box=$("proposalBox"); box.style.display="block";
   box.innerHTML=`<div class="pt">${p.title}</div><div class="pd">${p.preview||""}</div>
                  <button class="btn-primary" id="pAgree">确定 ✓</button>
                  <button class="btn-ghost" id="pNo">算了</button>`;
+  box.scrollIntoView({behavior:"smooth",block:"nearest"});
   $("pAgree").onclick=async()=>{
+    $("pAgree").disabled=true;$("pAgree").textContent="执行中…";
+    const payload=p.plan?{plan:p.plan}:{tool:p.tool,args:p.args};
     const r=await (await fetch("/api/chat-apply",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({tool:p.tool,args:p.args})})).json();
-    addMsg("ai",r.ok?"✓ 改好了，看右边画面":"改失败: "+(r.error||""));
-    if(r.png){const v="/png/"+r.png.split("/projects/")[1];$("preview").src=v+"?t="+Date.now();$("preview").classList.remove("empty");}
-    box.style.display="none";
+      body:JSON.stringify(payload)})).json();
+    if(r.ok){
+      const done=(r.steps||[]).filter(s=>s.ok).length;
+      addMsg("ai",`✓ ${p.plan?`${done}/${p.plan.length} 步完成`:'改好了'}，看右边画面`);
+    }else{
+      const bad=(r.steps||[]).find(s=>!s.ok);
+      addMsg("ai","改失败: "+(bad?.error||"未知错误"));
+    }
+    if(r.png){const v="/png/"+r.png.split("/projects/")[1];$("preview").src=v+"?t="+Date.now();$("preview").classList.remove("empty");$("preview").alt="游戏画面预览";}
+    box.style.display="none";$("pAgree").disabled=false;$("pAgree").textContent="确定 ✓";
   };
   $("pNo").onclick=()=>{box.style.display="none";addMsg("ai","好，那先不改。");};
 };
+$("chatSee").onclick=()=>{$("chatText").value="看看当前画面，告诉我有什么问题，并直接给出改进方案";$("chatSend").click();};
 $("chatText").onkeydown=e=>{if(e.key==="Enter")$("chatSend").click();};
 
 loadStep("theme");
