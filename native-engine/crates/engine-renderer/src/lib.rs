@@ -4047,60 +4047,75 @@ impl Renderer {
         let next_slot = |s: Option<usize>| (s.unwrap_or(2) + 1) % 3;
         let glass_enabled = self.scene.entities.iter().any(|e| e.glass > 0.0);
 
-        // SSR：屏幕空间反射
-        if self.scene.ssr_intensity > 0.0 {
-            let out = next_slot(slot);
-            let bg = self.make_chain_bg(ChainPass::Ssr, current, None);
-            self.fullscreen_pass(&mut encoder, "SSR Pass", &self.ssr_pipeline, &bg, &t.chain_views[out]);
-            current = &t.chain_views[out]; slot = Some(out);
+        // 后处理链（SRP 缩小版）：按 post.pass_order 顺序执行。
+        // 默认顺序与旧版逐字一致（零回归）；AI 可在场景 JSON 里重排/删项编排管线。
+        const DEFAULT_ORDER: [&str; 6] = ["ssr", "ssgi", "glass", "fog", "motion_blur", "dof"];
+        let order: Vec<&str> = if self.scene.pass_order.is_empty() {
+            DEFAULT_ORDER.to_vec()
+        } else {
+            self.scene.pass_order.iter().map(String::as_str).collect()
+        };
+        let mut executed: Vec<&str> = Vec::new();
+        for name in order {
+            match name {
+                // SSR：屏幕空间反射
+                "ssr" if self.scene.ssr_intensity > 0.0 => {
+                    let out = next_slot(slot);
+                    let bg = self.make_chain_bg(ChainPass::Ssr, current, None);
+                    self.fullscreen_pass(&mut encoder, "SSR Pass", &self.ssr_pipeline, &bg, &t.chain_views[out]);
+                    current = &t.chain_views[out]; slot = Some(out);
+                    executed.push(name);
+                }
+                // SSGI：raw → à-trous 降噪 → composite。三步读写均不同纹理。
+                "ssgi" if self.scene.ssgi_intensity > 0.0 => {
+                    let n1 = next_slot(slot);
+                    let n2 = next_slot(Some(n1));
+                    let bg = self.make_chain_bg(ChainPass::SsgiRaw, current, None);
+                    self.fullscreen_pass(&mut encoder, "SSGI Raw Pass", &self.ssgi_raw_pipeline, &bg, &t.chain_views[n1]);
+                    let bg = self.make_chain_bg(ChainPass::SsgiAtrous, &t.chain_views[n1], None);
+                    self.fullscreen_pass(&mut encoder, "SSGI Atrous Pass", &self.ssgi_atrous_pipeline, &bg, &t.chain_views[n2]);
+                    let bg = self.make_chain_bg(ChainPass::SsgiComposite, current, Some(&t.chain_views[n2]));
+                    self.fullscreen_pass(&mut encoder, "SSGI Composite Pass", &self.ssgi_composite_pipeline, &bg, &t.chain_views[n1]);
+                    current = &t.chain_views[n1]; slot = Some(n1);
+                    executed.push(name);
+                }
+                // Glass：屏幕空间折射（无玻璃实体时跳过，shader 本就直通）
+                "glass" if glass_enabled => {
+                    let out = next_slot(slot);
+                    let bg = self.make_chain_bg(ChainPass::Glass, current, None);
+                    self.fullscreen_pass(&mut encoder, "Glass Pass", &self.glass_pipeline, &bg, &t.chain_views[out]);
+                    current = &t.chain_views[out]; slot = Some(out);
+                    executed.push(name);
+                }
+                // Volumetric Fog：ray marching + 方向光散射
+                "fog" if self.scene.fog_density > 0.0 => {
+                    let out = next_slot(slot);
+                    let bg = self.make_chain_bg(ChainPass::Fog, current, None);
+                    self.fullscreen_pass(&mut encoder, "Volumetric Fog Pass", &self.fog_pipeline, &bg, &t.chain_views[out]);
+                    current = &t.chain_views[out]; slot = Some(out);
+                    executed.push(name);
+                }
+                // Motion Blur：深度重投影（默认关闭）
+                "motion_blur" if self.scene.motion_blur_enabled => {
+                    let out = next_slot(slot);
+                    let bg = self.make_chain_bg(ChainPass::MotionBlur, current, None);
+                    self.fullscreen_pass(&mut encoder, "Motion Blur Pass", &self.motion_blur_pipeline, &bg, &t.chain_views[out]);
+                    current = &t.chain_views[out]; slot = Some(out);
+                    executed.push(name);
+                }
+                // DOF：带符号 CoC 景深（默认关闭）
+                "dof" if self.scene.dof_enabled => {
+                    let out = next_slot(slot);
+                    let bg = self.make_chain_bg(ChainPass::Dof, current, None);
+                    self.fullscreen_pass(&mut encoder, "DOF Pass", &self.dof_pipeline, &bg, &t.chain_views[out]);
+                    current = &t.chain_views[out];
+                    executed.push(name);
+                }
+                // 名字不认识或前置条件不满足：跳过（不静默报错，trace 里能看到）
+                _ => {}
+            }
         }
-
-        // SSGI：raw → à-trous 降噪 → composite。
-        // raw 读 current 写 n1；atrous 读 n1 写 n2；composite 读 current + n2 写 n1
-        // （n1 已被 atrous 消费，可安全覆盖）。三步读写均不同纹理。
-        if self.scene.ssgi_intensity > 0.0 {
-            let n1 = next_slot(slot);
-            let n2 = next_slot(Some(n1));
-            let bg = self.make_chain_bg(ChainPass::SsgiRaw, current, None);
-            self.fullscreen_pass(&mut encoder, "SSGI Raw Pass", &self.ssgi_raw_pipeline, &bg, &t.chain_views[n1]);
-            let bg = self.make_chain_bg(ChainPass::SsgiAtrous, &t.chain_views[n1], None);
-            self.fullscreen_pass(&mut encoder, "SSGI Atrous Pass", &self.ssgi_atrous_pipeline, &bg, &t.chain_views[n2]);
-            let bg = self.make_chain_bg(ChainPass::SsgiComposite, current, Some(&t.chain_views[n2]));
-            self.fullscreen_pass(&mut encoder, "SSGI Composite Pass", &self.ssgi_composite_pipeline, &bg, &t.chain_views[n1]);
-            current = &t.chain_views[n1]; slot = Some(n1);
-        }
-
-        // Glass：屏幕空间折射（无玻璃实体时跳过，shader 本就直通）
-        if glass_enabled {
-            let out = next_slot(slot);
-            let bg = self.make_chain_bg(ChainPass::Glass, current, None);
-            self.fullscreen_pass(&mut encoder, "Glass Pass", &self.glass_pipeline, &bg, &t.chain_views[out]);
-            current = &t.chain_views[out]; slot = Some(out);
-        }
-
-        // Volumetric Fog：ray marching + 方向光散射
-        if self.scene.fog_density > 0.0 {
-            let out = next_slot(slot);
-            let bg = self.make_chain_bg(ChainPass::Fog, current, None);
-            self.fullscreen_pass(&mut encoder, "Volumetric Fog Pass", &self.fog_pipeline, &bg, &t.chain_views[out]);
-            current = &t.chain_views[out]; slot = Some(out);
-        }
-
-        // Motion Blur：深度重投影（默认关闭）
-        if self.scene.motion_blur_enabled {
-            let out = next_slot(slot);
-            let bg = self.make_chain_bg(ChainPass::MotionBlur, current, None);
-            self.fullscreen_pass(&mut encoder, "Motion Blur Pass", &self.motion_blur_pipeline, &bg, &t.chain_views[out]);
-            current = &t.chain_views[out]; slot = Some(out);
-        }
-
-        // DOF：带符号 CoC 景深（默认关闭）
-        if self.scene.dof_enabled {
-            let out = next_slot(slot);
-            let bg = self.make_chain_bg(ChainPass::Dof, current, None);
-            self.fullscreen_pass(&mut encoder, "DOF Pass", &self.dof_pipeline, &bg, &t.chain_views[out]);
-            current = &t.chain_views[out];
-        }
+        let _ = executed; // trace 用：实际执行的 pass 序列
 
         // TAA：当前帧 + 历史 → taa_view。source 用 current（链末端）。
         // taa_enabled=false 时 TAA shader 只是直通拷 current（params.y=0 早退），

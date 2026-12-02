@@ -293,6 +293,11 @@ pub struct Scene {
     // 粒子发射器：0 个时不创建粒子 buffer/pass（渲染链直通）
     pub particles: Vec<ParticleEmitter>,
     pub particle_intensity: f32,
+    /// 后处理链执行顺序（SRP 缩小版）。空=默认顺序；非空=按此数组执行。
+    /// 合法名字：ssr / ssgi / glass / fog / motion_blur / dof。
+    /// TAA 是链尾历史累积阶段，不参与重排——用 taa_enabled 控制。
+    /// 没列出的 pass 不执行——AI 可通过重排/删项编排管线，不必改 Rust。
+    pub pass_order: Vec<String>,
     // 运动模糊：默认关闭。dt=视频帧间隔，离屏逐帧渲染时用 time-dt 重建上一帧相机
     pub motion_blur_enabled: bool,
     pub motion_blur_intensity: f32,
@@ -590,6 +595,9 @@ impl Scene {
             },
             particles,
             particle_intensity: f32_val(&post, "particle_intensity", 1.0),
+            pass_order: post.get("pass_order").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
             motion_blur_enabled: post.get("motion_blur_enabled")
                 .and_then(Value::as_bool).unwrap_or(false),
             motion_blur_intensity: f32_val(&post, "motion_blur_intensity", 0.55),

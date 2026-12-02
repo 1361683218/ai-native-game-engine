@@ -98,6 +98,7 @@ SCENE_FIELDS: dict[str, Any] = {
     "post.ambient_sky": [0.45, 0.58, 0.72],
     "post.ambient_ground": [0.18, 0.15, 0.12],
     "post.particle_intensity": 1.0,
+    "post.pass_order": [],
     "post.motion_blur_enabled": False,
     "post.motion_blur_intensity": 0.55,
     "post.motion_blur_samples": 12,
@@ -151,6 +152,15 @@ FIELD_META: dict[str, dict[str, Any]] = {
     "post.lut_file": {
         "type": "path",
         "note": "3D LUT 路径（.cube）；先用 generate_lut 生成，再填这里",
+    },
+    "post.pass_order": {
+        "type": "array",
+        "allowed": ["ssr", "ssgi", "glass", "fog", "motion_blur", "dof"],
+        "note": ("后处理链顺序（SRP 缩小版）。空=默认 ssr→ssgi→glass→fog→motion_blur→dof；"
+                 "填数组则按此顺序执行，没列出的 pass 不跑。重排/删项都真生效，"
+                 "前置条件不满足的 pass（如 ssr_intensity=0）自动跳过。"
+                 "TAA 是链尾历史累积阶段，不在此列表——用 post.taa_enabled 控制。"
+                 "例：['fog','ssr'] 让雾在反射之前。"),
     },
 }
 

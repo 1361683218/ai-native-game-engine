@@ -91,6 +91,20 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 可编排后处理链（SRP 缩小版）
+
+`post.pass_order`（`scene.json` 里）是 AI 编排渲染管线的入口：
+
+```json
+"post": { "pass_order": ["fog", "ssr"] }
+```
+
+- 合法项：`ssr` / `ssgi` / `glass` / `fog` / `motion_blur` / `dof`
+- 空数组或缺失 = 默认顺序（零回归）
+- 没列出的 pass 不跑；前置条件不满足的（如 `ssr_intensity=0`）自动跳过
+- TAA 是链尾历史累积阶段，不参与重排——用 `post.taa_enabled` 控制
+- AI 自查：`field_info("post.pass_order")` 看合法值；`tests/test_pass_order.py` 用渲染哈希守着重排/删项真生效
+
 ## 双份 shader
 
 `src/shaders/`（诊断 bin rt_probe/rt_demo 用）和 `crates/engine-renderer/src/shaders/`（主渲染器用）是两份副本。改 shader 必须同时改两处，`tests/test_module_boundaries.py::test_shader_copies_in_sync` 用 SHA256 守着。
