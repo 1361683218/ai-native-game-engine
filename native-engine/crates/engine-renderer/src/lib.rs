@@ -3541,7 +3541,8 @@ impl Renderer {
                     albedo: [e.color[0]*bcf[0], e.color[1]*bcf[1], e.color[2]*bcf[2], e.metallic*mesh.metallic_factor],
                     params: [e.roughness*mesh.roughness_factor, e.glass, e.emissive, if mesh.use_textures { 1.0 } else { 0.0 }],
                     aabb_center: [wc[0], wc[1], wc[2], self.gpu_bucket_of[k] as f32],
-                    aabb_half: [wh[0], wh[1], wh[2], 0.0],
+                    // w: v6.3 材质配方码（0=无）；原为保留位，不影响剔除
+                    aabb_half: [wh[0], wh[1], wh[2], e.recipe as f32],
                     // y=1 表示程序化几何 → shader 用世界三平面投影避免贴图拉伸
                     tex_layer: [self.gpu_tex_layer[k] as f32,
                                 if e.model.is_none() { 1.0 } else { 0.0 },

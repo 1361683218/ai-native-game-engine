@@ -91,6 +91,19 @@
 - `tools/verify_all.py` 是本地全量：8 道门禁，需要 assets + release 二进制
 - `tests/test_mcp_contract.py` 钉住 54 个 MCP 工具的名字/参数基线——AI 靠这些签名自查，漂移会让 AI 静默调错工具；有意改动后运行 `python3 tools/snapshot_mcp_schema.py` 更新基线
 
+## 参数化材质配方（v6.3）
+
+UE 差距分析指出"材质表达是画面最大瓶颈"——预设只有 4 种。配方把表达权交给 AI：
+`add_entity(..., recipe="noise"|"stripe"|"gradient"|"cells", recipe_hue1=200, recipe_hue2=30, pattern_scale=2)`，
+4 种图案 × 12 档色相 × 12 档色相 ≈ 576 种组合。
+
+编码塞进 GPU 实例的保留槽 `aabb_half.w`（`op*144 + hue1*12 + hue2 + 1`），零结构改动；
+shader 里 `hsv2rgb` + 4 个图案生成器。只在默认 gpu_driven 路径生效（降级路径忽略）。
+
+闭环实证：AI 只凭能力查询写出三配方场景，并用**像素色相测量**抓出 `hsv2rgb`
+扇区公式错误（写成 `v*(1-s*f)`，偶数档偏 60°）——修后标准档位红/绿/蓝全对。
+`tests/test_material_recipe.py` 含公式静态护栏。
+
 ## 动画混合树（v6.2）
 
 UE 差距分析里性价比最高的一项：Fox 的 Survey/Walk/Run 三段动画按权重过渡。

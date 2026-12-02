@@ -113,7 +113,8 @@ pub fn capabilities() -> Value {
             "v2.3: post.pass_order = [\"fog\", \"ssr\"]（后处理链编排，合法项 ssr/ssgi/glass/fog/motion_blur/dof）",
             "v5.5: add_entity(..., pattern=\"checker\"|\"stripe\"|\"noise\", pattern_scale=2)（程序化材质图案，不用外部贴图）",
             "v5.6: add_entity(..., material=\"marble\"|\"brick\"|\"wood\"|\"terrazzo\")（语义材质预设：一个名字出完整材质，不用猜参数）",
-            "v6.2: add_entity(..., animation=\"Walk\", animation_blend_to=\"Run\", animation_blend=0.5)（动画混合树：两段骨骼动画按权重混合；_update 里逐帧改 hero.animation_blend 做速度驱动）"
+            "v6.2: add_entity(..., animation=\"Walk\", animation_blend_to=\"Run\", animation_blend=0.5)（动画混合树：两段骨骼动画按权重混合；_update 里逐帧改 hero.animation_blend 做速度驱动）",
+            "v6.3: add_entity(..., recipe=\"noise\"|\"stripe\"|\"gradient\"|\"cells\", recipe_hue1=200, recipe_hue2=30, pattern_scale=3)（参数化材质配方：4种图案×双色相，AI 自己配色）"
         ],
         "operators": ["+", "-", "*", "/", "%", ">", "<", ">=", "<=", "==", "!=", "and", "or", "not",
                       "v0.4: 字符串 + 拼接、Vector3 + - *（向量/标量）",
@@ -554,6 +555,17 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                                         _ => return Err(err(line, "E_TYPE",
                                             "pattern 要写字符串".into(),
                                             "pattern=\"checker\"".into())),
+                                    },
+                                    // v6.3: 参数化材质配方——op 是字符串名
+                                    "recipe" => match &kv[1] {
+                                        Expr::Str(s) if matches!(s.as_str(),
+                                            "noise" | "stripe" | "gradient" | "cells") => json!(s),
+                                        Expr::Str(s) => return Err(err(line, "E_VALUE",
+                                            format!("未知 recipe '{}'", s),
+                                            "可选: noise / stripe / gradient / cells".into())),
+                                        _ => return Err(err(line, "E_TYPE",
+                                            "recipe 要写字符串".into(),
+                                            "recipe=\"noise\"".into())),
                                     },
                                     // v6.2: 动画混合树——动画名都是字符串（走数字解析会 E_TYPE）
                                     "animation" | "animation_blend_to" => match &kv[1] {

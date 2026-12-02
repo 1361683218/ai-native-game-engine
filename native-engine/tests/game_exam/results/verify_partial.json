@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-02T17:30:00+08:00",
+  "timestamp": "2026-12-02T18:01:00+08:00",
   "all_ok": true,
   "passed_gates": 2,
   "total_gates": 2,
@@ -1419,7 +1419,7 @@
       ],
       "score": "235/235",
       "key": "exam",
-      "seconds": 2.33
+      "seconds": 2.04
     },
     {
       "name": "裸考生答案（20 份）",
@@ -1427,7 +1427,7 @@
       "detail": "20/20 全 PASS（只凭文档写出）",
       "raw": "",
       "key": "bare",
-      "seconds": 1.86
+      "seconds": 1.64
     }
   ]
 }

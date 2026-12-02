@@ -847,3 +847,26 @@ func _ready():
 - 实现要点：在**节点 TRS 层**混合——平移 lerp + 旋转四元数 slerp + 缩放 lerp，
   不能直接 lerp 关节矩阵（刚体变换线性混合会让骨骼塌陷，实测狐狸会侧躺）
 - 自查：`field_info("entity.animation_blend")`；编译后场景 JSON 的实体带三个 animation 字段
+
+## 20. v6.3：参数化材质配方（2026-12-02）
+
+UE 差距分析说"材质表达是画面最大瓶颈"——预设只有 4 种，配方把表达权交给 AI：
+**4 种图案生成器 × 12 档色相 × 12 档色相**，AI 用 3 个参数描述任意配色。
+
+```gdscript
+scene "recipe-demo":
+    mood studio
+    height 3
+func _ready():
+    add_entity("a", "cube", Vector3(-2, 1.5, 0), recipe="noise", recipe_hue1=200, recipe_hue2=30, pattern_scale=2)
+    add_entity("b", "cube", Vector3(2, 1.5, 0), recipe="stripe", recipe_hue1=0, recipe_hue2=60, pattern_scale=2)
+    light.intensity = 2.5
+    post.exposure = 1.4
+```
+
+- `recipe`：`noise`（fbm 云纹）/ `stripe`（斜条纹）/ `gradient`（世界 Y 渐变）/ `cells`（格点斑块）
+- `recipe_hue1/hue2`：两极端色相角度（度），每 30° 量化一档；`pattern_scale` 是图案频率
+- 色相遵循标准 HSV：0°=红、120°=绿、240°=蓝（AI 曾测出旧公式偶数档偏 60°，已修）
+- 与 `material` / `pattern` 互斥，`recipe` 优先；只在默认 gpu_driven 路径生效
+- studio 光下配方色偏暗，建议 `light.intensity=2.5` + `post.exposure=1.4` 提亮
+- 自查：`field_info("entity.recipe")`；`tests/test_material_recipe.py`（含 HSV 公式护栏）

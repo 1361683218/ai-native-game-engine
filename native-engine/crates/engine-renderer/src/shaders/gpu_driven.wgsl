@@ -208,6 +208,55 @@ struct GBufferOut {
     @location(2) gbuffer_c: vec4<f32>,
 };
 
+
+// --- v6.3 参数化材质配方：op(4) × hue1(12档) × hue2(12档) 编码在一个整数里 ---
+// HSV→RGB（hue 0..1, s/v 0..1），标准扇区算法
+fn hsv2rgb(h: f32, sat: f32, val: f32) -> vec3<f32> {
+    let hh = fract(h) * 6.0;
+    let i = floor(hh);
+    let f = hh - i;
+    let q = val * (1.0 - sat);
+    // v6.3 修正：标准 HSV 扇区是 v*(1-s+s*f)；之前写成 v*(1-s*f)
+    // 导致偶数色相档整体偏移 60°（AI 用像素色相测量发现的）
+    let t = val * (1.0 - sat + sat * f);
+    let v = val;
+    if (i < 1.0) { return vec3<f32>(v, t, q); }
+    if (i < 2.0) { return vec3<f32>(t, v, q); }
+    if (i < 3.0) { return vec3<f32>(q, v, t); }
+    if (i < 4.0) { return vec3<f32>(q, t, v); }
+    if (i < 5.0) { return vec3<f32>(t, q, v); }
+    return vec3<f32>(v, q, t);
+}
+
+/// 配方求值：code=0 返回 base（无配方）；否则解码 op/hue 并生成图案。
+/// code = op*144 + hue1*12 + hue2 + 1，hue 档位 0..11 对应 0..330 度。
+fn recipe_albedo(code: f32, pos: vec3<f32>, scale: f32, base: vec3<f32>) -> vec3<f32> {
+    if (code < 0.5) { return base; }
+    let c = u32(code + 0.5) - 1u;
+    let op = c / 144u;
+    let h1 = f32((c % 144u) / 12u) / 12.0;
+    let h2 = f32(c % 12u) / 12.0;
+    let p = pos * scale;
+    var t = 0.0;
+    if (op == 0u) {
+        // noise：fbm 云纹
+        t = mat_fbm(p * 1.2);
+    } else if (op == 1u) {
+        // stripe：斜向条纹
+        t = 0.5 + 0.5 * sin((p.x + p.y * 0.5) * 3.14159);
+    } else if (op == 2u) {
+        // gradient：沿世界 Y 渐变
+        t = smoothstep(-2.0, 2.0, p.y);
+    } else {
+        // cells：格点斑块
+        let cell = hash31(floor(p * 1.5));
+        t = smoothstep(0.25, 0.75, cell);
+    }
+    let c1 = hsv2rgb(h1, 0.68, 0.86);
+    let c2 = hsv2rgb(h2, 0.62, 0.62);
+    return mix(c1, c2, clamp(t, 0.0, 1.0));
+}
+
 @fragment
 fn fs_instanced(in: VertexOut) -> GBufferOut {
     let inst = r_instances[in.inst_idx];
@@ -246,6 +295,10 @@ fn fs_instanced(in: VertexOut) -> GBufferOut {
             shade = 0.6 + 0.4 * h;
         }
         albedo = albedo * shade;
+    }
+    // v6.3：参数化配方优先于 pattern/material——AI 用 op+双色相描述任意材质
+    if (inst.aabb_half.w > 0.5) {
+        albedo = recipe_albedo(inst.aabb_half.w, in.world_pos, pat_scale, albedo);
     }
     var out: GBufferOut;
     out.gbuffer_a = vec4<f32>(N * 0.5 + 0.5, 1.0);

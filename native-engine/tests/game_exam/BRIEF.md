@@ -50,6 +50,7 @@ AGX 是本项目自研的场景+运行时语言：
 ## 核心能力（务必按真实语义写）
 - `scene "name":` 头 + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=...)`、`add_model`、`add_light`
   - **v5.5 程序化图案**：`add_entity("floor", "plane", ..., pattern="checker", pattern_scale=3)`——合法值 `none/checker/stripe/noise`，不用外部贴图；图案按世界坐标生成，`pattern_scale` 越大格子越密
+  - **v6.3 参数化材质配方**：`add_entity("a", "cube", ..., recipe="noise", recipe_hue1=200, recipe_hue2=30, pattern_scale=2)`——合法 recipe: noise/stripe/gradient/cells；hue 是色相角度(0=红/120=绿/240=蓝)，两极端按图案混合；与 material/pattern 互斥、recipe 优先
   - **v6.2 动画混合树**：`var fox = add_model("fox", "assets/models/Fox/Fox.gltf", animation="Walk", animation_blend_to="Run", animation_blend=0.5)`——两段动画按权重混合；`_update` 里逐帧改 `fox.animation_blend` 做速度驱动走跑过渡
   - **v5.6 语义材质预设**：`add_entity("hero", "cube", ..., material="marble")`——合法值 `none/marble/brick/wood/terrazzo`；一个名字出完整材质（颜色+纹理+粗糙度），不用猜参数；与 pattern 互斥、material 优先
   - **v2.3 组件**：`add_component("hero", "light", color=Vector3(1,0,0), radius=8, intensity=12)`——给实体挂光源/粒子组件，编译期写进场景，引擎加载时真展开（不是死元数据）。type 只允许 `light`/`emitter`；参数必须关键字形式；位置缺省继承宿主中心，想照亮实体表面要显式给 `position=`

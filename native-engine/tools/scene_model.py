@@ -105,6 +105,9 @@ SCENE_FIELDS: dict[str, Any] = {
     "entity.animation": "",
     "entity.animation_blend_to": "",
     "entity.animation_blend": 0.0,
+    "entity.recipe": "none",
+    "entity.recipe_hue1": 0.0,
+    "entity.recipe_hue2": 180.0,
     "post.motion_blur_enabled": False,
     "post.motion_blur_intensity": 0.55,
     "post.motion_blur_samples": 12,
@@ -181,6 +184,20 @@ FIELD_META: dict[str, dict[str, Any]] = {
     },
     "entity.animation": {
         "type": "string", "note": 'glTF 模型里的动画名，如 "Walk" / "Run" / "Survey"（Fox 模型有三段）',
+    },
+    "entity.recipe": {
+        "type": "enum", "allowed": ["none", "noise", "stripe", "gradient", "cells"],
+        "note": '参数化材质配方（v6.3）：AI 用图案+双色相描述材质，不必用预设。'
+                'recipe_hue1/hue2 是色相角度(0-330, 每30度一档)，pattern_scale 是频率。'
+                '与 material/pattern 互斥，recipe 优先。默认 gpu_driven 路径生效。',
+    },
+    "entity.recipe_hue1": {
+        "type": "float", "min": 0.0, "max": 360.0,
+        "note": "配方主色相角度（度），如 200=蓝、120=绿、0=红；每30度量化一档",
+    },
+    "entity.recipe_hue2": {
+        "type": "float", "min": 0.0, "max": 360.0,
+        "note": "配方次色相角度（度），图案的另一极；默认 180=青",
     },
     "entity.material": {
         "type": "enum", "allowed": ["none", "marble", "brick", "wood", "terrazzo"],

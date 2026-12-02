@@ -26,6 +26,10 @@ pub struct Entity {
     pub ignore_node_transform: bool,
     // 程序化几何可贴外部纹理（路径相对项目根），如地面铺石砖
     pub texture: Option<String>,
+    /// v6.3 参数化材质配方：op(4种图案) × hue1 × hue2(各12档色相) 编码成一个整数。
+    /// 0=无配方；否则 code = op*144 + hue1*12 + hue2 + 1。
+    /// 与 material/pattern 互斥，recipe 优先。编码在 scene JSON 解析时完成。
+    pub recipe: u32,
     /// v5.5 程序化图案：不依赖外部资产也能给几何加材质纹理。
     /// 0=无 / 1=棋盘 / 2=条纹 / 3=噪点；pattern_scale=世界坐标下的重复密度。
     pub pattern: u32,
@@ -437,6 +441,18 @@ impl Scene {
                     // 程序化图案：字符串名转枚举码，未知值回落 0（无图案）
                     pattern: match e.get("pattern").and_then(Value::as_str).unwrap_or("") {
                         "checker" => 1, "stripe" => 2, "noise" => 3, _ => 0,
+                    },
+                    // v6.3 参数化材质配方：op 名 + 两个色相(0-11档) → 一个整数码
+                    recipe: match e.get("recipe").and_then(Value::as_str).unwrap_or("") {
+                        "noise" | "stripe" | "gradient" | "cells" => {
+                            let op = match e.get("recipe").and_then(Value::as_str).unwrap_or("") {
+                                "noise" => 0u32, "stripe" => 1, "gradient" => 2, _ => 3,
+                            };
+                            let h1 = (f32_val(e, "recipe_hue1", 0.0) / 30.0).round() as u32 % 12;
+                            let h2 = (f32_val(e, "recipe_hue2", 180.0) / 30.0).round() as u32 % 12;
+                            op * 144 + h1 * 12 + h2 + 1
+                        }
+                        _ => 0,
                     },
                     pattern_scale: f32_val(e, "pattern_scale", 1.0).max(0.01),
                     // 语义材质预设：marble/brick/wood/terrazzo → 1..4
