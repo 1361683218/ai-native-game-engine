@@ -4,6 +4,11 @@
 
 Rust + wgpu（离屏渲染，无窗口依赖）。所有渲染代码自主可控，AI 能读、能改、能迭代。
 
+**打包 macOS**：`bash tools/package_studio_mac.sh` → `dist/AIGameStudio.dmg`（双击 Studio，
+说一句话生成游戏，点试玩直接开原生窗口；生成的 .agx 在
+`~/Library/Application Support/AI Game Studio/work/`）。bundle 内自带引擎/编译器/音效/模型，
+工作目录用用户可写区——不依赖源码路径。
+
 **桌面端用 Rust（egui/eframe），不是浏览器/Electron**：`crates/studio` 三栏工作台，
 12MB 单文件，中文界面，AI 配置 + 生成 → 编译 → VM → 预览 → 原生窗口试玩。
 也可无头 CLI：`./target/release/studio --cli --prompt "游戏描述" --name 名字 [--provider mock]`

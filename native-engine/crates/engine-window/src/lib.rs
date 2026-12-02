@@ -7,7 +7,7 @@ use engine_renderer::Renderer;
 use engine_scene::Scene;
 use engine_agx::vm::{self, Runtime};
 use engine_agx::parser::Stmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -202,8 +202,13 @@ impl ApplicationHandler for App {
         };
         self.vm = vm_state;
         // v7.6：AI 写 audio_play 时自动启用音效播放器（音效库在 workspace 根 assets/sfx）
-        self.audio = Some(engine_audio::player::AudioPlayer::new(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx")));
+        // bundle 下 cwd 已被 main.rs 切到 Contents/Resources；源码运行时退回编译期路径
+        let sfx = if Path::new("assets/sfx").exists() {
+            PathBuf::from("assets/sfx")
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx")
+        };
+        self.audio = Some(engine_audio::player::AudioPlayer::new(sfx));
         let name = scene.name.clone();
         let count = scene.entities.len();
 

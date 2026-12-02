@@ -60,6 +60,7 @@ pub fn run() {
     studio_tasks::preview(tx.clone(), source, 10);
     drain(&rx);
 
-    println!("\n完成。试玩: ./target/release/native-engine --window studio/work/{}.agx", name);
-    println!("预览: studio/work/preview.png");
+    let game = studio_tasks::work_dir_cli().join(format!("{}.agx", name));
+    println!("\n完成。试玩: {} --window {}", studio_tasks::engine().display(), game.display());
+    println!("预览: {}", studio_tasks::work_dir_cli().join("preview.png").display());
 }

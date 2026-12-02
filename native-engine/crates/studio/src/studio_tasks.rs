@@ -69,22 +69,50 @@ fn extract_agx(text: &str) -> String {
     text.trim().to_string()
 }
 
-/// 项目根（CARGO_MANIFEST_DIR 是 crates/studio，要往上两级才是 workspace 根）
+/// 是否运行在 .app bundle 里（Contents/MacOS/studio → 上有 Info.plist）
+pub fn in_bundle() -> bool { resources_dir().is_some() }
+
+/// .app 的 Contents/Resources 路径；非 bundle 返回 None
+fn resources_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let macos = exe.parent()?;              // Contents/MacOS
+    let contents = macos.parent()?;         // Contents
+    let r = contents.join("Resources");
+    (contents.join("Info.plist").exists()).then_some(r)
+}
+
+/// 资源根：bundle 下是 Contents/Resources（含 bin/ assets/ scenes/），
+/// 源码运行时是 workspace 根。CARGO_MANIFEST_DIR 在打包后指向不存在的编译机路径，
+/// 所以必须运行时检测。
 fn root() -> PathBuf {
+    if let Some(r) = resources_dir() { return r; }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent().and_then(|p| p.parent()).unwrap_or_else(|| Path::new(".")).to_path_buf()
 }
 
+/// 用户可写的工作目录（AI 生成的 .agx 落这里）
 pub fn work_dir_cli() -> PathBuf {
-    let p = root().join("studio").join("work");
+    let p = if in_bundle() {
+        std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| root())
+            .join("Library/Application Support/AI Game Studio/work")
+    } else {
+        root().join("studio").join("work")
+    };
     let _ = std::fs::create_dir_all(&p);
     p
 }
 
 fn work_dir() -> PathBuf { work_dir_cli() }
 
-pub fn agxc() -> PathBuf { root().join("target/release/agxc") }
-pub fn engine() -> PathBuf { root().join("target/release/native-engine") }
+/// 二进制路径：bundle 里在 Contents/Resources/bin/，源码运行时在 target/release/
+pub fn agxc() -> PathBuf {
+    if in_bundle() { resources_dir().unwrap().join("bin/agxc") }
+    else { root().join("target/release/agxc") }
+}
+pub fn engine() -> PathBuf {
+    if in_bundle() { resources_dir().unwrap().join("bin/native-engine") }
+    else { root().join("target/release/native-engine") }
+}
 
 /// AI 生成游戏源码（mock 模式用内置模板）
 pub fn generate(
@@ -150,7 +178,7 @@ fn run_cmd(cmd: &mut Command) -> Result<Value, String> {
     let out = cmd.current_dir(root()).output().map_err(|e| e.to_string())?;
     let s = String::from_utf8_lossy(&out.stdout);
     serde_json::from_str(s.trim()).map_err(|_| {
-        if !out.stderr.is_empty() { String::from_utf8_lossy(&out.stderr)[..200].to_string() }
+        if !out.stderr.is_empty() { String::from_utf8_lossy(&out.stderr).chars().take(200).collect() }
         else { format!("命令失败 (code {:?})", out.status.code()) }
     })
 }

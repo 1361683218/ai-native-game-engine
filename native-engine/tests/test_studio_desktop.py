@@ -52,3 +52,45 @@ class TestStudioCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBundlePaths(unittest.TestCase):
+    """打包后的路径适配：bundle 里 CARGO_MANIFEST_DIR 指向不存在的编译机路径。"""
+
+    def test_script_exists(self):
+        p = ROOT / "tools/package_studio_mac.sh"
+        self.assertTrue(p.exists(), "要有 Studio.app 打包脚本")
+        s = p.read_text()
+        self.assertIn("package_studio_mac", s) or self.assertIn("Contents/Resources", s)
+        self.assertIn("hdiutil create", s)
+        self.assertIn("codesign", s)
+
+    def test_studio_has_bundle_detection(self):
+        s = STUDIO.read_text(encoding="utf-8")
+        self.assertIn("Info.plist", s, "要检测 .app bundle")
+        self.assertIn("Contents/Resources", s)
+        self.assertIn("Library/Application Support", s, "bundle 下工作目录要可写")
+        self.assertIn("Resources/bin", s)
+
+    @unittest.skipUnless((ROOT / "dist/AIGameStudio.dmg").exists(), "dmg 未打包")
+    def test_bundle_structure(self):
+        app = ROOT / "dist/AIGameStudio.app/Contents"
+        self.assertTrue((app / "MacOS/studio").exists())
+        self.assertTrue((app / "Resources/bin/native-engine").exists())
+        self.assertTrue((app / "Resources/bin/agxc").exists())
+        self.assertTrue((app / "Resources/assets/sfx/gm_coin.wav").exists())
+        self.assertTrue((app / "Info.plist").exists())
+
+    @unittest.skipUnless((ROOT / "dist/AIGameStudio.app/Contents/MacOS/studio").exists(), "app 未打包")
+    def test_bundle_cli_runs(self):
+        import subprocess
+        r = subprocess.run(
+            [str(ROOT / "dist/AIGameStudio.app/Contents/MacOS/studio"),
+             "--cli", "--prompt", "打包冒烟", "--name", "bundle_smoke",
+             "--provider", "mock", "--frames", "2"],
+            capture_output=True, text=True, cwd="/tmp", timeout=120,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-400:])
+        self.assertIn("✓ 编译通过", r.stdout)
+        self.assertIn("✓ VM 跑通", r.stdout)
+        self.assertIn("✓ 预览", r.stdout)
