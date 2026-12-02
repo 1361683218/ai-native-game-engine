@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "AI Game Studio 桌面端——egui 三栏工作台"
 

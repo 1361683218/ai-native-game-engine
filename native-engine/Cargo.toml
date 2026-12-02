@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "native-engine"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "AI-native 3D engine built from scratch with Rust + wgpu"
 

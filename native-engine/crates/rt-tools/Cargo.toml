@@ -1,6 +1,6 @@
 [package]
 name = "rt-tools"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "硬件光追诊断工具（rt_probe / rt_demo）"
 

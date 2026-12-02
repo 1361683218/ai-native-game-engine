@@ -1,6 +1,6 @@
 [package]
 name = "agxc"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "AGX 编译器 CLI——把 .agx 编译成 scene JSON"
 

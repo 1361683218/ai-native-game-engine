@@ -1,6 +1,6 @@
 [package]
 name = "engine-math"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "向量/矩阵/视锥——引擎最底层数学库，零外部依赖"
 

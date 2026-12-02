@@ -1,6 +1,6 @@
 [package]
 name = "engine-renderer"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 description = "16 pass 延迟渲染管线——顶层编排器"
 
