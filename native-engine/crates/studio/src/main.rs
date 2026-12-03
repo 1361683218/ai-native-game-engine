@@ -5,6 +5,7 @@
 mod studio_app;
 mod studio_tasks;
 mod studio_cli;
+mod studio_guide;
 
 fn main() -> eframe::Result<()> {
     // CLI 模式：无 GUI 环境一步步做游戏（CI / 远程 / AI 调用）

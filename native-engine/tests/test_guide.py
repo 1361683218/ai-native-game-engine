@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -93,6 +94,22 @@ class TestGuideProtocol(unittest.TestCase):
         answers = iter(["collect", "chill", "score", "none"])
         result = G.guided_brief(lambda q: next(answers))
         self.assertIn("捡东西", result)
+
+
+class TestSingleSource(unittest.TestCase):
+    """Python / MCP / Rust Studio 共用同一份问题 JSON——防止跨语言漂移。"""
+
+    def test_python_reads_shared_json(self):
+        data = json.loads((ROOT / "agx" / "guide_questions.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["schema"], "agx-guide/1")
+        self.assertEqual(list(G.QUESTIONS.keys()), list(data["questions"].keys()))
+        self.assertEqual(G.NEXT, data["next"])
+        self.assertEqual(G.SKIP_WORDS, set(data["skip_words"]))
+
+    def test_first_question_matches_json(self):
+        data = json.loads((ROOT / "agx" / "guide_questions.json").read_text(encoding="utf-8"))
+        self.assertEqual(G.QUESTIONS["core_loop"]["ask"],
+                         data["questions"]["core_loop"]["ask"])
 
 
 class TestGuideMCP(unittest.TestCase):

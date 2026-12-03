@@ -44,6 +44,9 @@ pub struct StudioApp {
     source: String,
     chat: Vec<ChatMsg>,
     chat_input: String,
+    // 引导式对话：AI 主动问第一个问题（不让用户面对空白输入框）
+    guide: crate::studio_guide::Guide,
+    guide_active: bool,
     step: usize,
     step_error: Option<usize>,
     busy: bool,
@@ -75,9 +78,11 @@ impl StudioApp {
             api_key: String::new(),
             game_name: "my-game".into(),
             source: String::new(),
-            chat: vec![ChatMsg { role: Role::System,
-                text: "欢迎使用 AI Game Studio。描述你想做的游戏，我来写 .agx 代码。".into() }],
+            chat: vec![ChatMsg { role: Role::Ai,
+                text: "我先问你几个小问题，比让你凭空描述容易多了——点下面的选项就行。".into() }],
             chat_input: String::new(),
+            guide: crate::studio_guide::Guide::new(),
+            guide_active: true,
             step: 0,
             step_error: None,
             busy: false,
@@ -236,10 +241,87 @@ impl StudioApp {
         });
         ui.separator();
 
-        // 输入框
+        // 引导卡片：AI 主动问封闭选择题，点一下进下一问
+        if self.guide_active {
+            egui::Frame::new().fill(egui::Color32::from_rgb(30, 41, 59))
+                .corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(egui::Color32::from_rgb(167, 139, 250), "✦ AI 先问你");
+                        if ui.small_button("跳过引导").clicked() {
+                            self.guide_active = false;
+                            self.log("已跳过引导——直接在下面描述你想做的游戏即可");
+                        }
+                    });
+                    if let Some(q) = self.guide.current_question() {
+                        ui.label(q["ask"].as_str().unwrap_or(""));
+                        if let Some(hint) = q["hint"].as_str() {
+                            if !hint.is_empty() {
+                                ui.label(egui::RichText::new(hint).small().weak());
+                            }
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(opts) = q["options"].as_array() {
+                                if opts.is_empty() {
+                                    // freeform：一句话输入
+                                    ui.add(egui::TextEdit::singleline(&mut self.chat_input)
+                                        .hint_text("一句话说说你的想法…")
+                                        .desired_width(ui.available_width() - 60.0));
+                                    if ui.button("好了").clicked() {
+                                        let text = self.chat_input.clone();
+                                        let (status, brief) = self.guide.answer(&text);
+                                        self.chat_input.clear();
+                                        self.chat.push(ChatMsg { role: Role::User, text: text.clone() });
+                                        if status == "freeform" { self.finish_guide(&brief); }
+                                    }
+                                } else {
+                                    for o in opts {
+                                        let label = o["label"].as_str().unwrap_or("");
+                                        let desc = o["desc"].as_str().unwrap_or("");
+                                        let text = if desc.is_empty() { label.to_string() }
+                                                   else { format!("{} · {}", label, desc) };
+                                        if ui.button(text).clicked() {
+                                            let id = o["id"].as_str().unwrap_or("").to_string();
+                                            self.chat.push(ChatMsg { role: Role::User, text: label.to_string() });
+                                            let (status, result) = self.guide.answer(&id);
+                                            match status.as_str() {
+                                                "done" => self.finish_guide(&result),
+                                                "need_freeform" => self.log(result),
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                        if let Some(p) = q["progress"].as_str() {
+                            ui.label(egui::RichText::new(p).small().weak());
+                        }
+                    } else {
+                        // 收敛/跳过后保留卡片，给"改一下/重新问"的出口
+                        let brief = self.chat_input.trim();
+                        if brief.is_empty() {
+                            ui.label(egui::RichText::new("已跳过引导——在下面直接描述游戏即可").small().weak());
+                        } else {
+                            ui.label(egui::RichText::new(format!("已收敛：{}", brief)).small());
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.small_button("重新引导").clicked() {
+                                self.guide = crate::studio_guide::Guide::new();
+                                self.guide_active = true;
+                                self.chat_input.clear();
+                            }
+                            if ui.small_button("收起").clicked() { self.guide_active = false; }
+                        });
+                    }
+                });
+            ui.add_space(6.0);
+        }
+
+        // 输入框（"我已经想好了"的逃生口）
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.chat_input)
-                .hint_text("描述游戏，回车发送…").desired_width(ui.available_width() - 70.0));
+                .hint_text("我已想好：描述游戏，回车发送…").desired_width(ui.available_width() - 70.0));
             if ui.add_enabled(!self.busy, egui::Button::new("发送")).clicked() {
                 self.send_chat();
             }
@@ -304,6 +386,18 @@ impl StudioApp {
                 }
             });
         }
+    }
+
+    /// 引导收敛：把 brief 填进输入框（用户可改），提示一键生成。
+    fn finish_guide(&mut self, brief: &str) {
+        self.chat_input = brief.to_string();
+        // 不隐藏卡片——让它显示"已收敛"和重新引导入口，反馈连续
+        let genes = self.guide.suggested_genes();
+        let hint = if genes.is_empty() { String::new() }
+                   else { format!("\n建议基因：{}（社区库可 gene_compose）", genes.join(" + ")) };
+        self.chat.push(ChatMsg { role: Role::Ai,
+            text: format!("好，我大致明白了：{}。按「发送」就开始做。{}", brief, hint) });
+        self.log("[引导] 需求已收敛，可编辑输入框微调后再生成");
     }
 
     // ---- 后台任务 ----

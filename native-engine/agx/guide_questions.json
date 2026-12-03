@@ -1,0 +1,50 @@
+{
+  "schema": "agx-guide/1",
+  "order": ["core_loop", "pace", "feedback", "extra"],
+  "next": {
+    "core_loop": "pace",
+    "pace": "feedback",
+    "feedback": "extra",
+    "extra": null
+  },
+  "skip_words": ["直接做", "随便", "都行", "你来定", "skip", "auto", "默认"],
+  "questions": {
+    "core_loop": {
+      "ask": "先不用想细节——你想要哪种「玩的感觉」？",
+      "hint": "选一个最接近的就行，后面还能改",
+      "options": [
+        {"id": "collect", "label": "到处跑着捡东西", "desc": "轻松、有即时奖励", "genes": ["core.player", "core.collect", "core.hud"]},
+        {"id": "dodge", "label": "躲开追我的东西", "desc": "紧张、有压力", "genes": ["core.player", "core.chaser", "core.hud"]},
+        {"id": "survive", "label": "边捡边躲，撑得越久越好", "desc": "有挑战、有目标", "genes": ["core.player", "core.collect", "core.chaser", "core.hud"]},
+        {"id": "free", "label": "我脑子里已有具体想法", "desc": "直接说，AI 来做", "genes": [], "next": "freeform"}
+      ]
+    },
+    "pace": {
+      "ask": "节奏想要快一点还是慢一点？",
+      "hint": "这决定移动速度和敌人追击强度",
+      "options": [
+        {"id": "chill", "label": "慢悠悠，看风景", "desc": "速度慢、压力小"},
+        {"id": "normal", "label": "刚刚好", "desc": "默认值"},
+        {"id": "fast", "label": "紧张刺激", "desc": "速度快、敌人追得紧"}
+      ]
+    },
+    "feedback": {
+      "ask": "你希望屏幕上直接看到什么？",
+      "hint": "不确定的话选「分数」就对了",
+      "options": [
+        {"id": "score", "label": "分数", "desc": "最直观的反馈"},
+        {"id": "score_hp", "label": "分数 + 血量", "desc": "有输赢压力"},
+        {"id": "color", "label": "不要文字，用颜色变化", "desc": "更含蓄的表达"}
+      ]
+    },
+    "extra": {
+      "ask": "再加一个小花样？（可选，跳过也行）",
+      "hint": "这些都基于现成玩法积木，能稳定跑",
+      "options": [
+        {"id": "powerup", "label": "加个加速道具", "desc": "吃到短暂加速"},
+        {"id": "levels", "label": "分几关，越来越难", "desc": "有推进感"},
+        {"id": "none", "label": "不用了，就这样", "desc": "保持简单"}
+      ]
+    }
+  }
+}

@@ -47,8 +47,13 @@
 | 入口 | 机制 |
 |---|---|
 | MCP | `guide_start` / `guide_answer` 工具 + `guided_game` prompt，外部 AI 也能主动问 |
-| 本地 UI | `game_maker.html` 加载即调 `/api/guide/start`，选项按钮点一下进下一问 |
-| 生成器 | 收敛 brief 直接进 `make_game`，无需改生成逻辑 |
+| Web UI | `game_maker.html` 加载即调 `/api/guide/start`，选项按钮点一下进下一问 |
+| **桌面端** | `studio_app.rs` 的 Agent 面板加载即显示引导卡片（AI 先问），点选项自动进下一问；收敛后保留卡片显示 brief + "重新引导/收起"出口，输入框自动填好可微调 |
+| 生成器 | 收敛 brief 直接进 `make_game` / `send_chat`，无需改生成逻辑 |
+
+**单一数据源**：问题库在 `agx/guide_questions.json`，Python（`guide.py` 优先读它，
+内嵌兜底）和 Rust（`studio_guide.rs`）都读同一份，不会跨语言漂移。
+`tests/test_guide.py::TestSingleSource` 钉住这一点。
 
 ## 四、AI 主导的延续
 

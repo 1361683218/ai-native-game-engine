@@ -88,6 +88,19 @@ NEXT: dict[str, str | None] = {
 
 SKIP_WORDS = {"直接做", "随便", "都行", "你来定", "skip", "auto", "默认"}
 
+# 单一数据源：优先从 JSON 读（Rust Studio 桌面端也读同一份），读不到才用内嵌兜底。
+# 这样 egui 界面 / MCP 工具 / 本地 UI 的引导问题永不漂移。
+_GUIDE_JSON = ROOT / "agx" / "guide_questions.json"
+if _GUIDE_JSON.exists():
+    try:
+        _data = json.loads(_GUIDE_JSON.read_text(encoding="utf-8"))
+        if _data.get("schema") == "agx-guide/1":
+            QUESTIONS = _data["questions"]
+            NEXT = _data["next"]
+            SKIP_WORDS = set(_data["skip_words"])
+    except (json.JSONDecodeError, OSError, KeyError):
+        pass  # 文件坏了也不崩，用内嵌兜底
+
 
 class Guide:
     """引导对话状态机：AI 主动问 → 用户答 → 下一问 → 收敛成 brief。"""
