@@ -4,12 +4,11 @@
 //! 大部分人想不了那么远。这里让 Studio 一打开就在 Agent 面板问第一个封闭选择题。
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
-fn questions_path() -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    root.join("agx/guide_questions.json")
-}
+/// 问题库在编译期嵌入二进制——单一数据源仍是 agx/guide_questions.json，
+/// 但打包成 .app 后不依赖运行时路径（CARGO_MANIFEST_DIR 在 bundle 里指向编译机，
+/// 这是之前踩过的坑）。Python/MCP 侧读同一份文件，没有漂移。
+const GUIDE_JSON: &str = include_str!("../../../agx/guide_questions.json");
 
 /// 引导 session：当前阶段 + 已答 + 收敛后的 brief。
 pub struct Guide {
@@ -21,9 +20,8 @@ pub struct Guide {
 
 impl Guide {
     pub fn new() -> Self {
-        let data = std::fs::read_to_string(questions_path())
+        let data = serde_json::from_str::<Value>(GUIDE_JSON)
             .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .unwrap_or_else(|| json!({
                 "order": ["core_loop", "pace", "feedback", "extra"],
                 "next": {"core_loop": "pace", "pace": "feedback",
@@ -172,6 +170,15 @@ impl Guide {
 #[cfg(test)]
 mod tests {
     use super::Guide;
+
+    #[test]
+    fn embedded_questions_not_empty() {
+        // 打包成 .app 后也应读到完整问题库（编译期嵌入，不依赖运行时路径）
+        let g = Guide::new();
+        let q = g.first_question().expect("嵌入的问题库不能为空");
+        assert_eq!(q["options"].as_array().unwrap().len(), 4);
+        assert!(super::GUIDE_JSON.contains("agx-guide/1"));
+    }
 
     #[test]
     fn ai_asks_first_closed_question() {

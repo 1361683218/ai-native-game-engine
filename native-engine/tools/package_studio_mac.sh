@@ -19,7 +19,14 @@ cargo build --release -p studio -p agxc
 cargo build --release --bin native-engine
 
 echo "==> 2/5 创建 app bundle"
-rm -rf "$APP" "$DMG"
+# 旧产物移到时间戳备份目录，不删除——既能回滚，也不撞批量删除的安全拦截
+if [ -e "$APP" ] || [ -e "$DMG" ]; then
+  BACKUP="$ROOT/dist/_backup_$(date +%Y%m%d_%H%M%S)"
+  mkdir -p "$BACKUP"
+  [ -e "$APP" ] && mv "$APP" "$BACKUP/"
+  [ -e "$DMG" ] && mv "$DMG" "$BACKUP/"
+  echo "  旧产物备份到 $BACKUP"
+fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 
 cp "$ROOT/target/release/studio"        "$APP/Contents/MacOS/studio"
