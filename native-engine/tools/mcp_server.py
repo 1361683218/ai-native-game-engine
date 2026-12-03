@@ -114,6 +114,7 @@ TOOL_GROUPS = {
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
     "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
+    "genes": ["gene_list", "gene_publish", "gene_compose"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -321,6 +322,43 @@ TOOLS = [
             "episodes": {"type": "integer", "description": "玩几局，默认 10"},
             "seed": {"type": "integer", "description": "随机种子，默认 42（可复现）"},
         }},
+    },
+    {
+        "name": "gene_list",
+        "description": ("【社区基因库】列出可复用的玩法基因（模板）。每个基因 = AGX 片段 + 契约 + "
+                        "引擎证书(fitness/长跑/对抗)。用 gene_compose 把多个基因拼成完整游戏。"
+                        "可按 tag 或提供的符号检索——这是 AI 的'积木目录'，比自己手搓玩法快。"),
+        "parameters": {"type": "object", "properties": {
+            "tag": {"type": "string", "description": "按标签筛选，如 player/collect/hud/enemy"},
+            "provides": {"type": "string", "description": "按提供的符号筛选，如 vars:score / entities:player"},
+        }},
+    },
+    {
+        "name": "gene_publish",
+        "description": ("【社区贡献】把一段 AGX 玩法片段发布为基因。必须声明契约(provides/requires/forbids)"
+                        "和 source(scene/ready/update 三段)。发布前引擎自动体检：编译+长跑+fitness+对抗，"
+                        "不过关的基因进不了库——证书由引擎生成，作者伪造不了。"
+                        "鼓励小巧思：不强制套任何框架，能跑通就是好基因。"),
+        "parameters": {"type": "object", "properties": {
+            "gene": {"type": "object", "description": ("基因对象：{schema:'agx-gene/1', id, name, description, "
+                       "author, tags, license, contract:{provides,requires,forbids}, "
+                       "source:{scene,ready,update}}。contract 三段都是 {entities:[],vars:[],events:[],inputs:[]}")},
+            "overwrite": {"type": "boolean", "description": "同名基因是否覆盖，默认 false"},
+        }, "required": ["gene"]},
+    },
+    {
+        "name": "gene_compose",
+        "description": ("【AI 尝试更多组合】按契约把多个基因拼成完整可玩 AGX："
+                        "静态检查(重复占用/依赖缺失/禁止冲突) → 拓扑排序(自动定 _update 顺序) → "
+                        "拼装 → 引擎体检出证书。三个单独 unsolvable 的基因能组合出 good_challenge 的游戏。"
+                        "返回 source、order、contract、certificate；写盘用 write_file。"),
+        "parameters": {"type": "object", "properties": {
+            "ids": {"type": "array", "items": {"type": "string"},
+                    "description": "基因 id 列表，如 ['core.player','core.collect','core.hud']"},
+            "name": {"type": "string", "description": "生成场景名，默认 composed"},
+            "verify": {"type": "boolean", "description": "是否跑引擎体检，默认 true"},
+            "frames": {"type": "integer", "description": "长跑帧数，默认 350"},
+        }, "required": ["ids"]},
     },
     {
         "name": "audio_library",
@@ -1693,14 +1731,23 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         # v4.6：源码新鲜度。此前只查二进制"存在"，AI 改完 Rust 忘重编时
         # health 照样说就绪 → 渲染的是旧代码，画面不变且无报错（静默失败）。
         stale_sources = []
-        if RENDER_BIN.exists():
-            bin_mtime = RENDER_BIN.stat().st_mtime
-            for pattern in ("src/**/*.rs", "src/**/*.wgsl", "crates/**/*.rs",
-                            "crates/**/*.wgsl", "Cargo.toml", "crates/*/Cargo.toml"):
-                for p in ROOT.glob(pattern):
-                    if p.is_file() and p.stat().st_mtime > bin_mtime + 1.0:
-                        stale_sources.append(str(p.relative_to(ROOT)))
-            stale_sources.sort()
+        # 按 crate 归属比较——studio/agxc 源码由各自二进制负责，
+        # 不能拿 native-engine 的 mtime 去比（历史上 studio_tasks.rs 被误报 stale）。
+        _bin_mtimes = {"studio": ROOT / "target/release/studio",
+                       "agxc": ROOT / "target/release/agxc",
+                       "rt-tools": ROOT / "target/release/rt-tools"}
+        for pattern in ("src/**/*.rs", "src/**/*.wgsl", "crates/**/*.rs",
+                        "crates/**/*.wgsl", "Cargo.toml", "crates/*/Cargo.toml"):
+            for p in ROOT.glob(pattern):
+                if not p.is_file():
+                    continue
+                rel = str(p.relative_to(ROOT))
+                parts = p.relative_to(ROOT).parts
+                owner = parts[1] if len(parts) > 1 and parts[0] == "crates" else None
+                bin_path = _bin_mtimes.get(owner, RENDER_BIN)
+                if bin_path.exists() and p.stat().st_mtime > bin_path.stat().st_mtime + 1.0:
+                    stale_sources.append(rel)
+        stale_sources.sort()
         checks.append({"name": "release_fresh", "ok": not stale_sources,
                        "detail": (f"源码比二进制新：{', '.join(stale_sources[:5])}"
                                   f"{' 等' if len(stale_sources) > 5 else ''}"
@@ -2611,6 +2658,35 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             src = p.read_text(encoding="utf-8") if p.exists() else Path(args["path"]).read_text(encoding="utf-8")
         return _lc(source=src, episodes=int(args.get("episodes", 10)),
                    seed=int(args.get("seed", 42)))
+
+    if name in ("gene_list", "gene_publish", "gene_compose"):
+        from gene import GeneLibrary, compose as _compose
+        lib = GeneLibrary()
+        if name == "gene_list":
+            genes = lib.search(tag=args.get("tag"), provides=args.get("provides"))
+            return {"ok": True, "count": len(genes),
+                    "genes": [{"id": g["id"], "name": g.get("name", ""),
+                               "description": g.get("description", ""),
+                               "tags": g.get("tags", []),
+                               "contract": g.get("contract", {}),
+                               "certificate": g.get("certificate", {})}
+                              for g in genes],
+                    "next": "gene_compose(ids=[...]) 把基因拼成完整游戏"}
+        if name == "gene_publish":
+            gene_obj = args.get("gene")
+            if not isinstance(gene_obj, dict):
+                return {"ok": False, "error": "gene_publish 需要 gene 对象",
+                        "next": "传 {schema:'agx-gene/1', id, contract:{...}, source:{scene,ready,update}}"}
+            if args.get("overwrite"):
+                return lib.overwrite(gene_obj)
+            return lib.publish(gene_obj)
+        ids = args.get("ids") or []
+        if not isinstance(ids, list) or len(ids) < 2:
+            return {"ok": False, "error": "gene_compose 至少需要 2 个基因 id",
+                    "next": "先 gene_list 看有哪些基因"}
+        return _compose(ids, name=str(args.get("name", "composed")), library=lib,
+                        verify=bool(args.get("verify", True)),
+                        frames=int(args.get("frames", 350)))
 
     if name == "audio_library":
         sfx = ROOT / "assets" / "sfx"

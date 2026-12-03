@@ -59,6 +59,33 @@
     ],
     "required": []
   },
+  "gene_list": {
+    "params": [
+      "provides",
+      "tag"
+    ],
+    "required": []
+  },
+  "gene_publish": {
+    "params": [
+      "gene",
+      "overwrite"
+    ],
+    "required": [
+      "gene"
+    ]
+  },
+  "gene_compose": {
+    "params": [
+      "frames",
+      "ids",
+      "name",
+      "verify"
+    ],
+    "required": [
+      "ids"
+    ]
+  },
   "audio_library": {
     "params": [],
     "required": []
