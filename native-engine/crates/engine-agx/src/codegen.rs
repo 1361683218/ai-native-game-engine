@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 use super::parser::{Expr, Stmt, StmtKind};
+use super::effects;
 
 #[derive(Clone, Debug)]
 pub struct CompileError {
@@ -44,6 +45,16 @@ pub fn capabilities() -> Value {
         "qualities": QUALITIES,
         "objects": props,
         "methods": METHODS,
+        // 资源效果契约：AI 查能力时就看到"哪些方法只能在 _ready 用"，
+        // 不用等编译错误才知道。和编译器共用 effects::effect_of 单一数据源。
+        "effect_scopes": json!({
+            "alloc_only_in_ready": METHODS.iter()
+                .filter(|m| effects::effect_of(m) == effects::Effect::Alloc)
+                .collect::<Vec<_>>(),
+            "io_allowed_in_update": effects::IO_FUNCTIONS,
+            "rule": "_update 是稳态作用域，禁止结构性分配(alloc)；瞬态与 IO 合法",
+            "why": "alloc 写在 _update 会跨帧单调增长，短评估看不出，长跑必崩",
+        }),
         // v1.9: 方法签名（参数顺序/类型/易混提示）——methods 只有名字，AI 自查时
         // 看不到参数顺序。add_light 的 radius/intensity 都是数字，写反不报错，
         // 是最典型的静默错误。签名与校验器共用同一份实现注释，杜绝文档漂移。

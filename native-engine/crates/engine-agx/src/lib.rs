@@ -5,6 +5,7 @@ pub mod lexer;
 pub mod parser;
 pub mod expand;
 pub mod codegen;
+pub mod effects;
 pub mod vm;
 
 use serde_json::{json, Value};
@@ -35,6 +36,13 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
             "error": e.msg, "next": e.next,
         }),
     };
+    // 资源效果契约：_update 是稳态作用域，禁止结构性分配。
+    // 这不是提示词建议——编译期拒绝，带行号和修复建议。
+    // 必须在 expand 之前跑：expand 只保留 _ready 入口，_update 会被丢掉。
+    // check_stmt 已递归进 if/for/while/try/match，分支里的 alloc 一样抓得到。
+    if let Some(violation) = effects::check_source(&ast) {
+        return violation.to_json();
+    }
     // 加载模型注册表：CLI 传入路径，或项目根 tools/model_registry.json
     let mut registry: HashMap<String, String> = HashMap::new();
     let candidates: Vec<String> = registry_path
@@ -85,6 +93,42 @@ pub fn capabilities() -> Value {
 mod tests {
     use super::compile_source;
     use super::vm;
+
+    #[test]
+    fn effect_system_rejects_alloc_in_update() {
+        // 端到端验收抓过的真 bug：add_entity 写进 _update，
+        // 编译过、90 帧过、350 帧崩 '__kw'。现在编译期就拒绝。
+        let src = "func _update(dt):\n    add_entity(\"x\", \"cube\", Vector3(0,0,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["stage"], "effects");
+        assert_eq!(r["code"], "E_EFFECT");
+        assert_eq!(r["line"], 2, "错误必须带真实行号");
+        assert!(r["next"].as_str().unwrap().contains("_ready"),
+                "修复建议必须可执行: {}", r);
+    }
+
+    #[test]
+    fn effect_system_catches_alloc_nested_in_if() {
+        let src = "func _update(dt):\n    if input_space == 1:\n        add_entity(\"x\", \"cube\", Vector3(0,0,0))";
+        let r = compile_source(src);
+        assert_eq!(r["stage"], "effects", "展开后 if 里的 alloc 也要抓住");
+    }
+
+    #[test]
+    fn effect_system_allows_transient_and_io_in_update() {
+        // 不误伤合法玩法：移动实体 / HUD / 音效 / 事件 / 存档 都在 _update 里正常
+        let src = "func _update(dt):\n    player.position.x = player.position.x + dt\n    hud_text(\"s\", \"hi\", 0.0, 0.0)\n    audio_play(\"coin\")\n    save_set(\"best\", 1)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "瞬态和 IO 效果在稳态作用域合法: {}", r);
+    }
+
+    #[test]
+    fn effect_system_allows_alloc_in_ready() {
+        let src = "func _ready():\n    add_entity(\"x\", \"cube\", Vector3(0,0,0))\n    add_light(Vector3(0,1,0), Vector3(1,1,1), 3, 1)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "_ready 是分配作用域: {}", r);
+    }
 
     #[test]
     fn long_running_logs_do_not_grow() {
