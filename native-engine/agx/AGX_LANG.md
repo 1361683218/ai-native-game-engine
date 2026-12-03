@@ -941,3 +941,40 @@ func _update(dt):
 
 **确定性随机 + 实体池 + persist 数组**三件套解锁了经典玩法：俄罗斯方块真实堆叠、
 贪吃蛇增长、弹幕刷怪、掉落物生成——这些原先答案里都标注"语言做不到"。
+
+## v9.0 实体生命周期（作用域边界）
+
+实体数编译期固定（渲染管线依赖），所以"删除"不是释放 GPU 资源，而是把槽位标记为不存活。
+v9.0 之前靠 `y=-100` 魔法数字表达"死"，判定散落 5 处、AI 要记约定、关卡切换有残留。
+现在每个实体有一等状态 `active`（编译期默认 `true`），由四个动词管理：
+
+```gdscript
+scene "life":
+    quality draft
+
+func _ready():
+    add_entity("e0", "cube", Vector3(0,1,0))
+
+func _update(dt):
+    if input_space == 1:
+        kill_entity("e0")       # active=false + y=-100，槽位保留
+    if input_enter == 1:
+        revive_entity("e0")     # active=true + 恢复初始位置
+    var a = is_active("e0")     # 查询存活 → 1/0，不依赖 y 坐标
+    if input_r == 1:
+        reset_scene()           # 关卡边界：全部实体回快照，清 timers/日志
+```
+
+- `kill_entity(id)`：置 `active=false` 并把 y 移到 -100（渲染兼容），**实体数不变**。
+- `revive_entity(id)`：置 `active=true` 并从编译后快照恢复初始位置——复用同一槽位。
+- `reset_scene()`：**作用域边界**。所有实体、timers、逐帧日志确定性恢复到 `_ready` 后的快照。
+  persist 变量（分数等）**不动**——是否跨关保留由游戏语义决定，引擎不替 AI 做主。
+- `is_active(id)`：返回 `1`/`0`，读 `active` 字段，不再靠比较 y 坐标。
+
+**兼容**：旧动词 `pool_spawn` / `pool_free` / `pool_clear` / `hide_all` / `show_all`
+写入时同步 `active`；`count_alive` / `pool_active` 在 `active` 缺失时回退 `y>=-50`。
+所以混用新旧写法不会得到矛盾结果，历史游戏与考试答案零回归。
+
+**设计动机**：Rust 用所有权把"记得 free"变成编译期保证。这里把"记得 hide_all"
+变成引擎动词 + 确定性的 `reset_scene()` 作用域边界——AI 不用记住清理哪些实体，
+关卡切换一次调用就零残留。这是资源契约层在 AGX 语言里的最后一块。

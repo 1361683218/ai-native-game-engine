@@ -62,6 +62,19 @@ pub fn capabilities() -> Value {
             "rule": "_update 是稳态作用域，禁止结构性分配(alloc)；瞬态与 IO 合法",
             "why": "alloc 写在 _update 会跨帧单调增长，短评估看不出，长跑必崩",
         }),
+        // v9.0 实体生命周期：一等存活状态，替代散落的 y<-50 魔法数字。
+        "lifecycle": json!({
+            "state_field": "entity.active（编译期默认 true，运行时可读写）",
+            "verbs": {
+                "kill_entity(id)": "释放实体：active=false + y=-100（渲染兼容）",
+                "revive_entity(id)": "复用槽位：active=true + 恢复初始位置",
+                "reset_scene()": "作用域边界：所有实体恢复初始快照，清 timers/日志",
+                "is_active(id)": "查询存活：返回 1/0，不依赖 y 坐标",
+            },
+            "rule": "实体数编译期固定，kill 不减实体数只改状态；reset 确定性恢复到 _ready 后的快照",
+            "why": "关卡切换要零残留：靠 AI 手搓 hide_all 会漏，作用域重置是编译期可保证的",
+            "compat": "count_alive/pool_active 兼容旧游戏：active 缺失时回退 y>=-50 判定",
+        }),
         // v1.9: 方法签名（参数顺序/类型/易混提示）——methods 只有名字，AI 自查时
         // 看不到参数顺序。add_light 的 radius/intensity 都是数字，写反不报错，
         // 是最典型的静默错误。签名与校验器共用同一份实现注释，杜绝文档漂移。
@@ -585,6 +598,9 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                             "metallic": 0.0, "roughness": 0.5, "emissive": 0.0, "spin": 0.0,
                             // v6.2 动画混合树：默认字段必须存在，VM 运行时才能改 animation_blend
                             "animation_blend": 0.0,
+                            // v9.0 实体生命周期：active 是一等存活状态。y=-100 仍兼容旧游戏，
+                            // 但判定统一读 active，不再散落 y<-50 魔法数字。
+                            "active": true,
                         });
                         if let Some(a) = args.get(2) {
                             if !matches!(a, Expr::Call(f, _) if f == "__kw") {

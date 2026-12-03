@@ -93,8 +93,12 @@ AI 不需要"觉得能玩"，引擎给数字。
    （实体 96 / 粒子 4096）当场 `E_BUDGET`；不声明也用硬上限兜底。
    `agx_capabilities().budget` 暴露语法和上限，`AGX_LANG.md` 写进文档。
    4 条单测 + 考试 235 检查点零误伤。
-2. **手动释放的等价物**：实体的"生命周期绑定"——某个实体只在第 N 关存在，
-   关卡结束自动回收（Rust drop 的等价）。现在靠 `y=-100` 隐藏，不是真回收。
+2. ~~**实体生命周期绑定**~~（已落地 2026-12-03）：`entity.active` 作为一等存活状态，
+   `kill_entity(id)` / `revive_entity(id)` / `reset_scene()` / `is_active(id)` 四个动词。
+   旧的 pool_*/hide_all 写入时同步 active（混用不矛盾），判定时 active 缺失才回退 y>=-50。
+   `reset_scene()` 恢复编译后场景快照 → 关卡切换零残留（Rust drop 的 AGX 等价）。
+   实体数仍编译期固定、渲染层零改动。4 条单测（含 10 万次 kill/revive 长跑）+
+   考试 235 检查点 + 渲染基线零回归。
 3. **效果系统的 VM 侧执行**：现在只校验 `_update` 不 alloc；
    运行时的 `resource_signature` 已有，但还没和效果表联动做动态预算。
 4. **工位状态机**：工具按创作态/验证态/封印态注入（TOOL_GROUPS 是原型）。

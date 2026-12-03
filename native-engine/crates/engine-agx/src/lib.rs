@@ -93,6 +93,7 @@ pub fn capabilities() -> Value {
 mod tests {
     use super::compile_source;
     use super::vm;
+    use serde_json::json;
 
     #[test]
     fn budget_declared_and_enforced() {
@@ -170,6 +171,105 @@ mod tests {
         let src = "func _ready():\n    add_entity(\"x\", \"cube\", Vector3(0,0,0))\n    add_light(Vector3(0,1,0), Vector3(1,1,1), 3, 1)";
         let r = compile_source(src);
         assert_eq!(r["ok"], true, "_ready 是分配作用域: {}", r);
+    }
+
+    #[test]
+    fn lifecycle_compiles_active_default_true() {
+        // v9.0: 编译期每个实体带 active=true（一等存活状态）
+        let src = "scene \"life\":\n    quality draft\nfunc _ready():\n    add_entity(\"e0\",\"cube\",Vector3(0,1,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "编译应成功: {}", r);
+        let e = &r["scene"]["entities"][0];
+        assert_eq!(e["active"], true, "新实体默认 active=true");
+    }
+
+    #[test]
+    fn lifecycle_kill_revive_reset() {
+        // 三个动词：kill 置 active=false+y=-100，revive 恢复初始位置，reset 整份快照。
+        let src = "scene \"life\":\n    quality draft\nfunc _ready():\n    add_entity(\"e0\",\"cube\",Vector3(2,3,4))\nfunc _update(dt):\n    var a = 0";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+
+        // 初始：存活
+        let e0 = rt.scene["entities"][0].clone();
+        assert_eq!(e0["active"], true);
+        assert_eq!(e0["position"][1], 3.0);
+
+        // kill：active=false，y=-100，实体数不变
+        let kill = crate::parser::Stmt::at(1, crate::parser::StmtKind::Call(
+            "kill_entity".into(), vec![crate::parser::Expr::Str("e0".into())]));
+        rt.step(&[kill], 0.016).unwrap();
+        assert_eq!(rt.scene["entities"].as_array().unwrap().len(), 1, "kill 不减实体数");
+        assert_eq!(rt.scene["entities"][0]["active"], false);
+        assert_eq!(rt.scene["entities"][0]["position"][1], -100.0);
+
+        // revive：恢复 active=true + 初始位置(2,3,4)
+        let revive = crate::parser::Stmt::at(2, crate::parser::StmtKind::Call(
+            "revive_entity".into(), vec![crate::parser::Expr::Str("e0".into())]));
+        rt.step(&[revive], 0.016).unwrap();
+        assert_eq!(rt.scene["entities"][0]["active"], true);
+        assert_eq!(rt.scene["entities"][0]["position"][0], 2.0, "revive 恢复初始 x");
+        assert_eq!(rt.scene["entities"][0]["position"][1], 3.0, "revive 恢复初始 y");
+        assert_eq!(rt.scene["entities"][0]["position"][2], 4.0, "revive 恢复初始 z");
+
+        // 改动实体位置后 reset_scene：确定性回到快照
+        rt.scene["entities"][0]["position"][1] = json!(99.0);
+        let reset = crate::parser::Stmt::at(3, crate::parser::StmtKind::Call(
+            "reset_scene".into(), vec![]));
+        rt.step(&[reset], 0.016).unwrap();
+        assert_eq!(rt.scene["entities"][0]["position"][1], 3.0, "reset 恢复快照位置");
+        assert_eq!(rt.scene["entities"][0]["active"], true, "reset 恢复快照 active");
+    }
+
+    #[test]
+    fn lifecycle_is_active_and_old_verbs_sync() {
+        // is_active 读 active；旧动词 pool_clear/hide_all 写时同步 active（混用不矛盾）。
+        let src = "scene \"life\":\n    quality draft\nfunc _ready():\n    add_entity(\"e0\",\"cube\",Vector3(0,1,0))\nfunc _update(dt):\n    var a = 0";
+        let (scene, _body) = vm::prepare(src).unwrap();
+        let mut rt = vm::Runtime::new(scene);
+
+        let is_active = crate::parser::Stmt::at(1, crate::parser::StmtKind::Var(
+            "alive".into(),
+            crate::parser::Expr::Call("is_active".into(), vec![crate::parser::Expr::Str("e0".into())]),
+            None));
+        rt.step(&[is_active.clone()], 0.016).unwrap();
+        assert_eq!(rt.vars["alive"], json!(1), "初始 is_active=1");
+
+        // hide_all 同步 active=false
+        let hide = crate::parser::Stmt::at(2, crate::parser::StmtKind::Call(
+            "hide_all".into(), vec![crate::parser::Expr::Str("e".into())]));
+        rt.step(&[hide], 0.016).unwrap();
+        assert_eq!(rt.scene["entities"][0]["active"], false, "hide_all 同步 active=false");
+        rt.vars.remove("alive");
+        rt.step(&[is_active.clone()], 0.016).unwrap();
+        assert_eq!(rt.vars["alive"], json!(0), "hide_all 后 is_active=0");
+
+        // show_all 同步 active=true
+        let show = crate::parser::Stmt::at(3, crate::parser::StmtKind::Call(
+            "show_all".into(), vec![crate::parser::Expr::Str("e".into())]));
+        rt.step(&[show], 0.016).unwrap();
+        rt.vars.remove("alive");
+        rt.step(&[is_active.clone()], 0.016).unwrap();
+        assert_eq!(rt.vars["alive"], json!(1), "show_all 后 is_active=1");
+    }
+
+    #[test]
+    fn lifecycle_long_run_no_growth() {
+        // 长跑 10 万次 kill/revive：实体数恒定，active 正确，无残留。
+        let src = "scene \"life\":\n    quality draft\nfunc _ready():\n    add_entity(\"e0\",\"cube\",Vector3(0,1,0))\nfunc _update(dt):\n    var a = 0";
+        let (scene, _body) = vm::prepare(src).unwrap();
+        let kill = crate::parser::Stmt::at(1, crate::parser::StmtKind::Call(
+            "kill_entity".into(), vec![crate::parser::Expr::Str("e0".into())]));
+        let revive = crate::parser::Stmt::at(2, crate::parser::StmtKind::Call(
+            "revive_entity".into(), vec![crate::parser::Expr::Str("e0".into())]));
+        let mut rt = vm::Runtime::new(scene);
+        for _ in 0..100_000 {
+            rt.step(&[kill.clone()], 0.016).unwrap();
+            rt.step(&[revive.clone()], 0.016).unwrap();
+        }
+        assert_eq!(rt.scene["entities"].as_array().unwrap().len(), 1, "10万次循环实体数恒为1");
+        assert_eq!(rt.scene["entities"][0]["active"], true, "循环结束状态正确");
     }
 
     #[test]

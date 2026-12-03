@@ -30,6 +30,8 @@ pub fn effect_of(method: &str) -> Effect {
         | "add_component" | "frame_subject" => Effect::Alloc,
         "audio_play" | "net_send" | "save_set" | "save_get" | "emit"
         | "print" | "audio_stop" => Effect::Io,
+        // 生命周期动词：复用槽位/恢复快照，不增加实体总数，稳态期合法。
+        "kill_entity" | "revive_entity" | "reset_scene" | "is_active" => Effect::Transient,
         _ => Effect::Transient,
     }
 }
@@ -39,6 +41,12 @@ pub fn effect_of(method: &str) -> Effect {
 pub const IO_FUNCTIONS: &[&str] = &[
     "audio_play", "audio_stop", "net_send", "net_peer", "net_alive",
     "save_set", "save_get", "emit", "print",
+];
+
+/// v9.0 实体生命周期动词：显式登记为 Transient（_update 合法）。
+/// 它们只改已有实体的状态位，不新增实体，所以不破坏"实体数编译期固定"。
+pub const LIFECYCLE_FUNCTIONS: &[&str] = &[
+    "kill_entity", "revive_entity", "reset_scene", "is_active",
 ];
 
 /// 作用域：_ready 是分配期，_update 是稳态期。

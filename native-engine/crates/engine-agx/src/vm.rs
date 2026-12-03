@@ -124,10 +124,14 @@ pub struct Runtime {
     pub errors: Vec<Value>,    // v1.0: try 捕获的错误，进 trace 可评分
     // 持续运行模式：累计产生的日志条数（回收后仍保留计数，用来算资源斜率）
     log_recycled: usize,
+    // v9.0 实体生命周期作用域：编译后场景的快照。reset_scene() 确定性恢复到这里，
+    // 关卡切换零残留。存 scene 的深拷贝，不含 vars（persist 由游戏自己决定清不清）。
+    initial_scene: Value,
 }
 
 impl Runtime {
     pub fn new(scene: Value) -> Runtime {
+        let initial_scene = scene.clone();  // v9.0: 作用域快照，reset_scene 恢复到这里
         Runtime {
             vars: HashMap::new(),
             suspend: None,
@@ -142,6 +146,7 @@ impl Runtime {
             timers: HashMap::new(),
             errors: Vec::new(),
             log_recycled: 0,
+            initial_scene,
         }
     }
 
@@ -448,6 +453,7 @@ impl Runtime {
                                     if let Some(p) = e["position"].as_array_mut() {
                                         for k in 0..3.min(p.len()) { p[k] = json!(pos[k]); }
                                     }
+                                    e["active"] = json!(true);  // v9.0: 同步生命周期状态
                                     spawned = i as f64;
                                     break;
                                 }
@@ -466,6 +472,7 @@ impl Runtime {
                                     if let Some(p) = e["position"].as_array_mut() {
                                         if p.len() > 1 { p[1] = json!(-100.0); }
                                     }
+                                    e["active"] = json!(false);  // v9.0: 同步生命周期状态
                                     break;
                                 }
                                 n += 1;
@@ -480,8 +487,69 @@ impl Runtime {
                                 if let Some(p) = e["position"].as_array_mut() {
                                     if p.len() > 1 { p[1] = json!(-100.0); }
                                 }
+                                e["active"] = json!(false);  // v9.0: 同步生命周期状态
                             }
                         }
+                    }
+                    // v9.0 实体生命周期作用域：一等存活状态，替代 y=-100 魔法数字。
+                    // kill 不减实体数（编译期固定），只置 active=false + 移出场外（渲染兼容）。
+                    "kill_entity" => {
+                        let id = vals.first().and_then(|v| v.as_str()).ok_or_else(||
+                            verr(s.line, "kill_entity 需要实体 id".into(),
+                                 "kill_entity(\"enemy0\")".into()))?;
+                        let mut found = false;
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            for e in ents.iter_mut() {
+                                if e["id"].as_str() == Some(id) {
+                                    e["active"] = json!(false);
+                                    if let Some(p) = e["position"].as_array_mut() {
+                                        if p.len() > 1 { p[1] = json!(-100.0); }
+                                    }
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !found {
+                            return Err(verr(s.line, format!("kill_entity 找不到实体 '{}'", id),
+                                "用 scene_state 看实体 id；先 add_entity 再 kill".into()));
+                        }
+                    }
+                    // revive 复用槽位：active=true + 恢复初始位置（从快照按 id 找）。
+                    "revive_entity" => {
+                        let id = vals.first().and_then(|v| v.as_str()).ok_or_else(||
+                            verr(s.line, "revive_entity 需要实体 id".into(),
+                                 "revive_entity(\"enemy0\")".into()))?;
+                        let home = self.initial_scene["entities"].as_array()
+                            .and_then(|es| es.iter().find(|e| e["id"].as_str() == Some(id)))
+                            .and_then(|e| e["position"].as_array().cloned());
+                        let mut found = false;
+                        if let Some(ents) = self.scene["entities"].as_array_mut() {
+                            for e in ents.iter_mut() {
+                                if e["id"].as_str() == Some(id) {
+                                    e["active"] = json!(true);
+                                    if let Some(pos) = &home { e["position"] = json!(pos); }
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !found {
+                            return Err(verr(s.line, format!("revive_entity 找不到实体 '{}'", id),
+                                "用 scene_state 看实体 id；先 add_entity 再 revive".into()));
+                        }
+                    }
+                    // reset_scene：作用域边界，确定性恢复整份场景快照 + 清 timers/逐帧日志。
+                    // persist 变量（vars）不动——分数是否跨关保留由游戏语义决定，引擎不替 AI 做主。
+                    "reset_scene" => {
+                        self.scene = self.initial_scene.clone();
+                        self.timers.clear();
+                        self.prints.clear();
+                        self.events.clear();
+                        self.errors.clear();
+                        self.suspend = None;
+                        self.coroutine_done = false;
+                        self.current_index = 0;
                     }
                     // v7.8 批量实体：按 id 前缀操作，AI 写 tetris/invaders 不用逐个手搓
                     "move_all" | "hide_all" | "show_all" | "reset_all" => {
@@ -505,12 +573,14 @@ impl Runtime {
                                         if let Some(p) = e["position"].as_array_mut() {
                                             if p.len() > 1 { p[1] = json!(hidden); }
                                         }
+                                        e["active"] = json!(false);  // v9.0: 同步生命周期状态
                                     }
                                     "show_all" | "reset_all" => {
                                         // show_all 回原位：从 _ready 初始快照取；简化为回到 y=1
                                         if let Some(p) = e["position"].as_array_mut() {
                                             if p.len() > 1 { p[1] = json!(1.0); }
                                         }
+                                        e["active"] = json!(true);  // v9.0: 同步生命周期状态
                                     }
                                     _ => {}
                                 }
@@ -1144,6 +1214,18 @@ fn value_key(v: &Value) -> String {
     }
 }
 
+/// 实体是否存活（v9.0 生命周期单一判定点）。
+/// 新实体有 active 布尔字段，优先读它；旧场景 JSON 没有该字段时回退 y>=-50 魔法数字，
+/// 保证历史游戏/考试答案零回归。所有存活判定（is_active/pool_active）都走这里，
+/// 消除 y<-50 散落多处的漂移风险。
+fn entity_alive(e: &Value) -> bool {
+    if let Some(a) = e.get("active") {
+        return a.as_bool().unwrap_or(false);
+    }
+    e["position"].as_array().and_then(|p| p.get(1)).and_then(|v| v.as_f64())
+        .map(|y| y >= -50.0).unwrap_or(false)
+}
+
 fn value_as_str(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
@@ -1455,7 +1537,19 @@ fn eval_call(
             let t = vars.get("__state_time").and_then(|v| v.as_f64()).unwrap_or(0.0);
             return Ok(json!((vars.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0) - t).max(0.0)));
         }
-        // v7.9 实体池活跃数：pool_active(prefix) → 未隐藏(y>=-50)的实体数
+        // v9.0 单个实体存活查询：is_active(id) → 1/0。编译期新实体有 active 字段；
+        // 旧场景 JSON 没有 active 时回退 y>=-50，保证历史游戏零回归。
+        "is_active" => {
+            if vals.len() != 1 {
+                return Err(verr(line, "is_active 需要实体 id".into(), "is_active(\"enemy0\")".into()));
+            }
+            let id = vals[0].as_str().unwrap_or("");
+            let alive = _scene["entities"].as_array().and_then(|es| {
+                es.iter().find(|e| e["id"].as_str() == Some(id))
+            }).map(|e| entity_alive(e)).unwrap_or(false);
+            return Ok(json!(if alive { 1 } else { 0 }));
+        }
+        // v7.9 实体池活跃数：pool_active(prefix) → 存活实体数（active 优先，y 兜底）
         "pool_active" => {
             if vals.len() != 1 {
                 return Err(verr(line, "pool_active 需要 id 前缀".into(), "pool_active(\"enemy\")".into()));
@@ -1463,8 +1557,7 @@ fn eval_call(
             let prefix = vals[0].as_str().unwrap_or("");
             let n = _scene["entities"].as_array().map(|es| es.iter().filter(|e| {
                 let idok = e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false);
-                let y = e["position"].as_array().and_then(|p| p.get(1)).and_then(|v| v.as_f64()).unwrap_or(-100.0);
-                idok && y >= -50.0
+                idok && entity_alive(e)
             }).count()).unwrap_or(0);
             return Ok(json!(n));
         }
