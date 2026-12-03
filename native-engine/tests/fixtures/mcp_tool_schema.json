@@ -75,6 +75,20 @@
       "gene"
     ]
   },
+  "guide_start": {
+    "params": [
+      "initial_brief"
+    ],
+    "required": []
+  },
+  "guide_answer": {
+    "params": [
+      "answer"
+    ],
+    "required": [
+      "answer"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",

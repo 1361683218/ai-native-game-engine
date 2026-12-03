@@ -30,6 +30,7 @@ import mcp_server as mcp   # noqa: E402
 import contract as _contract  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "game_maker.html"
+_guide = None  # 引导式对话 session（AI 主动问第一个问题）
 
 # 对话生成 AGX 的 system prompt（比 llm.system_prompt 更聚焦"做游戏"）
 MAKE_PROMPT = """你是 AGX 游戏程序员。用户说想要什么游戏，你直接写出完整可运行的 AGX 代码。
@@ -279,7 +280,31 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._json({"ok": False, "error": "JSON 无效"}, 400)
             return
-        if p == "/api/make":
+        if p == "/api/guide/start":
+            # AI 主动问第一个问题——不让用户面对空白输入框
+            from guide import Guide
+            global _guide
+            _guide = Guide(initial_brief=str(body.get("initial_brief", "")) or None)
+            q = _guide.next_question()
+            if q is None:
+                self._json({"ok": True, "status": "done", "brief": _guide.brief()})
+            else:
+                self._json({"ok": True, "status": "asking", "question": q})
+        elif p == "/api/guide/answer":
+            from guide import Guide
+            if "_guide" not in globals() or _guide is None:
+                self._json({"ok": False, "error": "先调 /api/guide/start"}, 400)
+                return
+            r = _guide.answer(str(body.get("answer", "")))
+            q = _guide.next_question()
+            if q is not None:
+                r["next_question"] = q
+            else:
+                r["status"] = "done"
+                r["brief"] = _guide.brief()
+                r["suggested_genes"] = _guide.spec().get("suggested_genes", [])
+            self._json(r)
+        elif p == "/api/make":
             png = gr.LAST_PNG if gr.LAST_PNG and Path(gr.LAST_PNG).exists() else None
             self._json(make_game(str(body.get("brief", "")), image=png))
         elif p == "/api/improve":

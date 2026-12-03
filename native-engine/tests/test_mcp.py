@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 72)  # 69 + gene_list/gene_publish/gene_compose（社区基因协议层）
+        self.assertEqual(len(tools), 74)  # 72 + guide_start/guide_answer（AI 主动问的引导协议）
         for expected in ("compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm",
                          "new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
@@ -90,7 +90,7 @@ class TestMCPProtocol(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "iterate_scene"}},
         ])
         self.assertIn("prompts", responses[0]["result"]["capabilities"])
-        self.assertEqual(len(responses[1]["result"]["prompts"]), 3)
+        self.assertEqual(len(responses[1]["result"]["prompts"]), 4)  # +guided_game（AI 主动问的引导协议）
         text = responses[2]["result"]["messages"][0]["content"]["text"]
         self.assertIn("preview", text)
         self.assertIn("undo", text)

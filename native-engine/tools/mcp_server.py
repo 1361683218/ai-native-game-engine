@@ -58,6 +58,7 @@ _history: list[dict[str, Any]] = []
 _gpu_caps_cache: dict[str, Any] | None = None
 _last_diagnosis: dict[str, Any] | None = None
 _undo_stack: list[dict[str, Any]] = []  # 每次变更前的快照，undo 用
+_guide_session: Any = None  # 引导式对话状态（AI 主动问第一个问题）
 
 
 def _snapshot() -> None:
@@ -108,6 +109,7 @@ WORKFLOW = [
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
     "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect"],
+    "guide": ["guide_start", "guide_answer"],
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
@@ -345,6 +347,26 @@ TOOLS = [
                        "source:{scene,ready,update}}。contract 三段都是 {entities:[],vars:[],events:[],inputs:[]}")},
             "overwrite": {"type": "boolean", "description": "同名基因是否覆盖，默认 false"},
         }, "required": ["gene"]},
+    },
+    {
+        "name": "guide_start",
+        "description": ("【引导式对话的起点】AI 主动问第一个问题，而不是给用户空白输入框。"
+                        "大部分人想不了那么远，所以第一问是带选项的封闭题（'想哪种玩的感觉'），"
+                        "用户答完自动给下一问，几轮收敛成 brief。"
+                        "返回 question + options；把 option.id 喂回 guide_answer。"
+                        "用户说'直接做/随便'可跳过。不强制——有想法的用户直接 make_game 即可。"),
+        "parameters": {"type": "object", "properties": {
+            "initial_brief": {"type": "string", "description": "用户已说的想法（可选，有就跳过引导）"},
+        }},
+    },
+    {
+        "name": "guide_answer",
+        "description": ("引导对话：提交用户对当前问题的回答（option id 或自然语言），"
+                        "返回 status + 下一问 + 收敛后的 brief。答完自动推进，不用手动翻页。"
+                        "status=done 时把 brief 交给生成器。"),
+        "parameters": {"type": "object", "properties": {
+            "answer": {"type": "string", "description": "选项 id 或自然语言；'直接做/随便'跳过引导"},
+        }, "required": ["answer"]},
     },
     {
         "name": "gene_compose",
@@ -1212,12 +1234,37 @@ def _closest(word: str, candidates: list[str]) -> str | None:
 
 
 def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    global _current, _history, _last_diagnosis, _undo_stack
+    global _current, _history, _last_diagnosis, _undo_stack, _guide_session
 
     # 统一契约校验：缺参/未知参数/enum 非法都在入口拦下，不让 AI 拿到假成功或崩溃
     problem = _validate_tool_args(name, args)
     if problem:
         return problem
+
+    if name in ("guide_start", "guide_answer"):
+        from guide import Guide
+        if name == "guide_start":
+            _guide_session = Guide(initial_brief=args.get("initial_brief") or None)
+            q = _guide_session.next_question()
+            if q is None:
+                return {"ok": True, "status": "done", "brief": _guide_session.brief(),
+                        "hint": "用户已给想法，直接用 make_game"}
+            return {"ok": True, "status": "asking", "question": q,
+                    "hint": "把 question.ask + options 展示给用户，取其一个 option.id 调 guide_answer"}
+        if _guide_session is None:
+            return {"ok": False, "error": "没有进行中的引导对话",
+                    "next": "先调用 guide_start"}
+        r = _guide_session.answer(str(args.get("answer", "")))
+        q = _guide_session.next_question()
+        out = dict(r)
+        if q is not None:
+            out["next_question"] = q
+        else:
+            out["status"] = "done"
+            out["brief"] = _guide_session.brief()
+            out["suggested_genes"] = _guide_session.spec().get("suggested_genes", [])
+            out["next"] = "把 brief 交给 game_maker.make_game；suggested_genes 可给 gene_compose 参考"
+        return out
 
     if name in ("save_agix", "load_agix", "list_agix", "validate_agix"):
         if name == "save_agix":
@@ -3019,13 +3066,30 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
         return rpc_result(rid, {"tools": wire_tools})
     if method == "prompts/list":
         return rpc_result(rid, {"prompts": [
+            {"name": "guided_game", "description": "【用户没想清楚时先用这个】AI 主动问引导问题，不让用户面对空白输入框"},
             {"name": "build_scene", "description": "从零搭一个可渲染场景的标准工作流（含工具调用顺序）"},
             {"name": "iterate_scene", "description": "看渲染诊断后用 patch/preview/undo 迭代画面"},
             {"name": "cinematic_video", "description": "给场景装数据化运镜轨道并抽查首中尾帧，生成演示视频"},
         ]})
     if method == "prompts/get":
         name = request.get("params", {}).get("name")
-        if name == "build_scene":
+        if name == "guided_game":
+            text = (
+                "用户说'想做个游戏'但没说清楚时——不要丢一个空白输入框让他描述。"
+                "大部分人想不了那么远，'" + "你做什么游戏？'是个坏问题。\n"
+                "正确做法：\n"
+                "1) guide_start() —— AI 主动问第一个问题，是带选项的封闭题"
+                "（'想哪种玩的感觉'），用户点一下就能答\n"
+                "2) 把 question.ask 和 options 展示给用户，收一个 option.id\n"
+                "3) guide_answer(id) 自动给下一问；重复直到 status=done\n"
+                "4) done 时拿 brief 和 suggested_genes：brief 交给 game_maker，"
+                "suggested_genes 可给 gene_compose 搭骨架\n"
+                "5) 用户说'直接做/随便'会跳过引导；他若一开始就说清楚了，"
+                "直接用 guide_start(initial_brief=...) 或跳过引导直接做\n"
+                "原则：引导是帮用户把模糊感觉收敛成规格，不是审问。"
+                "每轮只问一个、都是封闭题、随时可跳。"
+            )
+        elif name == "build_scene":
             text = (
                 "用 native-engine 工具从零搭场景：\n" + "\n".join(WORKFLOW) +
                 "\n更快的方式：scene_templates 选一个模板 → load_template → render 看画面 → patch_scene 微调。"

@@ -72,18 +72,26 @@
       <p>AI 写代码 → 自己跑 → 看画面和你的操作 → 自己改。你只管说想要什么、按 WASD 玩。</p>
     </div>
     <div class="card">
-      <h2>告诉 AI 你想要什么游戏</h2>
-      <div class="sub">例如："一个霓虹跑酷，吃发光方块得分，别跑出边界"</div>
-      <div class="make-row">
-        <input id="brief" placeholder="描述你的游戏…" value="一个霓虹跑酷，吃发光方块得分，别跑出边界">
-        <button class="btn-primary" id="btnMake">✨ 生成游戏</button>
+      <h2>AI 先问你几个小问题</h2>
+      <div class="sub">不用想清楚——点一下就行。想直接说也可以，用下面的输入框。</div>
+      <div class="ai-say" id="guideBox">
+        <div class="av">✦</div>
+        <div style="flex:1">
+          <div id="guideAsk">让 AI 想想先问什么…</div>
+          <div id="guideHint" class="sub" style="margin:4px 0 0"></div>
+          <div id="guideOptions" style="display:flex;flex-wrap:wrap;gap:7px;margin-top:10px"></div>
+        </div>
+      </div>
+      <div class="make-row" style="margin-top:12px">
+        <input id="brief" placeholder="我已经想好了，直接说…">
+        <button class="btn-ghost" id="btnMake">跳过引导，直接生成</button>
       </div>
       <div class="ai-say" id="aiSay" style="display:none">
         <div class="av">✦</div><div style="flex:1"><div id="aiText"></div><div class="fitness" id="fitnessBox" style="display:none"></div></div>
       </div>
       <div class="status" id="makeStatus"></div>
       <div class="cycle" id="cycle">
-        <span class="on">1 你说需求</span><span>2 AI 写代码</span><span>3 校验</span>
+        <span class="on">1 AI 引导</span><span>2 AI 写代码</span><span>3 校验</span>
         <span>4 你能玩</span><span>5 AI 看图复盘</span><span>6 改进重跑</span>
       </div>
     </div>
@@ -171,6 +179,37 @@ async function poll(){
   }catch(e){}
 }
 setInterval(poll,300);
+
+// ── 引导式对话：AI 主动问第一个问题，不让用户面对空白输入框 ──
+function showQuestion(q){
+  if(!q){return;}
+  $("guideAsk").textContent=q.ask;
+  $("guideHint").textContent=q.hint||"";
+  const box=$("guideOptions");box.innerHTML="";
+  (q.options||[]).forEach(o=>{
+    const b=document.createElement("button");
+    b.className="btn-ghost";b.textContent=o.label+(o.desc?" · "+o.desc:"");
+    b.onclick=()=>answerGuide(o.id);box.appendChild(b);
+  });
+}
+async function answerGuide(id){
+  const r=await api("/api/guide/answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({answer:id})});
+  if(r.status==="done"){
+    $("brief").value=r.brief||"";
+    $("guideAsk").textContent="好，我大致明白了。点「生成」就开做。";
+    $("guideHint").textContent=r.brief||"";
+    $("guideOptions").innerHTML="";
+    statusEl("makeStatus","✓ 需求已收敛，可以生成了","ok");
+  }else if(r.next_question){showQuestion(r.next_question);}
+}
+async function startGuide(){
+  try{
+    const r=await api("/api/guide/start",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(r.status==="asking")showQuestion(r.question);
+    else if(r.status==="done"){$("brief").value=r.brief||"";$("guideAsk").textContent="你已经说清楚了，直接生成吧。";}
+  }catch(e){$("guideAsk").textContent="想做什么游戏？直接在下面说就行。";}
+}
+startGuide();
 
 $("btnMake").onclick=async()=>{
   const brief=$("brief").value.trim();if(!brief){statusEl("makeStatus","先说想要什么游戏","err");return;}

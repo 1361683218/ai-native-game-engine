@@ -34,15 +34,36 @@ func _update(dt):
 
 @unittest.skipUnless((ROOT / "target/release/agxc").exists(), "agxc 未编译")
 class TestLongRunCheck(unittest.TestCase):
-    def test_short_window_misses_dead_code(self):
-        """90 帧内计时器没到 10 秒 → 短评估看起来正常（这正是陷阱）。"""
-        r = p._run(DEAD_CODE, 90, "d")
-        self.assertTrue(r.get("ok"), "短窗口应看起来正常（否则不算陷阱）")
+    def test_dead_code_now_rejected_at_compile_time(self):
+        """这个历史陷阱（_update 里 add_entity）现在编译期就被效果系统拦住。
+
+        比原来的"短评估看不见、长跑才抓"更强——根本进不了运行时。
+        保留本测试钉住这个进步，防止有人撤掉效果系统后陷阱复活。
+        """
+        import mcp_server as mcp
+        r = mcp.handle_tool("compile_agx", {"source": DEAD_CODE})
+        self.assertFalse(r.get("ok"), "陷阱源码必须被编译期拒绝")
+        self.assertEqual(r.get("stage"), "effects",
+                         "拒绝必须来自资源效果系统（而非别的校验）")
 
     def test_long_run_catches_crash(self):
-        """长跑触发隐藏分支 → 必须抓到崩溃。"""
-        check = p.long_run_check(DEAD_CODE, frames=350)
-        self.assertFalse(check["ok"], "长跑崩溃必须被抓到")
+        """长跑守卫本身仍有效——用一个不触发效果系统的运行时陷阱验证。
+
+        效果系统拦的是结构性分配；数组越界是运行时错误，归 long_run_check 管。
+        """
+        runtime_trap = '''scene "trap":
+    quality draft
+func _ready():
+    add_entity("p","cube",Vector3(0,1,0))
+func _update(dt):
+    persist timer = 0
+    timer = timer + dt
+    if timer >= 10:
+        var arr = [1,2,3]
+        var x = arr[9]
+'''
+        check = p.long_run_check(runtime_trap, frames=350)
+        self.assertFalse(check["ok"], "长跑触发的运行时错误必须被抓到")
         self.assertTrue(check["failures"])
         self.assertIn("长跑崩溃", check["hint"])
 
