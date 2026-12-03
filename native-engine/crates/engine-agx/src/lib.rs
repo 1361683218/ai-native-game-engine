@@ -95,6 +95,48 @@ mod tests {
     use super::vm;
 
     #[test]
+    fn budget_declared_and_enforced() {
+        let src = "scene \"b\":\n    budget_entities 3\nfunc _ready():\n    add_entity(\"a\",\"cube\",Vector3(0,0,0))\n    add_entity(\"b\",\"cube\",Vector3(1,0,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "2 实体在预算 3 内: {}", r);
+        assert_eq!(r["scene"]["budget_entities"].as_f64(), Some(3.0));
+        let over = "scene \"b\":\n    budget_entities 1\nfunc _ready():\n    add_entity(\"a\",\"cube\",Vector3(0,0,0))\n    add_entity(\"b\",\"cube\",Vector3(1,0,0))";
+        let r = compile_source(over);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["code"], "E_BUDGET");
+        assert!(r["error"].as_str().unwrap().contains("超过预算"), "{}", r);
+    }
+
+    #[test]
+    fn budget_expanded_for_loop_counted() {
+        // for 循环在 expand 摊平后必须按展开数量计数——不能只数语句条数
+        let src = "scene \"b\":\n    budget_entities 2\nfunc _ready():\n    for i in range(5):\n        add_entity(\"e\" + str(i),\"cube\",Vector3(0,0,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "5 个展开实体超预算 2 必须拒绝: {}", r);
+        assert_eq!(r["code"], "E_BUDGET");
+    }
+
+    #[test]
+    fn budget_hard_cap_without_declaration() {
+        // 不声明预算也要有兜底硬上限（96），防止 AI 静默堆满实体
+        let mut src = String::from("scene \"b\":\n    quality draft\nfunc _ready():\n");
+        for i in 0..97 {
+            src.push_str(&format!("    add_entity(\"e{}\",\"cube\",Vector3(0,0,0))\n", i));
+        }
+        let r = compile_source(&src);
+        assert_eq!(r["ok"], false, "97 实体超硬上限 96: {}", r);
+        assert_eq!(r["code"], "E_BUDGET");
+    }
+
+    #[test]
+    fn budget_value_cannot_exceed_hard_cap() {
+        let src = "scene \"b\":\n    budget_entities 9999\nfunc _ready():\n    var x = 0";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "预算值本身不能超过引擎硬上限: {}", r);
+        assert_eq!(r["code"], "E_BUDGET");
+    }
+
+    #[test]
     fn effect_system_rejects_alloc_in_update() {
         // 端到端验收抓过的真 bug：add_entity 写进 _update，
         // 编译过、90 帧过、350 帧崩 '__kw'。现在编译期就拒绝。

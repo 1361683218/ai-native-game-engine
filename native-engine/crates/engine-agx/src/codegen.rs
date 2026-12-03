@@ -47,6 +47,13 @@ pub fn capabilities() -> Value {
         "methods": METHODS,
         // 资源效果契约：AI 查能力时就看到"哪些方法只能在 _ready 用"，
         // 不用等编译错误才知道。和编译器共用 effects::effect_of 单一数据源。
+        "budget": json!({
+            "hard_max_entities": HARD_MAX_ENTITIES,
+            "hard_max_particles": HARD_MAX_PARTICLES,
+            "syntax": "scene 块写 budget_entities N / budget_particles N（无等号）",
+            "rule": "实体/粒子数超预算或硬上限编译期拒绝；for 循环按展开后数量计数",
+            "why": "资源池按预算预分配，超了运行时会失败——编译期挡住比长跑崩溃好",
+        }),
         "effect_scopes": json!({
             "alloc_only_in_ready": METHODS.iter()
                 .filter(|m| effects::effect_of(m) == effects::Effect::Alloc)
@@ -241,7 +248,13 @@ pub struct Output {
 
 /// 编译：AST → Output（含 scene JSON + 时间轴脚本绑定）
 /// registry: 模型注册名 → 路径/目录（读 tools/model_registry.json）
+/// 引擎硬上限——AI 不声明预算时也按这个兜底，绝不让场景静默超限。
+const HARD_MAX_ENTITIES: usize = 96;   // 与 tools/scene_model.py MAX_ENTITIES 同值
+const HARD_MAX_PARTICLES: usize = 4096;
+
 pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, String>) -> Result<Output, CompileError> {
+    let mut declared_budget_entities: Option<usize> = None;
+    let mut declared_budget_particles: Option<usize> = None;
     let mut scene = json!({
         "name": "agx-scene",
         "description": "compiled from .agx",
@@ -331,10 +344,30 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                                     format!("合法 quality: {}", QUALITIES.join(" / "))));
                             }
                         }
+                        "budget_entities" => {
+                            let n = eval_num(e, line)?;
+                            if n < 1.0 || n > HARD_MAX_ENTITIES as f64 {
+                                return Err(err(line, "E_BUDGET",
+                                    format!("budget_entities 必须 1..{}，得到 {}", HARD_MAX_ENTITIES, n),
+                                    format!("引擎硬上限 {}；实体池按此预分配，超了会在运行时失败", HARD_MAX_ENTITIES)));
+                            }
+                            declared_budget_entities = Some(n as usize);
+                            scene["budget_entities"] = json!(n);
+                        }
+                        "budget_particles" => {
+                            let n = eval_num(e, line)?;
+                            if n < 1.0 || n > HARD_MAX_PARTICLES as f64 {
+                                return Err(err(line, "E_BUDGET",
+                                    format!("budget_particles 必须 1..{}，得到 {}", HARD_MAX_PARTICLES, n),
+                                    format!("引擎硬上限 {}", HARD_MAX_PARTICLES)));
+                            }
+                            declared_budget_particles = Some(n as usize);
+                            scene["budget_particles"] = json!(n);
+                        }
                         _ => {
                             return Err(err(line, "E_UNKNOWN_PROP",
                                 format!("scene 没有属性 '{}'", path),
-                                format!("scene 块可用: subject / mood / shot / quality / height")));
+                                format!("scene 块可用: subject / mood / shot / quality / height / budget_entities / budget_particles")));
                         }
                     }
                 }
@@ -866,6 +899,31 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
         }
     }
     walk_at(stmts, &mut scene, &mut scripts);
+
+    // 预算契约：静态计数实体数，超过声明预算或硬上限就拒绝。
+    // for 循环已在 expand 阶段摊平，这里数的是确定数量，不是估计。
+    let entity_count = scene.get("entities").and_then(|v| v.as_array())
+        .map(|a| a.len()).unwrap_or(0);
+    let limit = declared_budget_entities.unwrap_or(HARD_MAX_ENTITIES);
+    if entity_count > limit {
+        let line = stmts.first().map(|s| s.line).unwrap_or(1);
+        return Err(err(line, "E_BUDGET",
+            format!("实体数 {} 超过预算 {}（{}）", entity_count, limit,
+                    if declared_budget_entities.is_some() { "scene 声明" } else { "引擎默认硬上限" }),
+            format!("减少 add_entity / for 循环次数，或把预算调高到不超过 {}；\
+                     也可用 pool_spawn 从预分配池复用实体", HARD_MAX_ENTITIES)));
+    }
+    if let Some(declared) = declared_budget_particles {
+        let total_particles: usize = scene.get("particles").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|p| p.get("count").and_then(|c| c.as_u64()))
+                 .sum::<u64>() as usize).unwrap_or(0);
+        if total_particles > declared {
+            let line = stmts.first().map(|s| s.line).unwrap_or(1);
+            return Err(err(line, "E_BUDGET",
+                format!("粒子数 {} 超过声明预算 {}", total_particles, declared),
+                "减少 add_particles 的 count 或调高 budget_particles".into()));
+        }
+    }
 
     Ok(Output { scene, scripts, warnings })
 }

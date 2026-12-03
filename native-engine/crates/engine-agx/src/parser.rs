@@ -480,8 +480,9 @@ impl Parser {
                     let call_name = if path.contains('.') { path } else { first };
                     Ok(Some(Stmt::at(line, StmtKind::Call(call_name, args))))
                 } else if !path.contains('.') && matches!(self.peek(), Tok::Ident(_) | Tok::Str(_) | Tok::Num(_))
-                           && matches!(path.as_str(), "subject" | "mood" | "shot" | "quality" | "height") {
-                    // scene 头裸赋值：subject eiffel-tower / mood night（无等号）
+                           && matches!(path.as_str(), "subject" | "mood" | "shot" | "quality" | "height"
+                                       | "budget_entities" | "budget_particles") {
+                    // scene 头裸赋值：subject eiffel-tower / mood night / budget_entities 64（无等号）
                     let e = self.expr()?;
                     Ok(Some(Stmt::at(line, StmtKind::Assign(path, e))))
                 } else if *self.peek() == Tok::DotDot {

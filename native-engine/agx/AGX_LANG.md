@@ -120,6 +120,13 @@ AI 只能写引擎认识的东西。写错当场报错并给修正建议——�
 | `shot` | ident | `hero/closeup/establish/orbit/steady` |
 | `quality` | ident | `draft/final` |
 | `height` | number | 主体目标高度；`add_entity` 取景时必须写（见下方示例） |
+| `budget_entities` | number | `1..96`，声明实体预算。编译器静态数 `add_entity`/`add_model` 数量（`for` 按展开后数量计），超出当场拒绝。不声明则用引擎硬上限 96 兜底 |
+| `budget_particles` | number | `1..4096`，声明粒子预算，超出编译期拒绝 |
+
+**资源预算是编译期契约，不是建议**：写在 `scene` 块里，无等号（`budget_entities 64`）。
+`for i in range(50)` 循环里 add_entity 会展开成 50 个实体来计数——别以为写一条语句就只算一个。
+超预算时报错带行号和修复建议（减数量 / 调高预算但不超硬上限 / 用实体池复用）。
+查 `agx_capabilities().budget` 可拿到硬上限和语法。
 
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 
