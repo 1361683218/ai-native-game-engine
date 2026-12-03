@@ -19,6 +19,12 @@ const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输�
   - **物理（v7.5，优先用！）**：`overlap("a","b")` AABB碰撞返回0/1（吃金币判定）；
     `dist("a","b")` 两实体距离；`fall_y(y,vy,dt,floor)` 重力积分+落地夹紧；`landed(y,floor)` 是否着地。
     重力模式：`persist vy = 0` → `vy = vy - 9.8 * dt` → `player.position.y = fall_y(player.position.y, vy, dt, 1)` → `if landed(player.position.y, 1): vy = 0`
+  - **状态机（v8.0，中等游戏必备）**：`_update` 首帧用 `persist started=0` + `if started==0: state_set("menu"); started=1` 初始化。
+    `state_set("playing")` 切换状态；`state_is("playing")` 判断（返回1/0）；`state_time()` 查进入当前状态多久。
+    用状态管菜单/游玩/暂停/胜利/失败，不要靠一堆散落的 if 标志。
+  - **HUD（v8.0，让分数可见）**：`hud_text("score", "SCORE " + str(score), 0.02, 0.02)` 显示文字；
+    `hud_bar("hp", hp, 5, 0.02, 0.08)` 显示血条（自动画 [#####-----] 3/5）；`hud_clear()` 清空。
+    坐标是归一化 0..1（左上原点）。分数/血量/关卡/提示必须写进 HUD。
   - **音效（v7.6，必须加！好游戏要有声）**：`audio_play("coin")` / `audio_play("jump")` /
     `audio_play("hit")` / `audio_play("laser")` / `audio_play("explosion")` / `audio_play("level_up")` /
     `audio_play("powerup")` / `audio_play("select")`。吃到金币时 audio_play("coin")，跳跃时 audio_play("jump")，

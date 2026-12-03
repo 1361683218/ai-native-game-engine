@@ -1,0 +1,11 @@
+[package]
+name = "engine-hud"
+version = "0.0.1"
+edition = "2021"
+description = "HUD 文本渲染：5x7 位图字体 + RGBA 覆盖层合成，零外部依赖"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

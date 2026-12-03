@@ -488,6 +488,50 @@ impl Runtime {
                             }
                         }
                     }
+                    // v8.0 HUD：hud_text(id, "文字", x, y) / hud_bar(id, 值, 上限, x, y)
+                    // 写进 scene["hud"]，renderer 在 composite 后叠加渲染。
+                    "hud_text" | "hud_bar" | "hud_clear" => {
+                        if name == "hud_clear" {
+                            self.scene["hud"] = json!([]);
+                        } else {
+                            let id = vals.first().and_then(|v| v.as_str()).unwrap_or("text").to_string();
+                            let (label, x, y) = if name == "hud_text" {
+                                let txt = vals.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                (txt, vals.get(2).and_then(|v| v.as_f64()).unwrap_or(0.02),
+                                      vals.get(3).and_then(|v| v.as_f64()).unwrap_or(0.04))
+                            } else {
+                                let cur = vals.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                let max = vals.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0).max(1.0);
+                                let filled = (cur / max * 10.0).round().max(0.0).min(10.0) as usize;
+                                let label = format!("{} [{}{}] {}/{}",
+                                    id.to_uppercase(), "#".repeat(filled),
+                                    "-".repeat(10 - filled), cur as i64, max as i64);
+                                (label, vals.get(3).and_then(|v| v.as_f64()).unwrap_or(0.02),
+                                      vals.get(4).and_then(|v| v.as_f64()).unwrap_or(0.04))
+                            };
+                            if !self.scene["hud"].is_array() { self.scene["hud"] = json!([]); }
+                            let arr = self.scene["hud"].as_array_mut().unwrap();
+                            // 同 id 覆盖
+                            if let Some(existing) = arr.iter_mut().find(|e| e["id"].as_str() == Some(id.as_str())) {
+                                existing["text"] = json!(label);
+                                existing["x"] = json!(x);
+                                existing["y"] = json!(y);
+                            } else {
+                                arr.push(json!({"id": id, "text": label, "x": x, "y": y,
+                                                "scale": 2, "color": [1.0, 1.0, 1.0], "bg": true}));
+                            }
+                        }
+                    }
+                    // v8.0 状态机：state_set(name) 改当前状态（存 vars["__state"]）
+                    "state_set" => {
+                        let n = vals.first().and_then(|v| v.as_str()).ok_or_else(||
+                            verr(s.line, "state_set 需要状态名".into(),
+                                 "state_set(\"playing\")".into()))?.to_string();
+                        self.vars.insert("__state".into(), json!(n));
+                        // 进入状态时记录帧，供 state_time() 用
+                        self.vars.insert("__state_frame".into(), json!(self.frame));
+                        self.vars.insert("__state_time".into(), json!(self.time));
+                    }
                     // v7.8 确定性随机：random_seed(n) 设种子（AI 自检可复现）
                     "random_seed" => {
                         let n = vals.first().and_then(|v| v.as_f64()).unwrap_or(12345.0) as u64;
@@ -1368,6 +1412,19 @@ fn eval_call(
             let dt = vars.get("dt").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let fire = (now / sec).floor() > ((now - dt) / sec).floor();
             return Ok(json!(fire));
+        }
+        // v8.0 状态机查询：state() 当前状态名；state_is(n) 是否；state_time() 进入当前状态多久
+        "state" => { return Ok(json!(vars.get("__state").and_then(|v| v.as_str()).unwrap_or("start"))); }
+        "state_is" => {
+            if vals.len() != 1 {
+                return Err(verr(line, "state_is 需要状态名".into(), "state_is(\"menu\")".into()));
+            }
+            let cur = vars.get("__state").and_then(|v| v.as_str()).unwrap_or("start");
+            return Ok(json!((cur == vals[0].as_str().unwrap_or("")) as u8));
+        }
+        "state_time" => {
+            let t = vars.get("__state_time").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            return Ok(json!((vars.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0) - t).max(0.0)));
         }
         // v7.9 实体池活跃数：pool_active(prefix) → 未隐藏(y>=-50)的实体数
         "pool_active" => {

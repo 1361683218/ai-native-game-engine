@@ -29,7 +29,8 @@ pub(crate) const OBJ_PROPS: &[(&str, &[&str])] = &[
 
 const METHODS: &[&str] = &[
     "add_model", "add_entity", "add_light", "frame_subject", "apply_camera_path",
-    "add_particles", "add_component", "random_seed",
+    "add_particles", "add_component", "random_seed", "state_set",
+    "hud_text", "hud_bar", "hud_clear",
 ];
 const SHAPES: &[&str] = &["plane", "cube", "sphere", "cylinder", "cone", "torus"];
 
@@ -89,7 +90,9 @@ pub fn capabilities() -> Value {
             "fall_y(y,vy,dt,floor) 重力积分+落地", "landed(y,floor) 是否着地",
             "v7.8 随机: rand()/rand_range(lo,hi)/rand_int(lo,hi)，_ready 里 random_seed(n) 设种子(可复现)",
             "v7.8 批量: move_all(prefix,dx,dy,dz)/hide_all(prefix)/show_all(prefix)/count_alive(prefix,yLine)",
-            "v7.9 实体池: pool_spawn(prefix,x,y,z)/pool_free(prefix,i)/pool_clear(prefix)/pool_active(prefix) 真堆叠/增长/刷怪"
+            "v7.9 实体池: pool_spawn(prefix,x,y,z)/pool_free(prefix,i)/pool_clear(prefix)/pool_active(prefix) 真堆叠/增长/刷怪",
+            "v8.0 状态机: state_set(name)/state_is(name)/state()/state_time()；_update首帧初始化",
+            "v8.0 HUD: hud_text(id,text,x,y)/hud_bar(id,val,max,x,y)/hud_clear()，坐标归一化0..1"
         ],
         "syntax": [
             "scene \"name\":", "func NAME(p1, p2):", "return expr", "var x = expr",
@@ -796,6 +799,13 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                         }
                         if scene.get("particles").is_none() { scene["particles"] = json!([]); }
                         scene["particles"].as_array_mut().unwrap().push(e);
+                    }
+                    "state_set" => {
+                        // v8.0：编译期 no-op——状态在 VM vars["__state"]，运行时处理
+                        if !matches!(args.first(), Some(Expr::Str(_))) {
+                            return Err(err(line, "E_ARGS", "state_set 需要状态名字符串".into(),
+                                           "state_set(\"menu\")".into()));
+                        }
                     }
                     "random_seed" => {
                         // v7.8：编译期 no-op——随机状态在 VM vars["__rng_state"]，
