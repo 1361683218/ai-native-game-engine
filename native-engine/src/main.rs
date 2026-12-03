@@ -168,6 +168,8 @@ async fn daemon(scene_path: &str, out_dir: &str) {
         }
         // 与 window.rs 同款：apply_runtime 只改值不改结构，GPU 资源复用
         renderer.scene_mut().apply_runtime(&rt.scene);
+        // daemon 是长驻进程：本帧日志无人消费，必须回收否则跨帧单调增长
+        rt.recycle_frame_logs();
         frame += 1;
         let png = format!("{}/frame_{:06}.png", out_dir, frame);
         renderer.render_to_png(&png, (dt * frame as f64) as f32).await;

@@ -87,6 +87,51 @@ mod tests {
     use super::vm;
 
     #[test]
+    fn long_running_logs_do_not_grow() {
+        // 持续运行模式：每帧 emit + print 后回收，队列长度恒定，累计条数递增。
+        // 这是"游戏是长驻进程"和"出片是有限批处理"的分水岭。
+        let src = "signal tick\nfunc _update(dt):\n    emit(\"tick\", 1)\n    print(\"running\")";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        let body = body.unwrap();
+        for _ in 0..1000 {
+            rt.step(&body, 0.016).unwrap();
+            rt.recycle_frame_logs();
+        }
+        assert_eq!(rt.events.len(), 0, "回收后事件队列必须为空");
+        assert_eq!(rt.prints.len(), 0, "回收后打印队列必须为空");
+        assert_eq!(rt.resource_signature()["log_recycled"], 2000,
+                   "累计回收条数应记录 1000 事件 + 1000 打印");
+    }
+
+    #[test]
+    fn offline_trace_keeps_cumulative_snapshot() {
+        // 离线评分模式：不调用回收，trace 仍是截至该帧的累积快照（零回归）。
+        let src = "func _update(dt):\n    print(\"frame\")";
+        let r = vm::run_frames(src, 4, 0.1).unwrap();
+        let ts = r["trace"].as_array().unwrap();
+        assert_eq!(ts[0]["prints"].as_array().unwrap().len(), 1);
+        assert_eq!(ts[3]["prints"].as_array().unwrap().len(), 4, "离线 trace 保持累积语义");
+    }
+
+    #[test]
+    fn resource_signature_exposes_growth() {
+        let src = "signal tick\nfunc _update(dt):\n    emit(\"tick\", 1)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        let body = body.unwrap();
+        for _ in 0..5 { rt.step(&body, 0.1).unwrap(); }
+        let sig = rt.resource_signature();
+        assert_eq!(sig["frame"], 5);
+        assert_eq!(sig["events_len"], 5, "未回收时资源签名暴露累积");
+        assert_eq!(sig["log_recycled"], 0);
+        rt.recycle_frame_logs();
+        let sig2 = rt.resource_signature();
+        assert_eq!(sig2["events_len"], 0, "回收后队列归零");
+        assert_eq!(sig2["log_recycled"], 5, "回收计入累计条数");
+    }
+
+    #[test]
     fn compiles_basic_scene() {
         let src = r#"
 scene "night-tower":

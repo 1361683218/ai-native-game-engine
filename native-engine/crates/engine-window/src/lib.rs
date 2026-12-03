@@ -122,6 +122,9 @@ impl App {
         if let Some(r) = self.renderer.as_mut() {
             r.scene_mut().apply_runtime(&rt.scene);
         }
+        // 持续运行模式：本帧日志已被消费（音效/场景同步），清空防止单调增长。
+        // 离线评分路径（run_frames）不调用，保留累积快照语义。
+        rt.recycle_frame_logs();
     }
 
     fn apply_input(&mut self, dt: f32) {

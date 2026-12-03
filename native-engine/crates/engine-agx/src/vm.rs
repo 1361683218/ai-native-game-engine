@@ -122,6 +122,8 @@ pub struct Runtime {
     pub events: Vec<Value>,    // v0.9: emit() 触发的事件，进 trace 可评分
     pub timers: HashMap<String, f64>,  // v0.9: 命名定时器到期时间（绝对 time）
     pub errors: Vec<Value>,    // v1.0: try 捕获的错误，进 trace 可评分
+    // 持续运行模式：累计产生的日志条数（回收后仍保留计数，用来算资源斜率）
+    log_recycled: usize,
 }
 
 impl Runtime {
@@ -139,7 +141,34 @@ impl Runtime {
             events: Vec::new(),
             timers: HashMap::new(),
             errors: Vec::new(),
+            log_recycled: 0,
         }
+    }
+
+    /// 持续运行模式专用：本帧日志已被消费后调用，清空队列防止单调增长。
+    ///
+    /// 离线评分（run_frames / 考试）**不要调用**——那里依赖"截至该帧的累积快照"语义。
+    /// 窗口 / daemon 这类长驻进程每帧消费事件后调用，队列长度恒等于单帧产量。
+    /// 累计条数记在 log_recycled，供 resource_signature 算资源斜率。
+    pub fn recycle_frame_logs(&mut self) {
+        self.log_recycled += self.prints.len() + self.events.len() + self.errors.len();
+        self.prints.clear();
+        self.events.clear();
+        self.errors.clear();
+    }
+
+    /// 资源签名：给准入验证用。队列长度 + 累计回收量，暴露单调增长。
+    pub fn resource_signature(&self) -> Value {
+        json!({
+            "frame": self.frame,
+            "prints_len": self.prints.len(),
+            "events_len": self.events.len(),
+            "errors_len": self.errors.len(),
+            "log_recycled": self.log_recycled,
+            "vars": self.vars.len(),
+            "entities": self.scene.get("entities")
+                .and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+        })
     }
 
     /// 写入输入状态：VM 脚本用 `input_w == 1` 判断按键。
