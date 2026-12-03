@@ -133,3 +133,29 @@ class TestTeaching(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOptionality(unittest.TestCase):
+    """用户原则：HUD/状态机是可选模板，不是强制框架。"""
+
+    def test_scene_without_hud_is_empty(self):
+        """没有 hud 字段的场景必须解析为空——渲染零开销。"""
+        sys.path.insert(0, str(ROOT / "crates/engine-scene/src"))
+        # 用编译后的 scene JSON 验证
+        r = subprocess.run([str(AGXC), "/tmp/p1_acceptance.agx"] if AGXC.exists() else ["true"],
+                           capture_output=True, text=True, cwd=str(ROOT))
+        if not AGXC.exists():
+            self.skipTest("agxc 未编译")
+        scene = json.loads(r.stdout)["scene"]
+        self.assertEqual(scene.get("hud", []), [], "编译期 scene 不该有 hud（hud 是运行时产物）")
+
+    def test_prompt_says_optional(self):
+        s = (ROOT / "crates/studio/src/studio_tasks.rs").read_text(encoding="utf-8")
+        self.assertIn("可选模板", s)
+        self.assertIn("不是强制框架", s)
+        self.assertIn("自己的小巧思", s)
+
+    def test_renderer_skips_when_no_hud(self):
+        s = (ROOT / "crates/engine-renderer/src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn('if self.scene.hud.is_empty() { return; }', s)
+        self.assertIn('load: wgpu::LoadOp::Load', s)

@@ -137,6 +137,43 @@ pub fn render_text(text: &str, scale: usize, color: [u8; 3]) -> (usize, usize, V
     (w, h, px)
 }
 
+/// 把多条 HUD 合成到一张 RGBA canvas（归一化坐标 → 像素）。
+/// renderer 一次上传一次 draw，避免每条文字一个 pass。
+pub fn compose_canvas(texts: &[HudText], width: usize, height: usize,
+                      scale: usize) -> Vec<u8> {
+    let mut px = vec![0u8; width * height * 4];
+    for t in texts {
+        let color = [(t.color[0].clamp(0.0,1.0) * 255.0) as u8,
+                     (t.color[1].clamp(0.0,1.0) * 255.0) as u8,
+                     (t.color[2].clamp(0.0,1.0) * 255.0) as u8];
+        let (w, h, glyphs) = render_text(&t.text, scale, color);
+        let ox = (t.x.clamp(0.0, 1.0) * width as f32) as usize;
+        let oy = (t.y.clamp(0.0, 1.0) * height as f32) as usize;
+        // 半透明底板：让文字在亮背景上也看得清（用户可选 bg=false 关掉）
+        if t.bg && w > 0 && h > 0 {
+            let pad = scale;
+            for y in oy.saturating_sub(pad)..(oy + h + pad).min(height) {
+                for x in ox.saturating_sub(pad)..(ox + w + pad).min(width) {
+                    let o = (y * width + x) * 4;
+                    px[o] = 12; px[o+1] = 14; px[o+2] = 18; px[o+3] = 170;
+                }
+            }
+        }
+        for y in 0..h.min(height.saturating_sub(oy)) {
+            for x in 0..w.min(width.saturating_sub(ox)) {
+                let src = (y * w + x) * 4;
+                if glyphs[src + 3] == 0 { continue; }
+                let dst = ((oy + y) * width + (ox + x)) * 4;
+                px[dst] = glyphs[src];
+                px[dst+1] = glyphs[src+1];
+                px[dst+2] = glyphs[src+2];
+                px[dst+3] = 255;
+            }
+        }
+    }
+    px
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +206,17 @@ mod tests {
         assert_eq!(s.get("score").unwrap().text, "SCORE 1");
         s.remove("score");
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn compose_canvas_blends_texts() {
+        let mut s = HudState::default();
+        s.set(HudText::new("a", "SCORE 1", 0.05, 0.1));
+        s.set(HudText::new("b", "HP 3", 0.05, 0.2));
+        let items: Vec<_> = s.items().into_iter().cloned().collect();
+        let px = compose_canvas(&items, 640, 360, 2);
+        assert_eq!(px.len(), 640 * 360 * 4);
+        assert!(px.iter().any(|&v| v == 255), "应有文字像素");
     }
 
     #[test]

@@ -21,6 +21,7 @@ const GLASS_SHADER: &str = include_str!("shaders/glass.wgsl");
 const SSGI_SHADER: &str = include_str!("shaders/ssgi.wgsl");
 const FOG_SHADER: &str = include_str!("shaders/volumetric_fog.wgsl");
 const DOF_SHADER: &str = include_str!("shaders/dof.wgsl");
+const HUD_SHADER: &str = include_str!("shaders/hud.wgsl");
 const SHADOW_SHADER: &str = include_str!("shaders/shadow.wgsl");
 const RT_SHADOW_SHADER: &str = include_str!("shaders/rt_shadow.wgsl");
 const PARTICLE_SHADER: &str = include_str!("shaders/particles.wgsl");
@@ -890,7 +891,19 @@ impl Targets {
     fn exposure_views_texture(&self, slot: usize) -> &wgpu::Texture { &self.exposure_textures[slot] }
 }
 
+/// v8.0 HUD 资源：懒加载，scene 无 hud 时始终 None（零开销）。
+struct HudRes {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    width: u32,
+    height: u32,
+}
+
 pub struct Renderer {
+    hud: Option<HudRes>,
+    hud_format: wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
     scene: Scene,
@@ -3089,6 +3102,8 @@ impl Renderer {
             ],
         });
         let mut r = Self {
+            hud: None,
+            hud_format: final_format,
             device, queue, scene, camera,
             uniform_buffer, light_buffer, ao_buffer, taa_buffer, exposure_buffer, ssr_buffer, ssgi_buffer, glass_buffer, fog_buffer, motion_blur_buffer, dof_buffer, post_buffer,
             gpu_light_buffer, cluster_texture,
@@ -4224,9 +4239,102 @@ impl Renderer {
             self.fullscreen_pass(&mut encoder, "HZB Debug Pass", &self.hzb_debug_pipeline, &self.hzb_debug_bg, final_view);
         }
 
+        // v8.0 HUD overlay（可选）：scene 有 hud 条目才画，否则零开销
+        self.draw_hud(&mut encoder, final_view);
+
         // GPU profiling：把 timestamp query resolve 到 readback buffer（异步 map 在 render_to_png 里）
         if let Some(p) = &self.profiler { p.resolve(&mut encoder); }
         self.queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// v8.0：把 scene.hud 合成到 RGBA 纹理，在 composite 之后以 LoadOp::Load 叠加。
+    /// 没有任何 hud 条目时直接返回——不创建资源、不占 GPU 时间。
+    fn draw_hud(&mut self, encoder: &mut wgpu::CommandEncoder, final_view: &wgpu::TextureView) {
+        if self.scene.hud.is_empty() { return; }
+        let (w, h) = (self.targets.width.max(1), self.targets.height.max(1));
+        // 尺寸变化或首次使用 → 重建资源
+        let need_rebuild = self.hud.as_ref().map(|r| r.width != w || r.height != h).unwrap_or(true);
+        if need_rebuild {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("HUD Overlay Texture"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("HUD Sampler"), mag_filter: wgpu::FilterMode::Nearest,
+                min_filter: wgpu::FilterMode::Nearest, ..Default::default()
+            });
+            let bgl = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("HUD BGL"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                ],
+            });
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("HUD BG"), layout: &bgl,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                           wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) }],
+            });
+            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("HUD Shader"), source: wgpu::ShaderSource::Wgsl(HUD_SHADER.into()),
+            });
+            let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("HUD Layout"), bind_group_layouts: &[Some(&bgl)], immediate_size: 0,
+            });
+            let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("HUD Pipeline"), layout: Some(&layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_fullscreen"),
+                                            buffers: &[], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module, entry_point: Some("fs_hud"), compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.hud_format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None, multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None, cache: None,
+            });
+            self.hud = Some(HudRes { texture, view, bind_group, pipeline, width: w, height: h });
+        }
+        // CPU 合成文字并上传
+        let texts: Vec<engine_hud::HudText> = self.scene.hud.iter().map(|h| engine_hud::HudText {
+            id: h.id.clone(), text: h.text.clone(), x: h.x, y: h.y,
+            scale: h.scale.max(1.0), color: h.color, bg: h.bg,
+        }).collect();
+        let px = engine_hud::compose_canvas(&texts, w as usize, h as usize, 2);
+        let res = self.hud.as_ref().unwrap();
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &res.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO,
+                                     aspect: wgpu::TextureAspect::All },
+            &px,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        // LoadOp::Load：保留底图，alpha blend 叠加文字
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("HUD Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: final_view, depth_slice: None, resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None, timestamp_writes: None,
+            occlusion_query_set: None, multiview_mask: None,
+        });
+        pass.set_pipeline(&res.pipeline);
+        pass.set_bind_group(0, &res.bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// 输出 GPU pass 耗时（离屏渲染后调用）

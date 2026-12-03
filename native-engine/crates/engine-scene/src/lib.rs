@@ -185,9 +185,24 @@ pub struct CameraKey {
     pub look_at: Option<[f32; 3]>,
 }
 
+/// v8.0 HUD 条目：AI 用 hud_text/hud_bar 写入，renderer 在 composite 后叠加。
+/// 可选能力——scene 没有 hud 字段时为空，渲染零开销。
+#[derive(Clone, Debug)]
+pub struct HudItem {
+    pub id: String,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub color: [f32; 3],
+    pub bg: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub name: String,
+    /// v8.0 HUD：默认空（不写就没有，零开销零回归）
+    pub hud: Vec<HudItem>,
     pub camera_distance: f32,
     pub camera_height: f32,
     pub camera_target_y: f32,
@@ -527,6 +542,22 @@ impl Scene {
 
         Ok(Self {
             name: root.get("name").and_then(Value::as_str).unwrap_or("scene").to_string(),
+            hud: root.get("hud").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|h| {
+                Some(HudItem {
+                    id: h.get("id")?.as_str()?.to_string(),
+                    text: h.get("text")?.as_str()?.to_string(),
+                    x: h.get("x").and_then(Value::as_f64).unwrap_or(0.02) as f32,
+                    y: h.get("y").and_then(Value::as_f64).unwrap_or(0.04) as f32,
+                    scale: h.get("scale").and_then(Value::as_f64).unwrap_or(2.0) as f32,
+                    color: {
+                        let c = h.get("color").and_then(Value::as_array);
+                        [c.and_then(|a| a.get(0)).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                         c.and_then(|a| a.get(1)).and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                         c.and_then(|a| a.get(2)).and_then(Value::as_f64).unwrap_or(1.0) as f32]
+                    },
+                    bg: h.get("bg").and_then(Value::as_bool).unwrap_or(true),
+                })
+            }).collect()).unwrap_or_default(),
             camera_distance: f32_val(&camera, "distance", 13.0),
             camera_height: f32_val(&camera, "height", 6.0),
             camera_target_y: f32_val(&camera, "target_y", 2.0),
