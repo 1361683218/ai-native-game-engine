@@ -250,6 +250,12 @@ def evolve(seed_source: str, generations: int = 20, bins: int = 8,
     mutate = mutate or numeric_mutate
 
     f0, bd0 = evaluate_game(seed_source)
+    if f0 < 0:
+        raise ValueError(f"种子游戏本身编译/VM 失败，不能进化: {seed_source[:120]}")
+    # 长跑守卫：种子必须在评估窗口外也稳定
+    import playability as _p
+    if not _p.long_run_check(seed_source, frames=350).get("ok"):
+        raise ValueError("种子游戏长跑崩溃，不能作为进化起点")
     archive.add(seed_source, f0, bd0, {"generation": 0, "origin": "seed"})
 
     for gen in range(1, generations + 1):
