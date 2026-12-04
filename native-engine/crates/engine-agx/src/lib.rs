@@ -230,6 +230,69 @@ mod tests {
     }
 
     #[test]
+    fn lambda_named_recursion_factorial() {
+        // v10.4：命名 lambda 自引用 + 块体 return，真跑出阶乘。
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist fact = func fact(n):\n        if n <= 1:\n            return 1\n        return n * fact(n - 1)\n    persist result = apply(fact, 5)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["result"], json!(120.0), "fact(5) 应为 120");
+    }
+
+    #[test]
+    fn lambda_block_body_local_binding_and_if() {
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist f = func(x):\n        var y = x * 2\n        if y > 10:\n            return y\n        return y + 1\n    persist small = apply(f, 3)\n    persist big = apply(f, 8)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["small"], json!(7.0), "3*2=6 不 >10 → 6+1");
+        assert_eq!(rt.vars["big"], json!(16.0), "8*2=16 >10 → 直接返回");
+    }
+
+    #[test]
+    fn lambda_recursion_is_bounded_at_runtime() {
+        // 无限/过深递归不是提示词问题：运行时计数到上限带行号拒绝。
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist fact = func fact(n):\n        if n <= 0:\n            return 1\n        return n * fact(n - 1)\n    persist runaway = apply(fact, 40)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        let err = rt.step(&body, 0.016).unwrap_err();
+        assert!(err.msg.contains("递归超过"), "应被有界递归挡住，得到 {}", err.msg);
+        assert!(err.next.contains("尾递归"), "修复建议要可执行，得到 {}", err.next);
+    }
+
+    #[test]
+    fn lambda_block_rejects_scene_write_at_parse_time() {
+        // 闭包是纯计算值：parser 就把场景属性写挡在门外，不等运行时污染长驻进程。
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    var f = func(x):\n        camera.distance = x\n        return x";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "块体写场景应被拒绝: {}", r);
+        assert_eq!(r["stage"], "parse");
+        assert!(r["error"].as_str().unwrap().contains("lambda 块体"), "{}", r);
+    }
+
+    #[test]
+    fn lambda_block_body_alloc_still_rejected() {
+        // 递归/块体不是解锁模式：_update 里的结构性分配照旧 E_EFFECT。
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    var f = func(x):\n        var e = add_entity(\"e\" + str(x), \"cube\", Vector3(0,0,0))\n        return e\n    persist out = apply(f, 1)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "块体里的 alloc 应被拒绝: {}", r);
+        assert_eq!(r["code"], "E_EFFECT");
+    }
+
+    #[test]
+    fn capabilities_expose_bounded_recursion_and_block_rules() {
+        let caps = super::capabilities();
+        assert_eq!(caps["lambda"]["recursion_limit"], 24);
+        let block = caps["lambda"]["block_rule"].as_str().unwrap();
+        assert!(block.contains("纯计算") && block.contains("禁止写场景属性"), "{}", block);
+        let named = caps["lambda"]["named_recursive"].as_str().unwrap();
+        assert!(named.contains("func fact(n)"), "{}", named);
+    }
+
+    #[test]
     fn tier_core_rejects_extended_function() {
         // core 是默认层：用 extended-only 的 smoothstep 必须声明，否则编译期拒绝
         let src = "scene \"t\":\n    quality draft\nfunc _update(dt):\n    var x = smoothstep(0, 1, 0.5)";

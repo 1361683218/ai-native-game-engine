@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use serde_json::{json, Value};
-use super::parser::{Expr, Stmt, StmtKind, TypeSpec};
+use super::parser::{Expr, LambdaBody, Stmt, StmtKind, TypeSpec};
 use super::codegen::{OBJ_PROPS, suggest};  // v1.3: 运行时属性校验与编译期共用白名单/拼写建议
 
 #[derive(Clone, Debug)]
@@ -27,6 +27,11 @@ pub struct VmError {
 fn verr(line: usize, msg: String, next: String) -> VmError {
     VmError { line, msg, next }
 }
+
+/// v10.4 有界递归：lambda 自调用最多 24 层。
+/// 递归上限是语言/运行时契约，不靠 AI 自觉——超了直接带行号拒绝，
+/// 避免一帧内无限展开把长驻进程卡死。24 层足够小游戏算法，且在 debug 栈下也安全。
+const MAX_LAMBDA_DEPTH: usize = 24;
 
 /// v1.0 类型校验：检查 Value 是否符合 TypeSpec。返回 (是否匹配, 实际类型名)。
 /// 规则：Float 接受整数（向上兼容）；Int 要求整数值；Vector3 是长度 3 的数组。
@@ -1248,22 +1253,61 @@ fn collect_free_idents(e: &Expr, bound: &std::collections::HashSet<String>,
             collect_free_idents(obj, bound, out);
             for a in args { collect_free_idents(a, bound, out); }
         }
-        Expr::Lambda(params, body) => {
-            // 内层 lambda：外层参数 + 内层参数都算 bound
+        Expr::Lambda(name, params, body) => {
+            // 内层 lambda：外层参数 + 内层参数 + 自身名字都算 bound
             let mut inner = bound.clone();
             for p in params { inner.insert(p.clone()); }
-            collect_free_idents(body, &inner, out);
+            if let Some(n) = name { inner.insert(n.clone()); }
+            collect_free_in_lambda_body(body, &inner, out);
         }
         _ => {}
     }
 }
 
+/// v10.4：按语句顺序收集块体自由变量。
+/// 块内 `var y = ...` 之后的 y 算局部，不该意外捕获外层同名变量。
+fn collect_free_in_lambda_stmts(stmts: &[Stmt], bound: &std::collections::HashSet<String>,
+                                out: &mut std::collections::HashSet<String>) {
+    let mut inner = bound.clone();
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Var(n, e, _) | StmtKind::Const(n, e, _) => {
+                collect_free_idents(e, &inner, out);
+                inner.insert(n.clone());
+            }
+            StmtKind::Assign(p, e) => {
+                collect_free_idents(e, &inner, out);
+                if !p.contains('.') && !p.contains('#') { inner.insert(p.clone()); }
+            }
+            StmtKind::Return(e) | StmtKind::Assert(e) => collect_free_idents(e, &inner, out),
+            StmtKind::Call(_, args) => {
+                for a in args { collect_free_idents(a, &inner, out); }
+            }
+            StmtKind::If(cond, then_b, else_b) => {
+                collect_free_idents(cond, &inner, out);
+                collect_free_in_lambda_stmts(then_b, &inner, out);
+                collect_free_in_lambda_stmts(else_b, &inner, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_free_in_lambda_body(body: &LambdaBody, bound: &std::collections::HashSet<String>,
+                               out: &mut std::collections::HashSet<String>) {
+    match body {
+        LambdaBody::Expr(e) => collect_free_idents(e, bound, out),
+        LambdaBody::Block(stmts) => collect_free_in_lambda_stmts(stmts, bound, out),
+    }
+}
+
 /// 构造闭包值：捕获 body 引用的自由变量（定义时快照）。
-fn make_lambda(params: &[String], body: &Expr,
-               vars: &HashMap<String, Value>) -> Result<Value, VmError> {
-    let bound: std::collections::HashSet<String> = params.iter().cloned().collect();
+fn make_lambda(name: Option<&str>, params: &[String], body: &LambdaBody,
+               vars: &HashMap<String, Value>, depth: usize) -> Result<Value, VmError> {
+    let mut bound: std::collections::HashSet<String> = params.iter().cloned().collect();
+    if let Some(n) = name { bound.insert(n.to_string()); }
     let mut free = std::collections::HashSet::new();
-    collect_free_idents(body, &bound, &mut free);
+    collect_free_in_lambda_body(body, &bound, &mut free);
     let mut captured = serde_json::Map::new();
     for name in free {
         // 只捕获当前存在的变量；input_* / 未定义的不捕获（运行时自然为 0/报错）
@@ -1273,6 +1317,8 @@ fn make_lambda(params: &[String], body: &Expr,
     }
     Ok(json!({
         "__lambda": {
+            "name": name,
+            "depth": depth,
             "params": params,
             "body": serde_json::to_value(body).unwrap_or(Value::Null),
             "captured": captured,
@@ -1285,12 +1331,63 @@ fn as_lambda(v: &Value) -> Option<&serde_json::Map<String, Value>> {
     v.get("__lambda").and_then(|x| x.as_object())
 }
 
-/// 调用闭包：captured + 参数绑定进临时 vars，递归求值表达式体。
-/// 临时 vars 不污染全局——闭包是纯表达式，不能写变量（效果系统禁止 lambda 里 alloc）。
+/// v10.4 执行 lambda 块体：局部绑定 + if/return + 纯调用。
+/// 返回 (最后值, 显式 return 值)——显式 return 要穿透嵌套 if。
+fn exec_lambda_block(stmts: &[Stmt], vars: &mut HashMap<String, Value>, scene: &Value,
+                     ledger: &mut StreamLedger, _line: usize) -> Result<(Value, Option<Value>), VmError> {
+    let mut last = Value::Null;
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Var(n, e, ty) | StmtKind::Const(n, e, ty) => {
+                let v = eval_expr(e, vars, scene, ledger, s.line)?;
+                check_type(&v, ty, n, s.line)?;
+                vars.insert(n.clone(), v.clone());
+                last = v;
+            }
+            StmtKind::Assign(path, e) => {
+                // parser 已拦住带点/容器下标的写；运行时再挡一层，防止手写 AST 绕过
+                if path.contains('.') || path.contains('#') {
+                    return Err(verr(s.line, "lambda 块体不能写场景属性或容器".into(),
+                        "闭包只做纯计算；把状态写回放到 _update 主体里".into()));
+                }
+                let v = eval_expr(e, vars, scene, ledger, s.line)?;
+                vars.insert(path.clone(), v.clone());
+                last = v;
+            }
+            StmtKind::Return(e) => {
+                return Ok((last, Some(eval_expr(e, vars, scene, ledger, s.line)?)));
+            }
+            StmtKind::Assert(e) => { eval_expr(e, vars, scene, ledger, s.line)?; last = Value::Null; }
+            StmtKind::Call(name, args) => {
+                last = eval_expr(&Expr::Call(name.clone(), args.clone()), vars, scene, ledger, s.line)?;
+            }
+            StmtKind::If(cond, then_b, else_b) => {
+                let c = eval_expr(cond, vars, scene, ledger, s.line)?;
+                let truthy = c.as_bool().unwrap_or_else(|| c.as_f64().map(|n| n != 0.0).unwrap_or(false));
+                let branch = if truthy { then_b } else { else_b };
+                let (b_last, b_ret) = exec_lambda_block(branch, vars, scene, ledger, s.line)?;
+                if let Some(v) = b_ret { return Ok((b_last, Some(v))); }
+                last = b_last;
+            }
+            _ => return Err(verr(s.line, "lambda 块体不支持这条语句".into(),
+                "块体只支持 var / const / 赋值 / if / return / 纯调用".into())),
+        }
+    }
+    Ok((last, None))
+}
+
+/// 调用闭包：captured + 参数绑定进临时 vars，求值表达式体或块体。
+/// 临时 vars 不污染全局；命名 lambda 把自身（depth+1）注入临时 vars 实现有界递归。
 fn call_lambda(lambda_v: &Value, args: &[Value], scene: &Value,
                ledger: &mut StreamLedger, line: usize) -> Result<Value, VmError> {
     let lam = as_lambda(lambda_v).ok_or_else(|| verr(line,
         "调用的值不是函数".into(), "用 func(x): ... 定义 lambda".into()))?;
+    let depth = lam.get("depth").and_then(|d| d.as_u64()).unwrap_or(0) as usize;
+    if depth >= MAX_LAMBDA_DEPTH {
+        return Err(verr(line,
+            format!("lambda 递归超过 {} 层上限", MAX_LAMBDA_DEPTH),
+            "递归是运行时有界契约；改成循环/尾递归，或减小输入规模".into()));
+    }
     let params: Vec<String> = lam.get("params")
         .and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
         .unwrap_or_default();
@@ -1303,11 +1400,22 @@ fn call_lambda(lambda_v: &Value, args: &[Value], scene: &Value,
         for (k, v) in cap { local.insert(k.clone(), v.clone()); }
     }
     for (p, a) in params.iter().zip(args.iter()) { local.insert(p.clone(), a.clone()); }
-    let body: Expr = serde_json::from_value(lam.get("body").cloned().unwrap_or(Value::Null))
+    // 自引用不进 captured（定义时名字还没绑定），调用时才注入，并带深度计数。
+    if let Some(name) = lam.get("name").and_then(|n| n.as_str()) {
+        let mut self_v = lambda_v.clone();
+        self_v["__lambda"]["depth"] = json!(depth + 1);
+        local.insert(name.to_string(), self_v.clone());
+        local.insert("self".into(), self_v);
+    }
+    let body: LambdaBody = serde_json::from_value(lam.get("body").cloned().unwrap_or(Value::Null))
         .map_err(|_| verr(line, "lambda body 损坏".into(), "重新编译源码".into()))?;
-    // 递归深度靠 body 本身有限 + 调用栈自然限制；lambda 自引用会导致栈溢出，
-    // 但 AGX 表达式体 lambda 无法引用自己（名字不在 captured 里），天然无无限递归。
-    eval_expr(&body, &mut local, scene, ledger, line)
+    match body {
+        LambdaBody::Expr(e) => eval_expr(&e, &mut local, scene, ledger, line),
+        LambdaBody::Block(stmts) => {
+            let (_, ret) = exec_lambda_block(&stmts, &mut local, scene, ledger, line)?;
+            Ok(ret.unwrap_or(Value::Null))
+        }
+    }
 }
 
 fn entity_alive(e: &Value) -> bool {
@@ -1550,7 +1658,8 @@ fn eval_expr(
             }
         }
         // v10.2 lambda → 一等闭包值（捕获定义时的自由变量）
-        Expr::Lambda(params, body) => make_lambda(params, body, vars),
+        // v10.4 命名 lambda 带自引用深度计数；顶层定义 depth=0。
+        Expr::Lambda(name, params, body) => make_lambda(name.as_deref(), params, body, vars, 0),
     }
 }
 
@@ -2143,7 +2252,7 @@ fn subst_param(e: &Expr, bindings: &HashMap<String, Expr>) -> Expr {
         Expr::Method(base, m, args) => Expr::Method(Box::new(subst_param(base, bindings)), m.clone(),
             args.iter().map(|a| subst_param(a, bindings)).collect()),
         // lambda 的参数遮蔽外部绑定：编译期用户函数内联不深入 lambda body，保留原样
-        Expr::Lambda(_, _) => e.clone(),
+        Expr::Lambda(_, _, _) => e.clone(),
     }
 }
 

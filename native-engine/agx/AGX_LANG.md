@@ -250,10 +250,43 @@ func _update(dt):
   也有容器方法形式 `arr.map(f)` / `arr.filter(f)` / `arr.reduce(f, init)`。
 - **直接调用**：`var f = func(x): x*2` 之后可 `f(3)`（lambda 变量遮蔽同名内置函数）。
 - **归 extended 层**：core 层写 lambda 会 `E_TIER` 拒绝；高阶函数同样需要 `tier extended`。
-- **安全底线**：lambda body 是纯表达式，效果系统在编译期禁止其中出现 `add_entity` 等 alloc——
-  否则 `map(arr, func(x): add_entity(...))` 一帧内会分配 N 个实体，正是单调增长的典型。
-- **实现**：闭包值是 `{"__lambda": {params, body, captured}}` 结构，存在 VM 的 `serde_json::Value` 体系里，
-  因此 VM 的纯函数求值签名不变、零侵入（见 `docs/native_syntax_migration.md`）。
+
+**v10.4 命名递归 + 块体**（算法表达力补齐，安全边界同步收紧）：
+
+```gdscript
+scene "lambda-recursion":
+    quality draft
+
+contract:
+    tier extended
+
+func _update(dt):
+    persist fact = func fact(n):
+        if n <= 1:
+            return 1
+        return n * fact(n - 1)
+
+    persist f = func(x):
+        var y = x * 2
+        if y > 10:
+            return y
+        return y + 1
+
+    persist result = apply(fact, 5)   # 120
+    persist small = apply(f, 3)       # 7
+```
+
+- **命名递归**：`func fact(n): ...` 里可直接写 `fact(n-1)` 或 `self(n-1)`；
+  自引用不进捕获快照，调用时才注入，闭包里带 `depth` 计数。
+- **有界递归**：深度上限 24 层，超了运行时带行号拒绝，并按提示改成循环/尾递归。
+  这不是 AI 自觉问题——长驻进程不能被一次无限展开卡死。
+- **块体**：冒号后换行缩进即块体，只支持 `var/const`、局部赋值、`if/else`、`return`、`assert` 和纯调用；
+  `return` 会穿透嵌套 `if`。最后一值不是返回值——要显式 `return`。
+- **块体是纯计算**：parser 直接拒绝写场景属性/容器（`camera.distance = x`）、循环和持久状态；
+  效果系统继续递归扫块体，`_update` 里的 `add_entity` 照旧 `E_EFFECT`。
+- **实现**：闭包值是 `{"__lambda": {name, depth, params, body, captured}}` 结构，存在 VM 的
+  `serde_json::Value` 体系里，因此 VM 的纯函数求值签名不变、Runtime/step 零侵入
+  （见 `docs/native_syntax_migration.md`）。
 
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 

@@ -13,7 +13,7 @@
 //! 本模块做的正是"按需"的编译期部分：extended-only 能力必须显式声明才能用，
 //! 像 effects.rs 拒绝 _update 里的 alloc 一样，带行号和可执行修复建议。
 
-use crate::parser::{Expr, Stmt, StmtKind};
+use crate::parser::{Expr, LambdaBody, Stmt, StmtKind};
 use serde_json::{json, Value};
 
 /// v10.3 AGX 方言：compatible（默认，GDScript 兼容基底）/ agx-native（纯 AGX 自有语法）。
@@ -218,12 +218,15 @@ fn check_expr(expr: &Expr) -> Option<TierViolation> {
         Expr::Method(obj, _, args) => {
             check_expr(obj).or_else(|| args.iter().find_map(check_expr))
         }
-        Expr::Lambda(_, body) => {
+        Expr::Lambda(_, _, body) => {
             // lambda 本身是 extended 能力；同时递归扫 body 里的 extended 函数
             if is_lambda_gated() {
                 return Some(TierViolation { line: 0, func: "lambda".into() });
             }
-            check_expr(body)
+            match &**body {
+                LambdaBody::Expr(e) => check_expr(e),
+                LambdaBody::Block(stmts) => stmts.iter().find_map(check_stmt),
+            }
         }
         _ => None,
     }

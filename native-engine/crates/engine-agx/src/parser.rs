@@ -21,13 +21,21 @@ pub enum Expr {
     EntityIndex(String, Box<Expr>, String),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),  // v0.7: a if cond else b —— (then, cond, else)
     Method(Box<Expr>, String, Vec<Expr>),     // v0.7: 字面量/表达式后的方法 "a,b".split(",")
-    // v10.2 AGX 一等函数值：lambda 表达式 func(x): x * 2（参数表 + 表达式体）。
-    // 表达式体（非语句块）是关键设计——让 VM 纯函数层就能求值，无需改 step/Runtime。
-    Lambda(Vec<String>, Box<Expr>),
+    // v10.2 AGX 一等函数值：lambda 表达式 func(x): x * 2。
+    // v10.4 扩展：可选名字（有界递归）+ 块体（局部绑定/if/return）。
+    // 闭包仍编码成 JSON 值，不改 VM 的 Value 类型，Runtime/step 零侵入。
+    Lambda(Option<String>, Vec<String>, Box<LambdaBody>),
+}
+
+/// v10.4 lambda 体：单行表达式，或受约束的语句块。
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum LambdaBody {
+    Expr(Box<Expr>),
+    Block(Vec<Stmt>),
 }
 
 /// v1.0 类型标注：变量声明可带 `: int` 等，赋值时校验（函数注解仍容忍忽略）。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum TypeSpec {
     Int, Float, Bool, Str, Array, Dict, Vector3,
 }
@@ -49,13 +57,13 @@ impl TypeSpec {
 }
 
 /// 带行号的语句节点——编译器完备性的基础：任何语义错误都能定位到源码行。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Stmt {
     pub line: usize,
     pub kind: StmtKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum StmtKind {
     // v10.3 AGX 方言声明（顶层）：compatible（默认，GDScript 兼容）/ agx-native（纯 AGX）
     Dialect(String),
@@ -178,6 +186,34 @@ impl Parser {
             }
         }
         Ok(stmts)
+    }
+
+    /// v10.4 lambda 块体：只允许局部变量、if/return、纯调用。
+    /// 闭包是纯计算值——不允许写场景属性 / 容器 / 持久状态，也不允许循环和副作用语句。
+    /// 这层限制放在 parser，AI 写错当场拿到可执行提示，不用等到运行时才发现。
+    fn lambda_block(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        let body = self.block()?;
+        fn validate(stmts: &[Stmt]) -> Option<(usize, String)> {
+            for s in stmts {
+                let bad = match &s.kind {
+                    StmtKind::Var(_, _, _) | StmtKind::Const(_, _, _)
+                    | StmtKind::Return(_) | StmtKind::Assert(_) => None,
+                    StmtKind::Assign(path, _) if !path.contains('.') && !path.contains('#') => None,
+                    StmtKind::Call(name, _) if !name.contains('.') && !name.contains('#') => None,
+                    StmtKind::If(_, then_b, else_b) => {
+                        validate(then_b).or_else(|| validate(else_b))
+                    }
+                    _ => Some((s.line, format!("{:?}", s.kind))),
+                };
+                if let Some(bad) = bad { return Some(bad); }
+            }
+            None
+        }
+        if let Some((line, got)) = validate(&body) {
+            return Err(ParseError { line,
+                msg: format!("lambda 块体只支持局部变量 / if / return / 纯调用，得到 {}", got) });
+        }
+        Ok(body)
     }
 
     /// v10.1 AGX 原生契约块解析。
@@ -786,8 +822,14 @@ impl Parser {
 
     fn atom(&mut self) -> Result<Expr, ParseError> {
         // v10.2 lambda：func(x): x*2 —— 表达式层识别 func 关键字（语句层的 func 是函数定义，不冲突）
+        // v10.4：func fact(n): ... 命名 lambda 可递归；冒号后换行缩进 → 块体。
         if matches!(self.peek(), Tok::Ident(s) if s == "func") {
             self.advance();  // func
+            // 命名 lambda：func fact(n): ...（下一个 token 是 LParen 时是无名 func(x)）
+            let name = if matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::LParen)) {
+                Some(self.ident()?)
+            } else { None };
             self.expect(&Tok::LParen)?;
             let mut params = Vec::new();
             if *self.peek() != Tok::RParen {
@@ -800,10 +842,14 @@ impl Parser {
             }
             self.expect(&Tok::RParen)?;
             self.expect(&Tok::Colon)?;
-            // 表达式体单行：func(x): x*2。支持 return 前缀（GDScript 习惯）
-            if matches!(self.peek(), Tok::Ident(s) if s == "return") { self.advance(); }
-            let body = self.expr()?;
-            return Ok(Expr::Lambda(params, Box::new(body)));
+            let body = if *self.peek() == Tok::Newline {
+                LambdaBody::Block(self.lambda_block()?)
+            } else {
+                // 表达式体单行：func(x): x*2。支持 return 前缀（GDScript 习惯）
+                if matches!(self.peek(), Tok::Ident(s) if s == "return") { self.advance(); }
+                LambdaBody::Expr(Box::new(self.expr()?))
+            };
+            return Ok(Expr::Lambda(name, params, Box::new(body)));
         }
         // 一元负号：AI 自然会写 -dx，不能只认 "-3" 字面量
         if *self.peek() == Tok::Minus {

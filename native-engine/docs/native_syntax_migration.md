@@ -100,11 +100,11 @@ contract 块只能声明**契约**（预算/分层/效果规则），不能声�
 - 安全：效果系统递归扫描 lambda body，禁止其中 alloc
   （`map(arr, func(x): add_entity(...))` 一帧分配 N 个实体 = 单调增长）
 
-### 仍规划（未做）
+### 后续补完（v10.4，本文第七节）
 
-- 解构赋值 `var a, b = arr`：要改 parser/expand/vm/codegen 四处 Var/ForEach，碰 VM 核心
-- 真正的语句块 lambda（多语句、可变捕获）：需要 VM 支持闭包内的变量写入，架构升级
-- 递归 lambda：表达式体 lambda 无法引用自己（名字不在 captured 里），天然不支持，属刻意设计
+- ~~语句块 lambda~~：`func(x):` 后换行缩进 → 局部绑定 + if/return 块体，闭包 JSON 承载语句 AST
+- ~~递归 lambda~~：命名 lambda 把自身（depth+1）在调用时注入局部表，24 层有界递归
+- 仍规划：解构赋值 `var a, b = arr`（要改 parser/expand/vm/codegen 四处 Var/ForEach）
 
 ### 验证
 
@@ -138,7 +138,7 @@ AGX 现在是：GDScript 语法作为可选基底之一，保证层（效果/预
 
 ### 仍规划（不属于迁移四步）
 
-- 解构赋值、语句块 lambda、递归 lambda —— 见第五节
+- 解构赋值 —— 见第五节；语句块/递归 lambda 已在 v10.4 补完（第七节）
 - 胶囊加载时校验 dialect（胶囊已记录 capability_tier 血缘，下一步可接 dialect 协商）
 
 ### 验证
@@ -147,3 +147,41 @@ AGX 现在是：GDScript 语法作为可选基底之一，保证层（效果/预
 - 端到端 agxc：native+裸赋值 → E_DIALECT 行号 3；native+contract+lambda → 通过且记录方言；
   compatible 旧游戏 → 零回归
 - 考试 235 检查点、渲染基线、文档代码块自检、dev_loop 全绿
+
+## 七、v10.4 补完：有界递归 + 语句块 lambda（迁移后第一轮能力）
+
+四步迁移收官后，lambda 仍是"单次表达式闭包"——能传参、能捕获，但写不了算法。
+本轮把缺的两块补上，同时不破坏第③步定下的零侵入原则。
+
+### 设计取舍
+
+- **不改 `Value` 类型**：闭包仍是 JSON `{"__lambda": {name, depth, params, body, captured}}`。
+  块体也序列化进 `body`（`LambdaBody::Expr | Block(Vec<Stmt>)`），`step`/Runtime 字段仍零改动。
+- **自引用不在定义时捕获**：命名 lambda 的名字在 `make_lambda` 里排除，调用时把自身
+  （`depth + 1`）注入临时 vars。这样 `func fact(n): ... fact(n-1)` 可以写，又不会让捕获快照成环。
+- **递归做深度不做时间**：深度计数写在闭包里，24 层到顶带行号拒绝。
+  这是运行时契约，不是给 AI 的提示词——长驻进程不能被一次无限展开卡死。
+  24 是实测值：debug 栈下 128 层会先栈溢出，24 层既安全又够小游戏算法用。
+- **块体是纯计算**：parser 只放行 `var/const`、局部赋值、`if/else`、`return`、`assert`、纯调用；
+  场景属性/容器写入、循环、持久状态当场 `parse` 拒绝。效果系统复用语句扫描器，
+  块体里的 `add_entity` 照旧 `E_EFFECT`——递归和块体不是解锁模式。
+
+### 端到端结果
+
+```
+persist fact = func fact(n):
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+persist result = apply(fact, 5)   # 120
+```
+
+- 命名递归 `fact(5)=120`；块体局部绑定 + if 分支 `f(3)=7 / f(8)=16` 真跑通
+- `apply(fact, 40)` 在 24 层处 `E_VM` 拒绝，带"改成循环/尾递归"的可执行建议
+- 块体写 `camera.distance = x` → `parse` 拒绝；块体 `add_entity` → `E_EFFECT`
+- `agx_capabilities().lambda` 暴露语法、递归上限、块体规则，AI 写之前就知道边界
+
+### 验证
+
+- engine-agx 139 单测（新增 6 条：递归/块体/上限/写场景拒绝/alloc 拒绝/能力清单）
+- 考试 235 检查点、渲染基线零回归；dev_loop 精准自检全绿

@@ -42,18 +42,19 @@
 
 `tests` 里钉死了这点：capabilities 的**可执行方法清单**里不含 `shell`/`exec`/`remove`/`delete`。
 
-## 四、有依据地暂缓（不是遗漏）
+## 四、暂缓与后续兑现（不是遗漏）
 
 用户要"在 GDScript 基础上优化"，自然会想到 lambda、解构赋值、类继承等 GDScript 特性。
-这次**没有**做，理由写清楚，避免以后被当成半途而废：
+当时的判断写在这里，后来哪些兑现了也标清楚：
 
-- **lambda / 真闭包**：AGX 的用户函数是**编译期内联**的（`inline_user_calls_in_body`），
-  VM 的 `Value = serde_json::Value` 没有函数值类型。真闭包要给 VM 引入一等函数值 +
-  捕获环境 + 生命周期，是伤筋动骨的核心改动，和"做小做实"纪律冲突。
-  当前 extended 层用 5 个纯计算函数先兑现"补 GDScript 没有的表达力"，
-  lambda 作为后续独立任务（需要 VM 架构升级时再做）。
+- **lambda / 真闭包（已兑现，v10.2 + v10.4）**：原判断是"VM 的 `Value = serde_json::Value`
+  没有函数值类型，真闭包要伤筋动骨"。后来破局点是**不改 Value 类型**，
+  把闭包编码成 JSON `{"__lambda": {name, depth, params, body, captured}}`：
+  `eval_expr`/`eval_call` 纯函数签名不变，Runtime/step 零改动。
+  v10.4 再补命名递归（24 层有界）+ 块体（局部绑定/if/return），详见
+  `docs/native_syntax_migration.md` 第七节。
 - **数组/字典解构**：`var a, b = arr` 要同时改 parser / expand / vm / codegen 四处的
-  `Var`/`ForEach` 处理，碰 VM 核心，风险高于收益。暂缓。
+  `Var`/`ForEach` 处理，碰 VM 核心，风险高于收益。仍暂缓。
 - **类继承 / signal 完整语义**：和封闭词汇表、效果系统的作用域模型冲突，属于
   "能力全放开"那条路线（用户已明确不选）。
 
@@ -66,7 +67,7 @@
 
 ## 六、后续
 
-1. lambda / 一等函数值（VM 架构升级，独立任务）
+1. ~~lambda / 一等函数值~~（v10.2 已兑现，v10.4 补完有界递归 + 块体）
 2. 解构赋值（四文件协同，独立任务）
 3. 更多 extended 能力按需挂入 `EXTENDED_FUNCS` 单一数据源
-4. 胶囊记录 `capability_tier`——发布时声明用的哪层，玩家端据此判断能否加载
+4. 胶囊加载时校验 dialect —— 胶囊已记录 capability_tier 血缘，下一步接方言协商

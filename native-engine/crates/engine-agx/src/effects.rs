@@ -9,7 +9,7 @@
 //! 每个函数有分配作用域。AI 不需要"记得不在 _update 里建实体"，
 //! 语言层根本不让它写——和 Rust 借用检查器同一个思路。
 
-use crate::parser::{Expr, Stmt, StmtKind};
+use crate::parser::{Expr, LambdaBody, Stmt, StmtKind};
 use serde_json::{json, Value};
 
 /// 资源效果标签
@@ -109,15 +109,19 @@ fn top_call(expr: &Expr) -> Option<&str> {
 fn check_lambda_body(expr: &Expr, scope: Scope, line: usize) -> Option<EffectViolation> {
     if scope != Scope::SteadyPhase { return None; }  // _ready 是分配期，lambda 里 alloc 也合法
     match expr {
-        Expr::Lambda(_, body) => {
-            // lambda body 顶层就是 alloc 调用
-            if let Some(name) = top_call(body) {
-                if effect_of(name) == Effect::Alloc {
-                    return Some(EffectViolation { line, method: name.to_string(), scope });
+        Expr::Lambda(_, _, body) => match &**body {
+            LambdaBody::Expr(expr) => {
+                // lambda body 顶层就是 alloc 调用
+                if let Some(name) = top_call(expr) {
+                    if effect_of(name) == Effect::Alloc {
+                        return Some(EffectViolation { line, method: name.to_string(), scope });
+                    }
                 }
+                check_lambda_body(expr, scope, line)
             }
-            check_lambda_body(body, scope, line)
-        }
+            // v10.4 块体：复用语句扫描器，if/局部 var 里的 alloc 一样抓得到
+            LambdaBody::Block(stmts) => check_scope(stmts, scope),
+        },
         Expr::Call(_, args) | Expr::Method(_, _, args) => {
             args.iter().find_map(|a| check_lambda_body(a, scope, line))
         }

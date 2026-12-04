@@ -57,6 +57,19 @@ pub fn capabilities() -> Value {
         // AGX 超集定位：GDScript 语法基底 + AGX 超集保证 + 分层能力。
         // 默认 core 最小面压幻觉；extended 显式声明才开，破坏动词任何层都不存在。
         "capability_tiers": crate::tiers::capability_tiers(),
+        // v10.4 lambda 进阶：命名递归 + 块体。AI 查能力时就知道递归有上限、块体是纯计算。
+        "lambda": json!({
+            "tier": "extended（core 层 E_TIER 拒绝）",
+            "expression": "func(x): x * 2",
+            "named_recursive": "func fact(n):\n    if n <= 1:\n        return 1\n    return n * fact(n - 1)",
+            "block_body": "func(x):\n    var y = x * 2\n    if y > 10:\n        return y\n    return y + 1",
+            "higher_order": "apply / map / filter / reduce，支持 arr.map(func(x): x * 2)",
+            "recursion_limit": 24,
+            "recursion_rule": "递归深度写在闭包里，超过上限运行时带行号拒绝；不会在长驻进程里无限展开",
+            "block_rule": "块体是纯计算：只支持 var/const/局部赋值/if/return/纯调用；禁止写场景属性、容器、循环和持久状态",
+            "effect_rule": "_update 里 lambda body 禁止 add_entity 等结构性分配，map/filter 一帧 N 次也挡住",
+            "why": "一等函数值让 AGX 有真正的算法表达力，但递归和资源都必须由语言与运行时兜底",
+        }),
         // v10.3 方言：GDScript 兼容层变可选。agx-native 强制 contract 块 + 默认 extended。
         "dialects": crate::tiers::dialect_capabilities(),
         "effect_scopes": json!({
