@@ -17,6 +17,7 @@
 | SLSA provenance 有效 ≠ 安全（84 个恶意 npm 都带有效 L3 证明） | [sota-devsecops](https://github.com/igounton/sota-skills/raw/refs/heads/main/skills/sota-devsecops/rules/02-provenance-signing.md) | 写进边界声明：证书只证明引擎验过的行为，不证明善意 | 已吸收为原则 |
 | 记录式可复现（输入+模型版本+参数+工具结果可回溯），不承诺字节级相同 | Temporal/LangGraph 实践（[AppScale](https://appscale.blog/zh/blog/durable-execution-llm-agents-temporal-langgraph-checkpointing-2026)） | 胶囊存版本锁+能力清单，不承诺跨引擎字节级一致 | 已吸收为设计 |
 | 语义版本/能力协商：加载前按消费者声明的能力拒收，不静默降级 | OCI capability negotiation、npm engines 的严格模式 | v10.6：胶囊记录 `dialect` + `capability_tier`，玩家端画像只支持 compatible/core 时拒收 agx-native/extended 胶囊 | 已实现 |
+| 目录级签名：清单覆盖每个条目，clone 后逐文件复核（TUF 的 root/manifest 思想简化版） | OpenSSF model_signing、DVC 缓存清单 | v10.10：`community/catalog.json` 带 `catalog_sha256` + 每条完整 digest/gene_hash，`community_verify` 重算拒篡改；git clone 即分发 | 已实现（无密钥，靠哈希） |
 
 ## 一个关键判断：什么不该抄
 
@@ -100,7 +101,21 @@ python3 tools/capsule.py verify capsules/my_game.capsule.json \
 python3 tools/capsule.py affected <gene_sha256>
 ```
 
-MCP：`capsule_seal` / `capsule_verify` / `capsule_affected` / `player_runtime` / `publish_game`（genes 分组）。
+MCP：`capsule_seal` / `capsule_verify` / `capsule_affected` / `player_runtime` / `publish_game` / `community`（genes 分组）。
+
+### 社区分发目录（v10.10）
+
+`tools/community.py` 把公开胶囊 + 公共基因聚成内容寻址目录，正式版前用 git + 文件系统分发：
+
+- `build`：`private` 胶囊不收录；胶囊登记重算后的 digest，基因登记 `gene_hash`（source+contract）。
+- `catalog_sha256` 只覆盖条目与计数，不含生成时间 → 内容不变哈希稳定、可复现。
+- `verify`：重算目录哈希 + 逐条文件内容哈希，**改 source 不改 digest 也拒收**（不只读声明值）。
+- `search` / `resolve`：按 tag/provides/fitness/方言/能力层发现，按 name/digest 定位，只返回摘要不泄漏源码。
+- `export`：`community/dist/`（清单 + 公开胶囊 + 公共基因 + README）整目录 commit/clone 即分发。
+- 边界：目录不重新跑体检、不证明好玩或安全；行为证书来自胶囊第 2 层。
+
+单测：`tests/test_community.py` 9 条（public-only、哈希稳定、目录/胶囊/基因三类篡改拒收、
+检索与定位、git 分发一致性、空库零回归）。
 
 P2 发布工位 `tools/publish.py` 把封印、复核、冒烟、发布证书和公开索引收成一个入口：
 公开模板进 `capsules/index.json`（只带 digest/证书摘要），私密小巧思不进公开索引但血缘仍可分账。

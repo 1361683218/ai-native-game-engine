@@ -119,7 +119,7 @@ TOOL_GROUPS = {
     "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
     "genes": ["gene_list", "gene_publish", "gene_compose", "capsule_seal", "capsule_verify",
-              "capsule_affected", "player_runtime", "publish_game"],
+              "capsule_affected", "player_runtime", "publish_game", "community"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -457,6 +457,24 @@ TOOLS = [
             "goal": {"type": "string", "description": "start 用：目标描述"},
             "state": {"type": "string", "description": "tools/advance 用：requirement/creation/validation/publishing/done"},
             "certificate": {"type": "object", "description": "advance 用：上一工位输出的证书 JSON"},
+        }, "required": ["action"]},
+    },
+    {
+        "name": "community",
+        "description": ("【P4 社区分发】把 public 胶囊 + 公共基因聚成内容寻址目录，git clone 即可分发。"
+                        "build 扫库生成清单（private 不进）；verify 重算目录哈希+逐条内容哈希，篡改拒收；"
+                        "search 按 tag/provides/fitness/方言/能力层检索（只返回摘要不返回源码）；"
+                        "resolve 按 name/digest 定位胶囊给 player_runtime；export 出 community/dist 分发包。"
+                        "边界：只证明哈希一致+胶囊 digest 自洽，不重新跑体检、不证明好玩或安全。"),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["build", "verify", "search", "resolve", "export"],
+                       "description": "build=生成目录；verify=复核；search=检索；resolve=定位；export=导出分发包"},
+            "tag": {"type": "string", "description": "search 用：基因标签"},
+            "provides": {"type": "string", "description": "search 用：基因提供的符号"},
+            "dialect": {"type": "string", "description": "search 用：方言 compatible/agx-native"},
+            "tier": {"type": "string", "description": "search 用：能力层 core/extended"},
+            "min_fitness": {"type": "number", "description": "search 用：最低 fitness"},
+            "key": {"type": "string", "description": "resolve 用：胶囊 name 或 digest"},
         }, "required": ["action"]},
     },
     {
@@ -2872,6 +2890,25 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             player=player,
             require_runtime=bool(args.get("require_runtime", False)),
         )
+
+    if name == "community":
+        # P4 社区分发：内容寻址目录 + git clone 分发，private 不进公开目录。
+        import community as _community
+        action = str(args.get("action", ""))
+        if action == "build":
+            return _community.build()
+        if action == "verify":
+            return _community.verify()
+        if action == "search":
+            return _community.search(
+                tag=args.get("tag"), provides=args.get("provides"),
+                dialect=args.get("dialect"), tier=args.get("tier"),
+                min_fitness=args.get("min_fitness"))
+        if action == "resolve":
+            return _community.resolve(key=str(args.get("key", "")))
+        if action == "export":
+            return _community.export()
+        return {"ok": False, "error": "action 只能是 build / verify / search / resolve / export"}
 
     if name == "player_runtime":
         # P1 游玩峰：只调瘦二进制，不把 Studio/LLM 依赖带进玩家端。

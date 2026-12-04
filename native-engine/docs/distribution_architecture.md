@@ -102,6 +102,36 @@ python3 tools/workstation.py advance --state requirement \
   --cert '{"goal":"收集游戏","success_criteria":["能移动","能计分"]}'
 ```
 
+### P4 落地：社区分发目录（v10.10）
+
+`tools/community.py` / MCP `community` 把"公开基因库 + 已发布胶囊"聚成一份**内容寻址目录**
+`community/catalog.json`，正式版前用本地 git + 文件系统分发，不引入账号/云端：
+
+```
+build（扫 genes/ + public 胶囊）→ catalog.json（每条完整 sha256 + 目录哈希）
+     → search 检索 / resolve 定位 → export 出 community/dist/ → git clone 分发
+     → 对端 verify 重算哈希复核
+```
+
+- **内容寻址**：胶囊登记 `digest`（重算校验，改 source 不改 digest 也拒收）、基因登记
+  `gene_hash`（覆盖 source+contract）；目录自身 `catalog_sha256` 只覆盖条目与计数，
+  不含生成时间——内容不变哈希稳定，可复现。
+- **private 隔离**：`visibility=private` 的胶囊不进目录、不进分发包（仍留本地，血缘可分账）。
+- **发现不泄漏**：`search` 按 tag / provides / fitness / 方言 / 能力层检索，只返回摘要，
+  不把源码/场景塞进 AI 上下文。
+- **边界诚实**：目录只证明"登记哈希与文件一致 + 胶囊自身 digest 自洽"，
+  **不重新跑体检**、不证明好玩或安全——行为证书来自胶囊第 2 层。
+- **git 分发**：`export` 出 `community/dist/`（清单 + 公开胶囊 + 公共基因 + README），
+  整目录 commit/clone 即分发；对端 `community_verify` 逐条重算哈希。
+
+```bash
+python3 tools/community.py build
+python3 tools/community.py verify
+python3 tools/community.py search --tag player
+python3 tools/community.py resolve --key demo_capsule
+python3 tools/community.py export
+```
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
@@ -160,7 +190,7 @@ python3 tools/workstation.py advance --state requirement \
 | **P1** | Player Runtime 瘦二进制 + 胶囊加载 + 证书复核（已实现） | engine-agx VM + capsule 协议 |
 | **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关（已实现） | gene_compose + capsule.seal + player-runtime |
 | **P3** | 工位状态机 + 按状态注入工具集（已实现） | TOOL_GROUPS + 证书链 |
-| **P4** | 社区分发（正式版前仍是本地 git + 文件系统） | 公共基因库 genes/ |
+| **P4** | 社区分发（正式版前仍是本地 git + 文件系统，已实现） | 公共基因库 genes/ + 胶囊索引 |
 
 ## 七、明确不做
 

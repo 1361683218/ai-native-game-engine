@@ -167,6 +167,20 @@
       "action"
     ]
   },
+  "community": {
+    "params": [
+      "action",
+      "dialect",
+      "key",
+      "min_fitness",
+      "provides",
+      "tag",
+      "tier"
+    ],
+    "required": [
+      "action"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",
