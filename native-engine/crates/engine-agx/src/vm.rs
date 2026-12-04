@@ -1704,13 +1704,38 @@ fn eval_call(
                 _ => unreachable!(),
             })
         }
-        "min" | "max" | "hypot" | "atan2" | "pow" => {
+        "min" | "max" | "hypot" | "atan2" | "pow" | "fmod" | "step" | "pingpong" => {
             if vals.len() != 2 { return Err(verr(line, format!("{} 需要 2 个参数", f), "如 atan2(y, x)".into())); }
             let (x, y) = (num(0)?, num(1)?);
             Some(match f {
                 "min" => x.min(y), "max" => x.max(y), "hypot" => x.hypot(y),
-                "atan2" => x.atan2(y), "pow" => x.powf(y), _ => unreachable!(),
+                "atan2" => x.atan2(y), "pow" => x.powf(y),
+                // extended 层：GDScript/着色器常见但 GDScript 无内建的纯计算函数。
+                "fmod" => x % y,
+                "step" => if x >= y { 1.0 } else { 0.0 },  // step(edge=x, value=y)
+                "pingpong" => {
+                    // pingpong(t, len)：0→len→0 往返；len>0 保护避免除零
+                    let len = y.abs();
+                    if len == 0.0 { 0.0 } else {
+                        let period = 2.0 * len;
+                        let m = x.rem_euclid(period);
+                        if m <= len { m } else { period - m }
+                    }
+                }
+                _ => unreachable!(),
             })
+        }
+        // extended 层：fract / smoothstep（纯计算，无状态）
+        "fract" => {
+            if vals.len() != 1 { return Err(verr(line, "fract 需要 1 个参数".into(), "fract(x)".into())); }
+            let x = num(0)?;
+            Some(x - x.floor())
+        }
+        "smoothstep" => {
+            if vals.len() != 3 { return Err(verr(line, "smoothstep 需要 3 个参数".into(), "smoothstep(a, b, x)".into())); }
+            let (a, b, x) = (num(0)?, num(1)?, num(2)?);
+            let t = if b == a { 0.0 } else { ((x - a) / (b - a)).clamp(0.0, 1.0) };
+            Some(t * t * (3.0 - 2.0 * t))
         }
         "clamp" => {
             if vals.len() != 3 { return Err(verr(line, "clamp 需要 3 个参数".into(), "clamp(x, lo, hi)".into())); }

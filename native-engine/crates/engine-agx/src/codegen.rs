@@ -54,6 +54,9 @@ pub fn capabilities() -> Value {
             "rule": "实体/粒子数超预算或硬上限编译期拒绝；for 循环按展开后数量计数",
             "why": "资源池按预算预分配，超了运行时会失败——编译期挡住比长跑崩溃好",
         }),
+        // AGX 超集定位：GDScript 语法基底 + AGX 超集保证 + 分层能力。
+        // 默认 core 最小面压幻觉；extended 显式声明才开，破坏动词任何层都不存在。
+        "capability_tiers": crate::tiers::capability_tiers(),
         "effect_scopes": json!({
             "alloc_only_in_ready": METHODS.iter()
                 .filter(|m| effects::effect_of(m) == effects::Effect::Alloc)
@@ -377,10 +380,25 @@ pub fn compile(stmts: &[Stmt], registry: &std::collections::HashMap<String, Stri
                             declared_budget_particles = Some(n as usize);
                             scene["budget_particles"] = json!(n);
                         }
+                        "capability_tier" => {
+                            // AGX 超集定位的分层声明：core（默认）或 extended。
+                            // 校验由 tiers::check 在 expand 前做；这里只记录到 scene JSON 供
+                            // 运行时/胶囊/血缘读取，值非法也在这里挡住。
+                            let v = match e {
+                                Expr::Ident(s) | Expr::Str(s) => s.as_str(),
+                                _ => "",
+                            };
+                            if v != "core" && v != "extended" {
+                                return Err(err(line, "E_VALUE",
+                                    format!("capability_tier '{}' 非法", v),
+                                    "合法值: core / extended".into()));
+                            }
+                            scene["capability_tier"] = json!(v);
+                        }
                         _ => {
                             return Err(err(line, "E_UNKNOWN_PROP",
                                 format!("scene 没有属性 '{}'", path),
-                                format!("scene 块可用: subject / mood / shot / quality / height / budget_entities / budget_particles")));
+                                format!("scene 块可用: subject / mood / shot / quality / height / budget_entities / budget_particles / capability_tier")));
                         }
                     }
                 }

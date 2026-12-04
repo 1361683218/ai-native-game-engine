@@ -481,8 +481,9 @@ impl Parser {
                     Ok(Some(Stmt::at(line, StmtKind::Call(call_name, args))))
                 } else if !path.contains('.') && matches!(self.peek(), Tok::Ident(_) | Tok::Str(_) | Tok::Num(_))
                            && matches!(path.as_str(), "subject" | "mood" | "shot" | "quality" | "height"
-                                       | "budget_entities" | "budget_particles") {
+                                       | "budget_entities" | "budget_particles" | "capability_tier") {
                     // scene 头裸赋值：subject eiffel-tower / mood night / budget_entities 64（无等号）
+                    // capability_tier extended → 显式开启扩展能力层（AGX 超集定位的分层声明）
                     let e = self.expr()?;
                     Ok(Some(Stmt::at(line, StmtKind::Assign(path, e))))
                 } else if *self.peek() == Tok::DotDot {

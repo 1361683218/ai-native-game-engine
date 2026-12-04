@@ -6,6 +6,7 @@ pub mod parser;
 pub mod expand;
 pub mod codegen;
 pub mod effects;
+pub mod tiers;
 pub mod vm;
 
 use serde_json::{json, Value};
@@ -41,6 +42,12 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
     // 必须在 expand 之前跑：expand 只保留 _ready 入口，_update 会被丢掉。
     // check_stmt 已递归进 if/for/while/try/match，分支里的 alloc 一样抓得到。
     if let Some(violation) = effects::check_source(&ast) {
+        return violation.to_json();
+    }
+    // 能力层契约：core 层默认最小面，extended-only 函数必须显式声明才可用。
+    // 和 effects 一样扫原始 AST（expand 会丢掉 _update），带行号和等价改写建议。
+    // 破坏动词任何层都不存在——分层不是放开安全，是分级发工具。
+    if let Some(violation) = tiers::check(&ast) {
         return violation.to_json();
     }
     // 加载模型注册表：CLI 传入路径，或项目根 tools/model_registry.json
@@ -94,6 +101,61 @@ mod tests {
     use super::compile_source;
     use super::vm;
     use serde_json::json;
+
+    #[test]
+    fn tier_core_rejects_extended_function() {
+        // core 是默认层：用 extended-only 的 smoothstep 必须声明，否则编译期拒绝
+        let src = "scene \"t\":\n    quality draft\nfunc _update(dt):\n    var x = smoothstep(0, 1, 0.5)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "core 层用 extended 函数应被拒绝: {}", r);
+        assert_eq!(r["stage"], "tier");
+        assert_eq!(r["code"], "E_TIER");
+        assert!(r["next"].as_str().unwrap().contains("capability_tier extended"),
+                "修复建议应告诉 AI 如何声明: {}", r["next"]);
+    }
+
+    #[test]
+    fn tier_extended_declaration_unlocks() {
+        // 显式声明 extended 后放行，且 scene JSON 记录层供胶囊/血缘读取
+        let src = "scene \"t\":\n    capability_tier extended\n    quality draft\nfunc _update(dt):\n    var x = smoothstep(0, 1, 0.5)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "extended 声明后应放行: {}", r);
+        assert_eq!(r["scene"]["capability_tier"], "extended");
+    }
+
+    #[test]
+    fn tier_nested_and_math_functions() {
+        // 嵌套在表达式里的 extended 函数也抓得到；5 个函数都应VM可执行
+        let nested = "scene \"t\":\n    quality draft\nfunc _update(dt):\n    var x = fract(1.5) * 2";
+        let r = compile_source(nested);
+        assert_eq!(r["stage"], "tier", "嵌套在 Bin 里的 fract 也应被拦: {}", r);
+
+        let src = "scene \"t\":\n    capability_tier extended\n    quality draft\nfunc _update(dt):\n    persist a = fract(1.5)\n    persist b = fmod(7, 3)\n    persist c = step(1, 2)\n    persist d = smoothstep(0, 2, 1)\n    persist e = pingpong(3, 2)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        for _ in 0..2 { rt.step(&body, 0.016).unwrap(); }
+        assert_eq!(rt.vars["a"], json!(0.5), "fract(1.5)=0.5");
+        assert_eq!(rt.vars["b"], json!(1.0), "fmod(7,3)=1");
+        assert_eq!(rt.vars["c"], json!(0.0), "step(1,2)=0");
+        assert_eq!(rt.vars["d"], json!(0.5), "smoothstep(0,2,1)=0.5");
+        assert_eq!(rt.vars["e"], json!(1.0), "pingpong(3,2)=1");
+    }
+
+    #[test]
+    fn tier_capabilities_exposed_and_no_destructive_verbs() {
+        let caps = super::capabilities();
+        let tiers = &caps["capability_tiers"];
+        assert_eq!(tiers["default"], "core");
+        assert_eq!(tiers["extended_only_functions"].as_array().unwrap().len(), 5);
+        // 安全底线：实际可执行的方法清单里不含破坏动词（说明文字里出现"shell"是在声明它不存在，不算）
+        let methods: String = caps["methods"].to_string().to_lowercase();
+        let vm_funcs: String = serde_json::to_string(&tiers["extended_only_functions"]).unwrap().to_lowercase();
+        let exec_surface = format!("{}{}", methods, vm_funcs);
+        for verb in ["shell", "exec", "remove", "unlink", "delete"] {
+            assert!(!exec_surface.contains(verb), "可执行清单不该暴露破坏动词 '{}'", verb);
+        }
+    }
 
     #[test]
     fn budget_declared_and_enforced() {

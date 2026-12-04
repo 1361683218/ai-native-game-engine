@@ -1,0 +1,187 @@
+//! 能力层契约 —— AGX 从"GDScript 封闭子集"翻转为"GDScript 基底 + AGX 超集 + 分层能力"的第一层。
+//!
+//! 为什么需要它：
+//! 旧定位是"封闭子集"——只认白名单里的 12 个方法，写别的当场报错。
+//! 这让 AGX 永远看起来比 GDScript"少"，也把安全能力（效果/预算/生命周期）藏在"子集"叙事里。
+//! 新定位：语法基底对齐 GDScript，保证层是 AGX 独有的超集，能力层分两级——
+//!   - core（默认）：最小面、压幻觉最强、零回归
+//!   - extended（scene 显式声明）：更多表达力，按需承担幻觉风险
+//!
+//! 关键：**破坏动词任何层都不存在**。分层不是放开安全，是分级发放"工具书"。
+//! 这和工位状态机按需发工具、屋子比喻里"书很多但按需翻"是同一条线。
+//!
+//! 本模块做的正是"按需"的编译期部分：extended-only 能力必须显式声明才能用，
+//! 像 effects.rs 拒绝 _update 里的 alloc 一样，带行号和可执行修复建议。
+
+use crate::parser::{Expr, Stmt, StmtKind};
+use serde_json::{json, Value};
+
+/// 能力层。默认 Core。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Core,
+    Extended,
+}
+
+impl Tier {
+    pub fn as_str(self) -> &'static str {
+        match self { Tier::Core => "core", Tier::Extended => "extended" }
+    }
+}
+
+/// extended 专属函数——VM 的 eval_call 标量分支已实现，纯计算零状态风险。
+/// 都是 GDScript/游戏脚本常见函数，体现"在 GDScript 基础上优化"：
+/// 不是删掉 GDScript 的能力，是把它没有的数学工具补进来。
+pub const EXTENDED_FUNCS: &[&str] = &[
+    "fract",    // 小数部分 x - floor(x)，GDScript 里要手写
+    "fmod",     // 浮点取模（% 对浮点在 GDScript 里语义不一）
+    "step",     // step(edge, x)：x >= edge ? 1 : 0，着色器/GDScript 常见
+    "smoothstep", // smoothstep(a, b, x)：平滑插值，GDScript 无内建
+    "pingpong", // pingpong(x, len)：往返，GDScript 无内建
+];
+
+/// scene 块声明分层：capability_tier extended（无等号裸赋值）。默认 core。
+pub fn declared_tier(stmts: &[Stmt]) -> Tier {
+    for stmt in stmts {
+        if let StmtKind::Scene(_, body) = &stmt.kind {
+            for s in body {
+                if let StmtKind::Assign(name, e) = &s.kind {
+                    if name != "capability_tier" { continue; }
+                    // 裸赋值 capability_tier extended 解析成 Ident；带引号的 Str 也兼容
+                    let v = match e {
+                        Expr::Ident(v) | Expr::Str(v) => v.as_str(),
+                        _ => "",
+                    };
+                    if v == "extended" { return Tier::Extended; }
+                }
+            }
+        }
+    }
+    Tier::Core
+}
+
+/// 分层违规（带行号 + 可执行修复建议，和 effects.rs 同源）。
+#[derive(Clone, Debug)]
+pub struct TierViolation {
+    pub line: usize,
+    pub func: String,
+}
+
+impl TierViolation {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "ok": false,
+            "stage": "tier",
+            "code": "E_TIER",
+            "line": self.line,
+            "error": format!("{}() 是 extended 层能力，当前是 core 层", self.func),
+            "next": format!("在 scene 块加一行 'capability_tier extended' 开启扩展层；\n                            或改写为 core 层等价写法（如 fract(x) → x - floor(x)）"),
+        })
+    }
+}
+
+/// 检查：core 层若用了 extended-only 能力，返回首个违规。
+pub fn check(stmts: &[Stmt]) -> Option<TierViolation> {
+    let tier = declared_tier(stmts);
+    if tier == Tier::Extended {
+        return None; // 显式开启，放行
+    }
+    for stmt in stmts {
+        if let Some(v) = check_stmt(stmt) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn is_extended(name: &str) -> bool {
+    EXTENDED_FUNCS.contains(&name)
+}
+
+/// 递归扫表达式里所有 Call——比 effects::top_call 更全，
+/// 因为数学函数常嵌在 Bin/Ternary 里（如 smoothstep(a,b,x) * 2）。
+fn check_expr(expr: &Expr) -> Option<TierViolation> {
+    match expr {
+        Expr::Call(name, args) => {
+            // 先查自己
+            if is_extended(name) {
+                // 用行号占位——Expr 不带行号，调用方会用 stmt.line 覆盖
+                return Some(TierViolation { line: 0, func: name.clone() });
+            }
+            for a in args {
+                if let Some(mut v) = check_expr(a) {
+                    if v.line == 0 { v.line = 0; }
+                    return Some(v);
+                }
+            }
+            None
+        }
+        Expr::Vector3(a, b, c) | Expr::Ternary(a, b, c) => {
+            check_expr(a).or_else(|| check_expr(b)).or_else(|| check_expr(c))
+        }
+        Expr::Bin(a, _, b) => check_expr(a).or_else(|| check_expr(b)),
+        Expr::Array(items) => items.iter().find_map(check_expr),
+        Expr::Dict(pairs) => pairs.iter().find_map(|(_, e)| check_expr(e)),
+        Expr::Index(a, i) => check_expr(a).or_else(|| check_expr(i)),
+        Expr::EntityIndex(_, i, _) => check_expr(i),
+        Expr::Method(obj, _, args) => {
+            check_expr(obj).or_else(|| args.iter().find_map(check_expr))
+        }
+        _ => None,
+    }
+}
+
+fn check_stmt(stmt: &Stmt) -> Option<TierViolation> {
+    let line = stmt.line;
+    let from_expr = |e: &Expr| -> Option<TierViolation> {
+        check_expr(e).map(|mut v| { v.line = line; v })
+    };
+    match &stmt.kind {
+        StmtKind::Scene(_, body) => body.iter().find_map(check_stmt),
+        StmtKind::Func(_, _, body, defaults) => {
+            let in_body = body.iter().find_map(check_stmt);
+            if in_body.is_some() { return in_body; }
+            defaults.iter().find_map(|(_, e)| from_expr(e))
+        }
+        StmtKind::Return(e) | StmtKind::Var(_, e, _) | StmtKind::Const(_, e, _)
+        | StmtKind::Persist(_, e, _) | StmtKind::Assign(_, e) | StmtKind::Assert(e) => {
+            from_expr(e)
+        }
+        StmtKind::Call(_, args) => args.iter().find_map(check_expr).map(|mut v| { v.line = line; v }),
+        StmtKind::If(c, then_b, else_b) => {
+            from_expr(c)
+                .or_else(|| then_b.iter().find_map(check_stmt))
+                .or_else(|| else_b.iter().find_map(check_stmt))
+        }
+        StmtKind::For(_, e, b) | StmtKind::ForEach(_, e, b) | StmtKind::While(e, b) => {
+            from_expr(e).or_else(|| b.iter().find_map(check_stmt))
+        }
+        StmtKind::Try(b, eb, _) => {
+            b.iter().find_map(check_stmt).or_else(|| eb.iter().find_map(check_stmt))
+        }
+        StmtKind::Match(e, arms) => from_expr(e).or_else(|| {
+            arms.iter().find_map(|(pats, guard, body)| {
+                pats.iter().find_map(check_expr)
+                    .or_else(|| guard.as_ref().and_then(check_expr))
+                    .or_else(|| body.iter().find_map(check_stmt))
+            })
+        }),
+        StmtKind::At(e, b) => from_expr(e).or_else(|| b.iter().find_map(check_stmt)),
+        _ => None,
+    }
+}
+
+/// 能力层清单——给 capabilities() 暴露，AI 写之前就知道哪些要声明。
+pub fn capability_tiers() -> Value {
+    json!({
+        "default": "core",
+        "levels": {
+            "core": "默认层：最小能力面，压幻觉最强，旧语法零回归",
+            "extended": "扩展层：scene 块写 capability_tier extended 显式开启；更多表达力，按需承担幻觉风险",
+        },
+        "extended_only_functions": EXTENDED_FUNCS,
+        "syntax": "scene 块加一行 'capability_tier extended'（无等号裸赋值）",
+        "why": "不是放开安全，是分级发工具：破坏动词(删文件/shell/任意网络)任何层都不存在",
+        "rule": "core 层用 extended-only 函数 → 编译期 E_TIER 拒绝，带行号和等价改写建议",
+    })
+}

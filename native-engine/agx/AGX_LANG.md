@@ -28,7 +28,12 @@
 
 **为什么是 GDScript 语法**：AI 训练语料里 GDScript 极多，写 `func _ready():` / `Vector3(...)` / `# 注释` 是肌肉记忆，幻觉天然少。但**我们不跑 Godot**——自己写 Rust 编译器，把熟悉语法翻译成自己的引擎场景。借 AI 的手感，接自己的引擎。
 
-**不是完整 GDScript**：是封闭子集。只认下面列出的对象、属性、方法，写别的当场编译报错——这正是压幻觉的核心。
+**AGX 是 GDScript 的超集，不是子集**（v10.0 定位翻转分三层看）：
+- **语法基底**：`func`/`var`/`Vector3`/`for`/`match`/`try`/类型注解全部对齐 GDScript——熟悉的手感零成本迁移。
+- **保证层是真正的超集**：效果系统、预算类型、实体生命周期、行为证书——GDScript 没有，AGX 把"什么时候能分配、能分多少、何时回收"变成编译期契约（Rust 所有权思想），这是 AGX 独有的护城河。
+- **能力层分级发放**（core / extended）：不是"封闭到只剩几个方法"，而是按风险分层——默认 core 最小面压幻觉最强；需要更多表达力时，在 scene 块显式写 `capability_tier extended` 开启扩展层。详见下方「能力层分层」节。
+
+**安全底线不因超集改变**：无论哪一层，AGX 都没有删文件 / shell / 任意网络这类破坏动词——语言式安全的根基原样保留。"超集"是表达力和保证的超集，不是破坏能力的超集。
 
 ---
 
@@ -122,11 +127,32 @@ AI 只能写引擎认识的东西。写错当场报错并给修正建议——�
 | `height` | number | 主体目标高度；`add_entity` 取景时必须写（见下方示例） |
 | `budget_entities` | number | `1..96`，声明实体预算。编译器静态数 `add_entity`/`add_model` 数量（`for` 按展开后数量计），超出当场拒绝。不声明则用引擎硬上限 96 兜底 |
 | `budget_particles` | number | `1..4096`，声明粒子预算，超出编译期拒绝 |
+| `capability_tier` | ident | `core`（默认）/ `extended`。声明扩展能力层，见下方「能力层分层」 |
 
 **资源预算是编译期契约，不是建议**：写在 `scene` 块里，无等号（`budget_entities 64`）。
 `for i in range(50)` 循环里 add_entity 会展开成 50 个实体来计数——别以为写一条语句就只算一个。
 超预算时报错带行号和修复建议（减数量 / 调高预算但不超硬上限 / 用实体池复用）。
 查 `agx_capabilities().budget` 可拿到硬上限和语法。
+
+### 能力层分层（core / extended）
+
+AGX 是 GDScript 的超集：语法基底对齐 GDScript，保证层（效果/预算/生命周期）是 GDScript 没有的超集。
+**能力层按风险分级发放**——默认 `core` 是最小能力面、压幻觉最强；需要更多表达力时显式开 `extended`：
+
+```gdscript
+scene "tier-demo":
+    capability_tier extended
+
+func _update(dt):
+    var eased = smoothstep(0, 10, dt * 60)
+    var loop = pingpong(dt * 5, 3)
+```
+
+- **core（默认）**：本文档列出的全部基础能力，旧游戏零回归。
+- **extended（显式声明）**：额外解锁 `fract(x)` / `fmod(x,y)` / `step(edge,x)` / `smoothstep(a,b,x)` / `pingpong(x,len)` 等 GDScript/着色器常见但 GDScript 无内建的纯计算函数。这些都是纯计算、无状态、VM 零副作用。
+- **core 层用了 extended 函数**：编译期 `E_TIER` 拒绝（带行号 + 修复建议：加声明，或改写为 core 等价写法如 `fract(x)` → `x - floor(x)`）。
+- **安全底线**：任何层都没有删文件 / shell / 任意网络动词——超集是表达力和保证的超集，不是破坏能力的超集。
+- 查 `agx_capabilities().capability_tiers` 可拿到分层规则和 extended 函数清单。
 
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 
