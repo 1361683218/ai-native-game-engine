@@ -70,6 +70,16 @@ pub fn capabilities() -> Value {
             "effect_rule": "_update 里 lambda body 禁止 add_entity 等结构性分配，map/filter 一帧 N 次也挡住",
             "why": "一等函数值让 AGX 有真正的算法表达力，但递归和资源都必须由语言与运行时兜底",
         }),
+        // v10.5 解构：parser 降糖成普通 Var/ForEach，执行路径零侵入。
+        "destructuring": json!({
+            "array": "var a, b = [10, 20]  → a=10, b=20（按下标）",
+            "dict": "var a, b = {\"a\": 1, \"b\": 2}  → 按变量名取同名键",
+            "for_pairs": "for k, v in [[1,10],[2,20]]:  → 每组取两项",
+            "for_dict": "for k, v in dict:  → k=键, v=值",
+            "rule": "右侧只求值一次；下标越界/缺键带行号拒绝；只支持两个 for 变量",
+            "limits": "暂不支持类型注解混用、persist 解构、for 解构 range()；_ready 场景构建期不支持",
+            "why": "降糖到现有 Var/ForEach + 两个纯查询内建，expand/VM/codegen 零侵入，旧语法零回归",
+        }),
         // v10.3 方言：GDScript 兼容层变可选。agx-native 强制 contract 块 + 默认 extended。
         "dialects": crate::tiers::dialect_capabilities(),
         "effect_scopes": json!({

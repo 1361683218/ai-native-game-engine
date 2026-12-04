@@ -53,8 +53,10 @@
   `eval_expr`/`eval_call` 纯函数签名不变，Runtime/step 零改动。
   v10.4 再补命名递归（24 层有界）+ 块体（局部绑定/if/return），详见
   `docs/native_syntax_migration.md` 第七节。
-- **数组/字典解构**：`var a, b = arr` 要同时改 parser / expand / vm / codegen 四处的
-  `Var`/`ForEach` 处理，碰 VM 核心，风险高于收益。仍暂缓。
+- **数组/字典解构（已兑现，v10.5）**：原判断是"要改四处 `Var`/`ForEach`，碰 VM 核心"。
+  后来改成 parser 产出两个语法节点、`lower_destructuring` 在校验前降糖成普通
+  `Var`/`ForEach` + 两个纯查询内建，expand/vm/codegen 零改动。详见
+  `docs/native_syntax_migration.md` 第八节。
 - **类继承 / signal 完整语义**：和封闭词汇表、效果系统的作用域模型冲突，属于
   "能力全放开"那条路线（用户已明确不选）。
 
@@ -68,6 +70,6 @@
 ## 六、后续
 
 1. ~~lambda / 一等函数值~~（v10.2 已兑现，v10.4 补完有界递归 + 块体）
-2. 解构赋值（四文件协同，独立任务）
+2. ~~解构赋值~~（v10.5 已兑现，降糖路线零侵入）
 3. 更多 extended 能力按需挂入 `EXTENDED_FUNCS` 单一数据源
 4. 胶囊加载时校验 dialect —— 胶囊已记录 capability_tier 血缘，下一步接方言协商

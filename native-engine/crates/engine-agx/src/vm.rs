@@ -707,6 +707,11 @@ impl Runtime {
             | StmtKind::Contract(_) | StmtKind::Dialect(_) => {
                 // 这些是编译期结构，不进 _update body（contract 在 compile_source 归一化时已消费）
             }
+            StmtKind::Destructure(_, _) | StmtKind::ForEachDestructure(_, _, _) => {
+                // 只可能出现在忘记降糖的调用路径：给可执行的内部错误，不静默执行错语义。
+                return Err(verr(s.line, "解构语法必须先降糖".into(),
+                    "确认编译管线调用了 parser::lower_destructuring".into()));
+            }
         }
         Ok(())
     }
@@ -1738,6 +1743,48 @@ fn eval_call(
                 _ => unreachable!(),
             }
         }
+        // v10.5 解构内建：parser 降糖后用它们从数组/字典取值。
+        // 纯查询零副作用；错误带可执行提示，不让 AI 猜"为什么 b 是 null"。
+        "__ds_get" => {
+            if vals.len() != 3 { return Err(verr(line, "__ds_get 需要 3 个参数".into(), "重新编译源码".into())); }
+            let container = &vals[0];
+            let idx = vals[1].as_f64().unwrap_or(0.0) as usize;
+            let name = vals[2].as_str().unwrap_or("?");
+            if let Some(arr) = container.as_array() {
+                return arr.get(idx).cloned().ok_or_else(|| verr(line,
+                    format!("解构变量 '{}' 越界：数组只有 {} 项，取第 {}", name, arr.len(), idx + 1),
+                    "检查右侧数组长度，或给变量少写几个名字".into()));
+            }
+            if let Some(obj) = container.as_object() {
+                return obj.get(name).cloned().ok_or_else(|| verr(line,
+                    format!("解构变量 '{}' 在字典里找不到对应键", name),
+                    format!("字典要写 {{\"{}\": ...}}，或改用数组按下标解构", name)));
+            }
+            return Err(verr(line, "解构右侧只能是数组或字典".into(),
+                "写 var a, b = [1,2] 或 var a, b = {\"a\":1,\"b\":2}".into()))
+        }
+        "__ds_pair" => {
+            if vals.len() != 4 { return Err(verr(line, "__ds_pair 需要 4 个参数".into(), "重新编译源码".into())); }
+            let item = &vals[0];
+            let source = &vals[1];
+            let idx = vals[2].as_f64().unwrap_or(0.0) as usize;
+            let name = vals[3].as_str().unwrap_or("?");
+            // 数组对：[[k,v], ...] —— 每项本身就是数组。
+            if let Some(pair) = item.as_array() {
+                return pair.get(idx).cloned().ok_or_else(|| verr(line,
+                    format!("for 解构 '{}' 越界：数组对只有 {} 项", name, pair.len()),
+                    "for k, v in [[k1,v1], [k2,v2]] 每组要写两个值".into()));
+            }
+            // 字典：VM 遍历给的是 key 字符串，第 0 个变量拿 key，第 1 个拿 value。
+            if let (Some(key), Some(obj)) = (item.as_str(), source.as_object()) {
+                if idx == 0 { return Ok(Value::String(key.to_string())); }
+                return obj.get(key).cloned().ok_or_else(|| verr(line,
+                    format!("for 解构 '{}' 找不到字典键 '{}'", name, key),
+                    "字典遍历写法：for k, v in dict".into()));
+            }
+            return Err(verr(line, "for 解构只支持数组对或字典".into(),
+                "写 for k, v in [[1,10],[2,20]] 或 for k, v in dict".into()))
+        }
         _ => {}
     }
     // 惰性取数字参数：向量函数/字符串函数的参数不是数字，不能提前强转。
@@ -2380,7 +2427,9 @@ pub fn prepare(src: &str) -> Result<(Value, Option<Vec<Stmt>>), VmError> {
 
     // 2) 从原始 AST 提取 _update body（需要跨帧执行）
     let toks = lexer::lex(src).map_err(|e| verr(e.line, e.msg, "检查语法".into()))?;
-    let ast = parser::parse(toks).map_err(|e| verr(e.line, e.msg, "检查语法".into()))?;
+    let mut ast = parser::parse(toks).map_err(|e| verr(e.line, e.msg, "检查语法".into()))?;
+    // v10.5：raw AST 也要降糖，否则 _update body 里的解构节点 VM 不认识。
+    parser::lower_destructuring(&mut ast);
     let mut body = find_update(&ast).map(|b| b.to_vec());
     // v0.8：顶层 const 是类成员（GDScript 语义），VM 里要可见——
     // 把它们作为 Const 语句前置注入 _update body（VM 的 Const 只初始化一次）。

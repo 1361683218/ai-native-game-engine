@@ -29,6 +29,9 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
             "error": e.msg, "next": "检查冒号/缩进/括号；参考 agx/AGX_LANG.md"
         }),
     };
+    // v10.5 解构降糖：必须在 effects / tiers / expand 之前，
+    // 让下游只看到普通 Var / ForEach，执行路径零侵入。
+    parser::lower_destructuring(&mut ast);
     // v10.3 方言检测 + native 纯净性检查。必须在归一化之前：
     // agx-native 禁用 scene 块裸赋值 hack，归一化后 contract 子声明也进 scene，无法区分来源。
     let dialect = tiers::detect_dialect(&ast);
@@ -290,6 +293,91 @@ mod tests {
         assert!(block.contains("纯计算") && block.contains("禁止写场景属性"), "{}", block);
         let named = caps["lambda"]["named_recursive"].as_str().unwrap();
         assert!(named.contains("func fact(n)"), "{}", named);
+    }
+
+    #[test]
+    fn destructure_array_and_dict() {
+        // v10.5：数组按下标、字典按变量名取同名键；右侧都是字面量，VM 直接跑。
+        let src = "scene \"d\":\n    quality draft\nfunc _update(dt):\n    var a, b = [10, 20]\n    var x, y = {\"x\": 3, \"y\": 4}";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["a"], json!(10.0));
+        assert_eq!(rt.vars["b"], json!(20.0));
+        assert_eq!(rt.vars["x"], json!(3.0));
+        assert_eq!(rt.vars["y"], json!(4.0));
+    }
+
+    #[test]
+    fn destructure_for_pairs_and_dict() {
+        let src = "scene \"d\":\n    quality draft\nfunc _update(dt):\n    persist pairs = [[1, 10], [2, 20]]\n    var ks = []\n    var vs = []\n    for k, v in pairs:\n        ks.append(k)\n        vs.append(v)\n    persist dict = {\"p\": 100, \"q\": 200}\n    var dks = []\n    var dvs = []\n    for dk, dv in dict:\n        dks.append(dk)\n        dvs.append(dv)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["ks"], json!([1.0, 2.0]));
+        assert_eq!(rt.vars["vs"], json!([10.0, 20.0]));
+        assert_eq!(rt.vars["dks"].as_array().unwrap().len(), 2, "字典遍历应拿到两个键");
+        assert_eq!(rt.vars["dvs"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).sum::<f64>(), 300.0);
+    }
+
+    #[test]
+    fn destructure_evaluates_rhs_once() {
+        // 降糖结构：一条临时 Var 存右侧，再两条 Var 从临时值取——不是三次求值。
+        let src = "scene \"d\":\n    quality draft\nfunc _update(dt):\n    var a, b = [1, 2]";
+        let toks = crate::lexer::lex(src).unwrap();
+        let mut ast = crate::parser::parse(toks).unwrap();
+        crate::parser::lower_destructuring(&mut ast);
+        let body = vm::find_update(&ast).unwrap();
+        assert_eq!(body.len(), 3, "应降成 1 条临时 Var + 2 条绑定 Var");
+        match &body[0].kind {
+            crate::parser::StmtKind::Var(name, _, _) => assert_eq!(name, "__ds_0"),
+            other => panic!("第一条应是临时 Var，得到 {:?}", other),
+        }
+        for (i, st) in body[1..].iter().enumerate() {
+            match &st.kind {
+                crate::parser::StmtKind::Var(name, crate::parser::Expr::Call(f, _), _) => {
+                    assert_eq!(f, "__ds_get");
+                    assert_eq!(name, if i == 0 { "a" } else { "b" });
+                }
+                other => panic!("绑定应是 __ds_get 调用，得到 {:?}", other),
+            }
+        }
+    }
+
+    #[test]
+    fn destructure_rejects_unsupported_forms() {
+        for (src, hint) in [
+            ("scene \"d\":\n    quality draft\nfunc _update(dt):\n    var a: int, b = [1,2]", "类型注解"),
+            ("scene \"d\":\n    quality draft\nfunc _update(dt):\n    persist a, b = [1,2]", "persist 暂不支持解构"),
+            ("scene \"d\":\n    quality draft\nfunc _update(dt):\n    for a, b in range(3):\n        var x = a", "range"),
+        ] {
+            let r = compile_source(src);
+            assert_eq!(r["ok"], false, "应拒绝: {}", src);
+            assert_eq!(r["stage"], "parse", "{}", r);
+            assert!(r["error"].as_str().unwrap().contains(hint), "{}", r);
+        }
+    }
+
+    #[test]
+    fn destructure_out_of_range_is_loud() {
+        let src = "scene \"d\":\n    quality draft\nfunc _update(dt):\n    var a, b = [1]";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        let err = rt.step(&body, 0.016).unwrap_err();
+        assert!(err.msg.contains("越界"), "应给出越界错误，得到 {}", err.msg);
+        assert!(err.msg.contains("b"), "错误要指出哪个变量，得到 {}", err.msg);
+    }
+
+    #[test]
+    fn capabilities_expose_destructuring() {
+        let caps = super::capabilities();
+        let ds = &caps["destructuring"];
+        assert!(ds["array"].as_str().unwrap().contains("按下标"));
+        assert!(ds["for_dict"].as_str().unwrap().contains("k=键"));
+        assert!(ds["limits"].as_str().unwrap().contains("persist"));
     }
 
     #[test]

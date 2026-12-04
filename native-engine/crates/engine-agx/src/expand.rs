@@ -393,6 +393,14 @@ fn expand_with(ss: &[Stmt], env: &mut Env, depth: usize) -> Result<Vec<Stmt>, Ex
             // contract 块在 compile_source 归一化阶段已合并进 scene，这里不应再出现；
             // 保守丢弃，避免 expand 后的 AST 残留声明节点。
             StmtKind::Contract(_) | StmtKind::Dialect(_) => {}
+            // 解构应在 compile_source 早期降糖成普通 Var/ForEach；残留说明管线漏了一步。
+            StmtKind::Destructure(_, _) | StmtKind::ForEachDestructure(_, _, _) => {
+                return Err(ExpandError {
+                    line: s.line,
+                    msg: "解构语法必须先降糖".into(),
+                    next: "确认编译管线调用了 parser::lower_destructuring".into(),
+                });
+            }
             StmtKind::Scene(name, body) => {
                 out.push(Stmt::at(s.line, StmtKind::Scene(name.clone(), expand_with(body, env, depth)?)));
             }

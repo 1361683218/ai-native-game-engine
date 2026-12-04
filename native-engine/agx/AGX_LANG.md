@@ -288,6 +288,36 @@ func _update(dt):
   `serde_json::Value` 体系里，因此 VM 的纯函数求值签名不变、Runtime/step 零侵入
   （见 `docs/native_syntax_migration.md`）。
 
+### 解构赋值（v10.5）
+
+```gdscript
+scene "destructure-demo":
+    quality draft
+
+func _update(dt):
+    var a, b = [10, 20]                  # 数组按下标：a=10, b=20
+    var x, y = {"x": 3, "y": 4}          # 字典按变量名取同名键
+
+    persist pairs = [[1, 10], [2, 20]]
+    var ks = []
+    var vs = []
+    for k, v in pairs:                   # 数组对：每组取两项
+        ks.append(k)
+        vs.append(v)
+
+    persist dict = {"p": 100, "q": 200}
+    for dk, dv in dict:                  # 字典：dk=键, dv=值
+        print(dk, dv)
+```
+
+- **右侧只求值一次**：parser 先降糖成临时变量 `__ds_N`，再逐项取，不会因变量个数重复调用。
+- **取不到就报错**：数组下标越界、字典缺键都带行号和变量名，不会静默给 `null`。
+- **只支持两个 `for` 变量**；`for k, v in range(n)` 明确拒绝。
+- **暂不支持**：解构混用类型注解（`var a: int, b = ...`）、`persist` 解构、`_ready` 场景构建期解构。
+  提示都写成可执行错误，不会让 AI 猜。
+- **实现**：降糖到现有 `Var` / `ForEach` + 两个纯查询内建 `__ds_get` / `__ds_pair`；
+  `expand` / `codegen` / `Runtime::step` 零改动，旧语法零回归。
+
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 
 ```gdscript

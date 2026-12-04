@@ -76,6 +76,9 @@ pub enum StmtKind {
     Return(Expr),
     Assign(String, Expr),
     Var(String, Expr, Option<TypeSpec>),      // v1.0: 第三项是类型注解（None=弱类型）
+    // v10.5 解构赋值：parser 只产出这两个节点，desugar 在校验前降糖成普通 Var/ForEach。
+    Destructure(Vec<String>, Expr),           // var a, b = expr
+    ForEachDestructure(Vec<String>, Expr, Vec<Stmt>), // for k, v in pairs
     Persist(String, Expr, Option<TypeSpec>),  // 跨帧持久状态：只在首次执行时初始化（VM 专用）
     Try(Vec<Stmt>, Vec<Stmt>, Option<String>), // v1.0: try body / except body / err 绑定变量名
     Break,                  // v0.6 跳出循环
@@ -382,6 +385,9 @@ impl Parser {
             Tok::Ident(ref kw) if kw == "persist" => {
                 self.advance();
                 let name = self.ident()?;
+                if *self.peek() == Tok::Comma {
+                    return self.err("persist 暂不支持解构：写 persist m = {...}，再用 var a, b = m".into());
+                }
                 let ty = self.parse_type_annotation()?;  // v1.0: persist x: int = 1
                 self.expect(&Tok::Equal)?;
                 let e = self.expr()?;
@@ -391,6 +397,23 @@ impl Parser {
                 self.advance();
                 let name = self.ident()?;
                 let ty = self.parse_type_annotation()?;  // v1.0: var x: int = 1
+                // v10.5 解构：var a, b = expr。降糖交给 desugar，执行路径零侵入。
+                if *self.peek() == Tok::Comma {
+                    if ty.is_some() {
+                        return self.err("解构赋值暂不支持类型注解：写 var a, b = expr".into());
+                    }
+                    let mut names = vec![name];
+                    while *self.peek() == Tok::Comma {
+                        self.advance();
+                        if *self.peek() == Tok::Colon {
+                            return self.err("解构赋值暂不支持类型注解：写 var a, b = expr".into());
+                        }
+                        names.push(self.ident()?);
+                    }
+                    self.expect(&Tok::Equal)?;
+                    let e = self.expr()?;
+                    return Ok(Some(Stmt::at(line, StmtKind::Destructure(names, e))));
+                }
                 self.expect(&Tok::Equal)?;
                 let e = self.expr()?;
                 Ok(Some(Stmt::at(line, StmtKind::Var(name, e, ty))))
@@ -417,6 +440,26 @@ impl Parser {
             Tok::Ident(ref kw) if kw == "for" => {
                 self.advance();
                 let name = self.ident()?;
+                // v10.5 for 解构：for k, v in pairs: —— 降糖成临时源 + 逐项取对
+                if *self.peek() == Tok::Comma {
+                    self.advance();
+                    let second = self.ident()?;
+                    if *self.peek() == Tok::Comma {
+                        return self.err("for 解构目前支持两个变量：for k, v in pairs".into());
+                    }
+                    if !matches!(self.peek(), Tok::Ident(s) if s == "in") {
+                        return self.err("for 解构写法：for k, v in pairs:".into());
+                    }
+                    self.advance();
+                    if matches!(self.peek(), Tok::Ident(s) if s == "range") {
+                        return self.err("for 解构不支持 range()：用数组对 [[k,v], ...] 或字典".into());
+                    }
+                    let iterable = self.expr()?;
+                    self.expect(&Tok::Colon)?;
+                    let body = self.block()?;
+                    return Ok(Some(Stmt::at(line,
+                        StmtKind::ForEachDestructure(vec![name, second], iterable, body))));
+                }
                 // in range(n)
                 if let Tok::Ident(s) = self.peek() { if s == "in" { self.advance(); } }
                 else { return self.err("for 写法：for i in range(n):".into()); }
@@ -986,4 +1029,99 @@ impl Parser {
 
 pub fn parse(toks: Vec<Token>) -> Result<Vec<Stmt>, ParseError> {
     Parser::new(toks).parse()
+}
+
+/// v10.5 解构降糖——必须在 effects / tiers / expand 之前跑。
+/// 把 `var a, b = expr` / `for k, v in pairs` 变成普通 Var / ForEach + 两个 VM 内建纯函数，
+/// 这样执行路径（codegen / expand / Runtime::step）完全不用认识解构语法，零回归。
+///
+/// 表达式只求值一次：先存进 `__ds_N` 临时变量，再按索引/键取每个名字。
+/// `__ds_get` / `__ds_pair` 在 vm.rs 里实现，数组和字典都能取。
+pub fn lower_destructuring(stmts: &mut Vec<Stmt>) {
+    fn lower_in(stmts: &mut Vec<Stmt>, n: &mut usize) {
+        let mut out = Vec::new();
+        for st in stmts.drain(..) {
+            let line = st.line;
+            match st.kind {
+                StmtKind::Destructure(names, expr) => {
+                    let tmp = format!("__ds_{}", *n);
+                    *n += 1;
+                    out.push(Stmt::at(line, StmtKind::Var(tmp.clone(), expr, None)));
+                    for (i, name) in names.iter().enumerate() {
+                        let get = Expr::Call("__ds_get".into(), vec![
+                            Expr::Ident(tmp.clone()), Expr::Num(i as f64), Expr::Str(name.clone()),
+                        ]);
+                        out.push(Stmt::at(line, StmtKind::Var(name.clone(), get, None)));
+                    }
+                }
+                StmtKind::ForEachDestructure(names, iterable, mut body) => {
+                    lower_in(&mut body, n);
+                    let src = format!("__ds_src_{}", *n);
+                    let item = format!("__ds_item_{}", *n);
+                    *n += 2;
+                    // 源表达式只求值一次：先存 temp，循环体和取对都读它。
+                    out.push(Stmt::at(line, StmtKind::Var(src.clone(), iterable, None)));
+                    let mut inner = Vec::new();
+                    for (i, name) in names.iter().enumerate() {
+                        let pick = Expr::Call("__ds_pair".into(), vec![
+                            Expr::Ident(item.clone()), Expr::Ident(src.clone()),
+                            Expr::Num(i as f64), Expr::Str(name.clone()),
+                        ]);
+                        inner.push(Stmt::at(line, StmtKind::Var(name.clone(), pick, None)));
+                    }
+                    inner.extend(body);
+                    out.push(Stmt::at(line, StmtKind::ForEach(item, Expr::Ident(src), inner)));
+                }
+                StmtKind::Scene(name, mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::Scene(name, body)));
+                }
+                StmtKind::Contract(mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::Contract(body)));
+                }
+                StmtKind::Func(name, params, mut body, defaults) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::Func(name, params, body, defaults)));
+                }
+                StmtKind::Try(mut tb, mut eb, err) => {
+                    lower_in(&mut tb, n);
+                    lower_in(&mut eb, n);
+                    out.push(Stmt::at(line, StmtKind::Try(tb, eb, err)));
+                }
+                StmtKind::For(name, range, mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::For(name, range, body)));
+                }
+                StmtKind::ForEach(name, it, mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::ForEach(name, it, body)));
+                }
+                StmtKind::While(cond, mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::While(cond, body)));
+                }
+                StmtKind::At(e, mut body) => {
+                    lower_in(&mut body, n);
+                    out.push(Stmt::at(line, StmtKind::At(e, body)));
+                }
+                StmtKind::If(cond, mut then_b, mut else_b) => {
+                    lower_in(&mut then_b, n);
+                    lower_in(&mut else_b, n);
+                    out.push(Stmt::at(line, StmtKind::If(cond, then_b, else_b)));
+                }
+                StmtKind::Match(subject, arms) => {
+                    let lowered = arms.into_iter().map(|(pats, guard, mut body)| {
+                        lower_in(&mut body, n);
+                        (pats, guard, body)
+                    }).collect();
+                    out.push(Stmt::at(line, StmtKind::Match(subject, lowered)));
+                }
+                other => out.push(Stmt::at(line, other)),
+            }
+        }
+        *stmts = out;
+    }
+    let mut n = 0;
+    lower_in(stmts, &mut n);
 }

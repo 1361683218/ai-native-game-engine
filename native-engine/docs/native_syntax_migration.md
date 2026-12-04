@@ -104,7 +104,7 @@ contract 块只能声明**契约**（预算/分层/效果规则），不能声�
 
 - ~~语句块 lambda~~：`func(x):` 后换行缩进 → 局部绑定 + if/return 块体，闭包 JSON 承载语句 AST
 - ~~递归 lambda~~：命名 lambda 把自身（depth+1）在调用时注入局部表，24 层有界递归
-- 仍规划：解构赋值 `var a, b = arr`（要改 parser/expand/vm/codegen 四处 Var/ForEach）
+- ~~解构赋值~~：`var a, b = arr` 已在 v10.5 用降糖路线兑现，见第八节
 
 ### 验证
 
@@ -138,7 +138,7 @@ AGX 现在是：GDScript 语法作为可选基底之一，保证层（效果/预
 
 ### 仍规划（不属于迁移四步）
 
-- 解构赋值 —— 见第五节；语句块/递归 lambda 已在 v10.4 补完（第七节）
+- ~~解构赋值~~ —— v10.5 已补完（第八节）；语句块/递归 lambda 已在 v10.4 补完（第七节）
 - 胶囊加载时校验 dialect（胶囊已记录 capability_tier 血缘，下一步可接 dialect 协商）
 
 ### 验证
@@ -185,3 +185,51 @@ persist result = apply(fact, 5)   # 120
 
 - engine-agx 139 单测（新增 6 条：递归/块体/上限/写场景拒绝/alloc 拒绝/能力清单）
 - 考试 235 检查点、渲染基线零回归；dev_loop 精准自检全绿
+
+## 八、v10.5 补完：解构赋值（迁移后第二轮能力）
+
+第四节把解构列为"碰 VM 核心、风险高于收益"的暂缓项。这次找到不碰核心的降糖路径，
+把最后一处"规划中"的常用语法也兑现了。
+
+### 关键判断：parser 产出语法节点，desugar 提前降糖
+
+- parser 只新增两个节点：`Destructure(Vec<String>, Expr)` 和
+  `ForEachDestructure(Vec<String>, Expr, Vec<Stmt>)`。
+- `parser::lower_destructuring` 在 `compile_source` 里紧跟 parse 调用，
+  在 effects / tiers / expand **之前**把节点换成普通 `Var` / `ForEach`。
+  `vm::prepare` 取 raw AST 时也调用同一函数。
+- 下游 codegen / expand / `Runtime::step` 完全不认识解构语法，零侵入、零回归。
+
+### 降糖规则
+
+```
+var a, b = expr
+  → var __ds_0 = expr
+    var a = __ds_get(__ds_0, 0, "a")
+    var b = __ds_get(__ds_0, 1, "b")
+
+for k, v in pairs
+  → var __ds_src_0 = pairs
+    for __ds_item_0 in __ds_src_0:
+        var k = __ds_pair(__ds_item_0, __ds_src_0, 0, "k")
+        var v = __ds_pair(__ds_item_0, __ds_src_0, 1, "v")
+        ...原 body
+```
+
+- `__ds_get` / `__ds_pair` 是 VM 里的两个纯查询内建：数组按下标、字典按变量名/键取。
+  `for` 遇到字典时第 0 个变量拿 key，第 1 个拿 value。
+- 右侧只求值一次：存临时变量后再取，不会因变量个数重复执行副作用表达式。
+- 越界/缺键带变量名和行号；类型注解混用、`persist` 解构、`range` 解构当场 `parse` 拒绝。
+
+### 端到端结果
+
+- `var a, b = [10,20]` → 10/20；`var x, y = {"x":3,"y":4}` → 3/4
+- `for k, v in [[1,10],[2,20]]` → ks=[1,2], vs=[10,20]
+- `for k, v in dict` → 两个 key、两个 value（sum=300）
+- 降糖结构实测：3 条普通语句，右侧 Call 只出现一次
+- `agx_capabilities().destructuring` 暴露语法、规则和限制
+
+### 验证
+
+- engine-agx 145 单测（新增 6 条：数组/字典/for 对/for 字典/一次求值/拒绝与越界）
+- 考试 235 检查点、文档代码块全绿；dev_loop 精准自检全绿
