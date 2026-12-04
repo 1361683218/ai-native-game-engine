@@ -56,6 +56,29 @@ target/release/player-runtime capsules/demo_capsule.capsule.json \
 MCP：`player_runtime(path, frames, dt, player, check_capabilities, trace)`，
 AI 在游玩工位只拿这一个工具，不接触创作工具链。
 
+### P2 落地：发布工位（v10.8）
+
+创作峰到游玩峰的交接已收成一键入口 `tools/publish.py` / MCP `publish_game`：
+
+```
+基因组合 → capsule.seal → capsule.verify → player-runtime 冒烟
+        → <name>.publish.json（发布证书）→ capsules/index.json（只收 public）
+```
+
+- **发布证书**：`agx-publish/1`，自带完整 sha256——胶囊 digest、源码 digest、基因 hash、
+  fitness/verdict、方言/能力层、verify 边界、runtime 冒烟摘要都进证书，可复核。
+- **公开/私密**：`public` 进 `capsules/index.json`，只放 digest/证书摘要，不放源码；
+  `private` 不进公开索引但发布证书和胶囊仍在本地，血缘仍记作者 hash，可分账。
+- **冒烟**：调用 P1 瘦运行时跑几帧并检查日志回收；二进制缺失时明确标 `skipped`，
+  不假装验过。`require_runtime=true` 时冒烟失败即拒发。
+- **AI 入口**：`publish_game(genes, name, visibility, frames, smoke_frames, player,
+  require_runtime)`——发布工位只暴露这一个工具，不把创作工具链带给玩家端。
+
+```bash
+python3 tools/publish.py --genes core.player core.collect --name my_game
+python3 tools/publish.py --genes core.player --name my_trick --visibility private
+```
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
@@ -112,7 +135,7 @@ AI 在游玩工位只拿这一个工具，不接触创作工具链。
 |---|---|---|
 | **P0** | 胶囊格式 + 内容哈希 + 血缘 DAG（基因协议已带哈希入口） | gene.py 的 certificate / source_sha12 |
 | **P1** | Player Runtime 瘦二进制 + 胶囊加载 + 证书复核（已实现） | engine-agx VM + capsule 协议 |
-| **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关 | gene_compose + 打包脚本 |
+| **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关（已实现） | gene_compose + capsule.seal + player-runtime |
 | **P3** | 工位状态机 + 按状态注入工具集 | TOOL_GROUPS + produce 编排 |
 | **P4** | 社区分发（正式版前仍是本地 git + 文件系统） | 公共基因库 genes/ |
 

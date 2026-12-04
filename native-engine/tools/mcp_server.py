@@ -118,7 +118,7 @@ TOOL_GROUPS = {
     "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
     "genes": ["gene_list", "gene_publish", "gene_compose", "capsule_seal", "capsule_verify",
-              "capsule_affected", "player_runtime"],
+              "capsule_affected", "player_runtime", "publish_game"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -429,6 +429,21 @@ TOOLS = [
             "check_capabilities": {"type": "boolean", "description": "是否核引擎能力清单指纹"},
             "trace": {"type": "boolean", "description": "是否返回逐帧轨迹（默认只返回摘要）"},
         }, "required": ["path"]},
+    },
+    {
+        "name": "publish_game",
+        "description": ("【P2 发布工位】一键发布：基因组合 → 封印胶囊 → 复核证书/方言协商 → "
+                        "玩家端冒烟 → 发布证书 + 公开索引。visibility=public 进索引可被做同款；"
+                        "private 不进公开索引但血缘仍记作者 hash 可分账。"),
+        "parameters": {"type": "object", "properties": {
+            "genes": {"type": "array", "items": {"type": "string"}, "description": "基因 id 列表"},
+            "name": {"type": "string", "description": "游戏/胶囊名"},
+            "visibility": {"type": "string", "enum": ["public", "private"], "description": "公开/私密"},
+            "frames": {"type": "integer", "description": "封印时长跑帧数，默认 350"},
+            "smoke_frames": {"type": "integer", "description": "玩家端冒烟帧数，默认 30"},
+            "player": {"type": "object", "description": "玩家端能力画像"},
+            "require_runtime": {"type": "boolean", "description": "冒烟失败即拒发，默认只记录"},
+        }, "required": ["genes", "name"]},
     },
     {
         "name": "gene_compose",
@@ -2808,6 +2823,28 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                                    check_capabilities=bool(args.get("check_capabilities", False)),
                                    player=player)
         return _capsule.handle_affected(str(args.get("gene_hash", "")))
+
+    if name == "publish_game":
+        # P2 发布工位：创作峰到游玩峰的唯一交接入口。
+        import publish as _publish
+        genes = args.get("genes", [])
+        if not genes:
+            return {"ok": False, "error": "genes 不能为空", "next": "gene_list 查看可用基因"}
+        player = args.get("player")
+        if isinstance(player, str):
+            try:
+                player = json.loads(player)
+            except (ValueError, TypeError):
+                return {"ok": False, "error": "player 不是合法 JSON"}
+        return _publish.publish(
+            genes,
+            name=str(args.get("name", "capsule")),
+            visibility=str(args.get("visibility", "public")),
+            frames=int(args.get("frames", 350)),
+            smoke_frames=int(args.get("smoke_frames", 30)),
+            player=player,
+            require_runtime=bool(args.get("require_runtime", False)),
+        )
 
     if name == "player_runtime":
         # P1 游玩峰：只调瘦二进制，不把 Studio/LLM 依赖带进玩家端。

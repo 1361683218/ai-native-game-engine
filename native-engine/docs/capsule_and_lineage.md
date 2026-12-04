@@ -100,7 +100,10 @@ python3 tools/capsule.py verify capsules/my_game.capsule.json \
 python3 tools/capsule.py affected <gene_sha256>
 ```
 
-MCP：`capsule_seal` / `capsule_verify` / `capsule_affected` / `player_runtime`（genes 分组）。
+MCP：`capsule_seal` / `capsule_verify` / `capsule_affected` / `player_runtime` / `publish_game`（genes 分组）。
+
+P2 发布工位 `tools/publish.py` 把封印、复核、冒烟、发布证书和公开索引收成一个入口：
+公开模板进 `capsules/index.json`（只带 digest/证书摘要），私密小巧思不进公开索引但血缘仍可分账。
 
 P1 玩家端瘦运行时 `crates/player-runtime` 用 Rust 复刻同一套验签与协商规则，
 再直接跑 AGX VM：玩家端不 spawn Python、不链接创作工具链，长驻逐帧回收日志。

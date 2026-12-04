@@ -141,6 +141,21 @@
       "path"
     ]
   },
+  "publish_game": {
+    "params": [
+      "frames",
+      "genes",
+      "name",
+      "player",
+      "require_runtime",
+      "smoke_frames",
+      "visibility"
+    ],
+    "required": [
+      "genes",
+      "name"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",
