@@ -3,7 +3,7 @@
 
 use super::lexer::{Tok, Token};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Expr {
     Num(f64),
     Str(String),
@@ -21,6 +21,9 @@ pub enum Expr {
     EntityIndex(String, Box<Expr>, String),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),  // v0.7: a if cond else b —— (then, cond, else)
     Method(Box<Expr>, String, Vec<Expr>),     // v0.7: 字面量/表达式后的方法 "a,b".split(",")
+    // v10.2 AGX 一等函数值：lambda 表达式 func(x): x * 2（参数表 + 表达式体）。
+    // 表达式体（非语句块）是关键设计——让 VM 纯函数层就能求值，无需改 step/Runtime。
+    Lambda(Vec<String>, Box<Expr>),
 }
 
 /// v1.0 类型标注：变量声明可带 `: int` 等，赋值时校验（函数注解仍容忍忽略）。
@@ -771,6 +774,26 @@ impl Parser {
     }
 
     fn atom(&mut self) -> Result<Expr, ParseError> {
+        // v10.2 lambda：func(x): x*2 —— 表达式层识别 func 关键字（语句层的 func 是函数定义，不冲突）
+        if matches!(self.peek(), Tok::Ident(s) if s == "func") {
+            self.advance();  // func
+            self.expect(&Tok::LParen)?;
+            let mut params = Vec::new();
+            if *self.peek() != Tok::RParen {
+                loop {
+                    params.push(self.ident()?);
+                    self.skip_type_annotation()?;  // func(x: int) 兼容类型注解
+                    if *self.peek() == Tok::Comma { self.advance(); continue; }
+                    break;
+                }
+            }
+            self.expect(&Tok::RParen)?;
+            self.expect(&Tok::Colon)?;
+            // 表达式体单行：func(x): x*2。支持 return 前缀（GDScript 习惯）
+            if matches!(self.peek(), Tok::Ident(s) if s == "return") { self.advance(); }
+            let body = self.expr()?;
+            return Ok(Expr::Lambda(params, Box::new(body)));
+        }
         // 一元负号：AI 自然会写 -dx，不能只认 "-3" 字面量
         if *self.peek() == Tok::Minus {
             self.advance();

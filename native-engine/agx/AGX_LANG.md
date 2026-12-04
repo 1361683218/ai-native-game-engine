@@ -186,6 +186,37 @@ func _update(dt):
 - `contract:` 只能声明契约，不能声明破坏能力——安全底线不变。
 - 这是 AGX 自有语法的第一步：语法基底正从 GDScript 逐步迁移到 AGX 自己（见 `docs/native_syntax_migration.md`）。
 
+### 一等函数值 lambda + 高阶函数（v10.2，extended 层）
+
+AGX 有真正的一等函数值——lambda 能当值传递、存变量、传给高阶函数。这是 GDScript 子集做不到、
+AGX 独有的表达力（迁移第③步）：
+
+```gdscript
+scene "lambda-demo":
+    quality draft
+
+contract:
+    tier extended
+
+func _update(dt):
+    persist arr = [1, 2, 3, 4]
+    persist doubled = map(arr, func(x): x * 2)
+    persist evens = filter(arr, func(x): x % 2 == 0)
+    persist total = reduce(arr, func(acc, x): acc + x, 0)
+    persist applied = apply(func(y): y + 100, 5)
+```
+
+- **语法**：`func(x): 表达式`（单行表达式体；也接受 `func(x): return 表达式`）。多参数 `func(a, b): a + b`。
+- **闭包捕获**：lambda 捕获定义时的自由变量（快照）。`var f = func(x): x + base` 里的 `base` 取自定义那刻。
+- **高阶函数**：`map(arr, f)` / `filter(arr, f)` / `reduce(arr, f, init)` / `apply(f, args...)`；
+  也有容器方法形式 `arr.map(f)` / `arr.filter(f)` / `arr.reduce(f, init)`。
+- **直接调用**：`var f = func(x): x*2` 之后可 `f(3)`（lambda 变量遮蔽同名内置函数）。
+- **归 extended 层**：core 层写 lambda 会 `E_TIER` 拒绝；高阶函数同样需要 `tier extended`。
+- **安全底线**：lambda body 是纯表达式，效果系统在编译期禁止其中出现 `add_entity` 等 alloc——
+  否则 `map(arr, func(x): add_entity(...))` 一帧内会分配 N 个实体，正是单调增长的典型。
+- **实现**：闭包值是 `{"__lambda": {params, body, captured}}` 结构，存在 VM 的 `serde_json::Value` 体系里，
+  因此 VM 的纯函数求值签名不变、零侵入（见 `docs/native_syntax_migration.md`）。
+
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 
 ```gdscript

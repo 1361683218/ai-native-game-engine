@@ -125,6 +125,8 @@ fn subst(e: &Expr, env: &Env) -> Expr {
             }
             Expr::Bin(Box::new(sa), op.clone(), Box::new(sb))
         }
+        // lambda 参数遮蔽循环变量：编译期展开不深入 lambda body，保留原样
+        Expr::Lambda(_, _) => e.clone(),
     }
 }
 

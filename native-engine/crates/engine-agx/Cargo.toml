@@ -6,3 +6,5 @@ description = "AGX 语言编译器 + VM——独立于渲染栈"
 
 [dependencies]
 serde_json = "1"
+# v10.2 lambda：Expr 需要序列化成闭包值存进 VM 的 serde_json::Value 体系
+serde = { version = "1", features = ["derive"] }

@@ -38,7 +38,11 @@ pub const EXTENDED_FUNCS: &[&str] = &[
     "step",     // step(edge, x)：x >= edge ? 1 : 0，着色器/GDScript 常见
     "smoothstep", // smoothstep(a, b, x)：平滑插值，GDScript 无内建
     "pingpong", // pingpong(x, len)：往返，GDScript 无内建
+    "apply", "map", "filter", "reduce",  // v10.2 高阶函数（lambda 才有意义）
 ];
+
+/// lambda 本身是 extended 层能力（一等函数值是 AGX 相对 GDScript 的新增表达力）。
+fn is_lambda_gated() -> bool { true }
 
 /// scene 块声明分层：capability_tier extended（无等号裸赋值）。默认 core。
 pub fn declared_tier(stmts: &[Stmt]) -> Tier {
@@ -69,13 +73,20 @@ pub struct TierViolation {
 
 impl TierViolation {
     pub fn to_json(&self) -> Value {
+        let (error, next) = if self.func == "lambda" {
+            ("lambda（一等函数值）是 extended 层能力，当前是 core 层".to_string(),
+             "在 scene 块加 'capability_tier extended'，或用 contract 块写 'tier extended' 开启扩展层".to_string())
+        } else {
+            (format!("{}() 是 extended 层能力，当前是 core 层", self.func),
+             format!("在 scene 块加一行 'capability_tier extended' 开启扩展层；\n                                或改写为 core 层等价写法（如 fract(x) → x - floor(x)）"))
+        };
         json!({
             "ok": false,
             "stage": "tier",
             "code": "E_TIER",
             "line": self.line,
-            "error": format!("{}() 是 extended 层能力，当前是 core 层", self.func),
-            "next": format!("在 scene 块加一行 'capability_tier extended' 开启扩展层；\n                            或改写为 core 层等价写法（如 fract(x) → x - floor(x)）"),
+            "error": error,
+            "next": next,
         })
     }
 }
@@ -126,6 +137,13 @@ fn check_expr(expr: &Expr) -> Option<TierViolation> {
         Expr::EntityIndex(_, i, _) => check_expr(i),
         Expr::Method(obj, _, args) => {
             check_expr(obj).or_else(|| args.iter().find_map(check_expr))
+        }
+        Expr::Lambda(_, body) => {
+            // lambda 本身是 extended 能力；同时递归扫 body 里的 extended 函数
+            if is_lambda_gated() {
+                return Some(TierViolation { line: 0, func: "lambda".into() });
+            }
+            check_expr(body)
         }
         _ => None,
     }

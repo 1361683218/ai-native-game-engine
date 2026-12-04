@@ -113,6 +113,51 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn lambda_higher_order_functions() {
+        // v10.2: lambda 一等函数值 + map/filter/reduce/apply 真跑通
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist arr = [1, 2, 3, 4]\n    persist doubled = map(arr, func(x): x * 2)\n    persist evens = filter(arr, func(x): x % 2 == 0)\n    persist total = reduce(arr, func(acc, x): acc + x, 0)\n    persist applied = apply(func(y): y + 100, 5)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["doubled"], json!([2.0, 4.0, 6.0, 8.0]));
+        assert_eq!(rt.vars["evens"], json!([2.0, 4.0]));
+        assert_eq!(rt.vars["total"], json!(10.0));
+        assert_eq!(rt.vars["applied"], json!(105.0));
+    }
+
+    #[test]
+    fn lambda_captures_definition_time_variables() {
+        // 闭包捕获定义时的自由变量（快照语义）：base 在 lambda 定义时是 10
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist base = 10\n    var f = func(x): x + base\n    persist result = apply(f, 5)";
+        let (scene, body) = vm::prepare(src).unwrap();
+        let body = body.unwrap();
+        let mut rt = vm::Runtime::new(scene);
+        rt.step(&body, 0.016).unwrap();
+        assert_eq!(rt.vars["result"], json!(15.0), "捕获 base=10 → 5+10=15");
+    }
+
+    #[test]
+    fn lambda_is_extended_only() {
+        // core 层用 lambda → E_TIER（一等函数值是 extended 能力）
+        let src = "scene \"l\":\n    quality draft\nfunc _update(dt):\n    var f = func(x): x * 2";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["stage"], "tier");
+        assert!(r["error"].as_str().unwrap().contains("lambda"), "{}", r);
+    }
+
+    #[test]
+    fn lambda_body_cannot_allocate_in_update() {
+        // 效果系统递归扫 lambda body：_update 里 map + lambda add_entity 必须拦住
+        // （否则一帧内分配 N 个实体，正是单调增长的典型）
+        let src = "scene \"l\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    persist arr = [1, 2]\n    var f = func(x): add_entity(\"e\" + str(x), \"cube\", Vector3(0,0,0))\n    persist doubled = map(arr, f)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "lambda body 里的 alloc 应被拒绝: {}", r);
+        assert_eq!(r["code"], "E_EFFECT");
+    }
+
+    #[test]
     fn tier_core_rejects_extended_function() {
         // core 是默认层：用 extended-only 的 smoothstep 必须声明，否则编译期拒绝
         let src = "scene \"t\":\n    quality draft\nfunc _update(dt):\n    var x = smoothstep(0, 1, 0.5)";
@@ -157,7 +202,7 @@ mod tests {
         let caps = super::capabilities();
         let tiers = &caps["capability_tiers"];
         assert_eq!(tiers["default"], "core");
-        assert_eq!(tiers["extended_only_functions"].as_array().unwrap().len(), 5);
+        assert_eq!(tiers["extended_only_functions"].as_array().unwrap().len(), 9);
         // 安全底线：实际可执行的方法清单里不含破坏动词（说明文字里出现"shell"是在声明它不存在，不算）
         let methods: String = caps["methods"].to_string().to_lowercase();
         let vm_funcs: String = serde_json::to_string(&tiers["extended_only_functions"]).unwrap().to_lowercase();

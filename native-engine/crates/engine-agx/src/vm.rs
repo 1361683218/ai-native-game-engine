@@ -1219,6 +1219,97 @@ fn value_key(v: &Value) -> String {
 /// 新实体有 active 布尔字段，优先读它；旧场景 JSON 没有该字段时回退 y>=-50 魔法数字，
 /// 保证历史游戏/考试答案零回归。所有存活判定（is_active/pool_active）都走这里，
 /// 消除 y<-50 散落多处的漂移风险。
+// ---------- v10.2 lambda 一等函数值 ----------
+// 闭包值用 JSON 表示：{"__lambda": {"params":[...], "body":<Expr JSON>, "captured":{name:value}}}
+// 这样不用改 Value 类型（serde_json::Value），eval_expr/eval_call 纯函数签名保持不变。
+
+/// 收集表达式里引用的自由变量名（排除参数绑定、Call 的函数名、内置常量）。
+fn collect_free_idents(e: &Expr, bound: &std::collections::HashSet<String>,
+                       out: &mut std::collections::HashSet<String>) {
+    match e {
+        Expr::Ident(s) => { if !bound.contains(s) { out.insert(s.clone()); } }
+        Expr::Call(f, args) => {
+            // 函数名不是变量；但如果是调用一个变量里的函数值，f 会被内联阶段处理，这里保守跳过
+            let _ = f;
+            for a in args { collect_free_idents(a, bound, out); }
+        }
+        Expr::Vector3(a, b, c) | Expr::Ternary(a, b, c) => {
+            collect_free_idents(a, bound, out);
+            collect_free_idents(b, bound, out);
+            collect_free_idents(c, bound, out);
+        }
+        Expr::Bin(a, _, b) => { collect_free_idents(a, bound, out); collect_free_idents(b, bound, out); }
+        Expr::Array(items) => for x in items { collect_free_idents(x, bound, out); },
+        Expr::Dict(pairs) => for (_, v) in pairs { collect_free_idents(v, bound, out); },
+        Expr::Index(a, i) => { collect_free_idents(a, bound, out); collect_free_idents(i, bound, out); }
+        Expr::EntityIndex(_, i, _) => collect_free_idents(i, bound, out),
+        Expr::Path(_) => {}
+        Expr::Method(obj, _, args) => {
+            collect_free_idents(obj, bound, out);
+            for a in args { collect_free_idents(a, bound, out); }
+        }
+        Expr::Lambda(params, body) => {
+            // 内层 lambda：外层参数 + 内层参数都算 bound
+            let mut inner = bound.clone();
+            for p in params { inner.insert(p.clone()); }
+            collect_free_idents(body, &inner, out);
+        }
+        _ => {}
+    }
+}
+
+/// 构造闭包值：捕获 body 引用的自由变量（定义时快照）。
+fn make_lambda(params: &[String], body: &Expr,
+               vars: &HashMap<String, Value>) -> Result<Value, VmError> {
+    let bound: std::collections::HashSet<String> = params.iter().cloned().collect();
+    let mut free = std::collections::HashSet::new();
+    collect_free_idents(body, &bound, &mut free);
+    let mut captured = serde_json::Map::new();
+    for name in free {
+        // 只捕获当前存在的变量；input_* / 未定义的不捕获（运行时自然为 0/报错）
+        if let Some(v) = vars.get(&name) {
+            captured.insert(name, v.clone());
+        }
+    }
+    Ok(json!({
+        "__lambda": {
+            "params": params,
+            "body": serde_json::to_value(body).unwrap_or(Value::Null),
+            "captured": captured,
+        }
+    }))
+}
+
+/// 从 Value 里取出 lambda 内容。
+fn as_lambda(v: &Value) -> Option<&serde_json::Map<String, Value>> {
+    v.get("__lambda").and_then(|x| x.as_object())
+}
+
+/// 调用闭包：captured + 参数绑定进临时 vars，递归求值表达式体。
+/// 临时 vars 不污染全局——闭包是纯表达式，不能写变量（效果系统禁止 lambda 里 alloc）。
+fn call_lambda(lambda_v: &Value, args: &[Value], scene: &Value,
+               ledger: &mut StreamLedger, line: usize) -> Result<Value, VmError> {
+    let lam = as_lambda(lambda_v).ok_or_else(|| verr(line,
+        "调用的值不是函数".into(), "用 func(x): ... 定义 lambda".into()))?;
+    let params: Vec<String> = lam.get("params")
+        .and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    if args.len() != params.len() {
+        return Err(verr(line, format!("lambda 需要 {} 个参数，给了 {}", params.len(), args.len()),
+                        "检查 func(x,y): ... 的参数个数".into()));
+    }
+    let mut local: HashMap<String, Value> = HashMap::new();
+    if let Some(cap) = lam.get("captured").and_then(|c| c.as_object()) {
+        for (k, v) in cap { local.insert(k.clone(), v.clone()); }
+    }
+    for (p, a) in params.iter().zip(args.iter()) { local.insert(p.clone(), a.clone()); }
+    let body: Expr = serde_json::from_value(lam.get("body").cloned().unwrap_or(Value::Null))
+        .map_err(|_| verr(line, "lambda body 损坏".into(), "重新编译源码".into()))?;
+    // 递归深度靠 body 本身有限 + 调用栈自然限制；lambda 自引用会导致栈溢出，
+    // 但 AGX 表达式体 lambda 无法引用自己（名字不在 captured 里），天然无无限递归。
+    eval_expr(&body, &mut local, scene, ledger, line)
+}
+
 fn entity_alive(e: &Value) -> bool {
     if let Some(a) = e.get("active") {
         return a.as_bool().unwrap_or(false);
@@ -1458,6 +1549,8 @@ fn eval_expr(
                 }
             }
         }
+        // v10.2 lambda → 一等闭包值（捕获定义时的自由变量）
+        Expr::Lambda(params, body) => make_lambda(params, body, vars),
     }
 }
 
@@ -1466,17 +1559,77 @@ fn eval_call(
     f: &str,
     vals: &[Value],
     vars: &mut HashMap<String, Value>,
-    _scene: &Value,
+    scene: &Value,
     ledger: &mut StreamLedger,
     line: usize,
 ) -> Result<Value, VmError> {
+    // v10.2 直接调用变量里的函数值：var f = func(x): x*2  →  f(3)
+    // 优先级最高：lambda 变量遮蔽同名内置函数（符合 GDScript 直觉）
+    if let Some(fun) = vars.get(f) {
+        if as_lambda(fun).is_some() {
+            return call_lambda(fun, vals, scene, ledger, line);
+        }
+    }
     // v0.7 方法调用：s.length() / d.get(k,0) / arr.sum() 等查询类方法
     if let Some(dot) = f.rfind('.') {
         let (base, method) = (&f[..dot], &f[dot+1..]);
+        // v10.2 容器方法形式：arr.map(f) / arr.filter(f) / arr.reduce(f, init)
+        // 把 base 数组塞到参数前面，复用下面的高阶函数分支。
+        if matches!(method, "map" | "filter" | "reduce") {
+            if let Some(arr) = vars.get(base) {
+                let mut hi_args = vec![arr.clone()];
+                hi_args.extend(vals.iter().cloned());
+                return eval_call(method, &hi_args, vars, scene, ledger, line);
+            }
+        }
         if let Some(container) = vars.get(base) {
             let r = method_value(container, method, vals, line)?;
             if let Some(v) = r { return Ok(v); }
         }
+    }
+    // v10.2 一等函数值：apply / map / filter / reduce 高阶函数（纯计算无副作用）。
+    // lambda  body 只能求值表达式，效果系统在编译期禁止 alloc，运行时不可能增资源。
+    match f {
+        "apply" => {
+            if vals.is_empty() { return Err(verr(line, "apply 需要函数值".into(), "apply(func(x): x*2, 5)".into())); }
+            let fun = vals[0].clone();
+            return call_lambda(&fun, &vals[1..], scene, ledger, line);
+        }
+        "map" | "filter" | "reduce" => {
+            if vals.len() < 2 {
+                return Err(verr(line, format!("{} 需要数组和函数值", f), format!("{}(arr, func(x): ...) ", f).into()));
+            }
+            let arr = vals[0].as_array().ok_or_else(|| verr(line,
+                format!("{} 第一个参数必须是数组", f), "先构造数组变量".into()))?;
+            let fun = vals[1].clone();
+            match f {
+                "map" => {
+                    let mut out = Vec::new();
+                    for x in arr { out.push(call_lambda(&fun, std::slice::from_ref(x), scene, ledger, line)?); }
+                    return Ok(Value::Array(out));
+                }
+                "filter" => {
+                    let mut out = Vec::new();
+                    for x in arr {
+                        let keep = call_lambda(&fun, std::slice::from_ref(x), scene, ledger, line)?;
+                        // 真值判定：布尔 true / 数字非 0
+                        let truthy = keep.as_bool().unwrap_or_else(|| keep.as_f64().map(|n| n != 0.0).unwrap_or(false));
+                        if truthy { out.push(x.clone()); }
+                    }
+                    return Ok(Value::Array(out));
+                }
+                "reduce" => {  // reduce(arr, func(acc,x): ..., init)
+                    if vals.len() != 3 { return Err(verr(line, "reduce 需要 3 个参数".into(), "reduce(arr, func(acc,x): ..., init)".into())); }
+                    let mut acc = vals[2].clone();
+                    for x in arr {
+                        acc = call_lambda(&fun, &[acc, x.clone()], scene, ledger, line)?;
+                    }
+                    return Ok(acc);
+                }
+                _ => unreachable!(),
+            }
+        }
+        _ => {}
     }
     // 惰性取数字参数：向量函数/字符串函数的参数不是数字，不能提前强转。
     let num = |i: usize| -> Result<f64, VmError> {
@@ -1545,7 +1698,7 @@ fn eval_call(
                 return Err(verr(line, "is_active 需要实体 id".into(), "is_active(\"enemy0\")".into()));
             }
             let id = vals[0].as_str().unwrap_or("");
-            let alive = _scene["entities"].as_array().and_then(|es| {
+            let alive = scene["entities"].as_array().and_then(|es| {
                 es.iter().find(|e| e["id"].as_str() == Some(id))
             }).map(|e| entity_alive(e)).unwrap_or(false);
             return Ok(json!(if alive { 1 } else { 0 }));
@@ -1556,7 +1709,7 @@ fn eval_call(
                 return Err(verr(line, "pool_active 需要 id 前缀".into(), "pool_active(\"enemy\")".into()));
             }
             let prefix = vals[0].as_str().unwrap_or("");
-            let n = _scene["entities"].as_array().map(|es| es.iter().filter(|e| {
+            let n = scene["entities"].as_array().map(|es| es.iter().filter(|e| {
                 let idok = e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false);
                 idok && entity_alive(e)
             }).count()).unwrap_or(0);
@@ -1570,7 +1723,7 @@ fn eval_call(
             }
             let prefix = vals[0].as_str().unwrap_or("");
             let yline = num(1)?;
-            let n = _scene["entities"].as_array()
+            let n = scene["entities"].as_array()
                 .map(|es| es.iter().filter(|e| {
                     let idok = e["id"].as_str().map(|id| id.starts_with(prefix)).unwrap_or(false);
                     let y = e["position"].as_array().and_then(|p| p.get(1)).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -1646,7 +1799,7 @@ fn eval_call(
             let id_b = vals[1].as_str().ok_or_else(||
                 verr(line, format!("{} 第二个参数要是实体 id 字符串", f),
                      format!("{}(\"player\", \"item1\")", f)))?;
-            let ents = _scene["entities"].as_array();
+            let ents = scene["entities"].as_array();
             let a = ents.and_then(|es| es.iter().find(|e| e["id"].as_str() == Some(id_a)));
             let b = ents.and_then(|es| es.iter().find(|e| e["id"].as_str() == Some(id_b)));
             if a.is_none() || b.is_none() {
@@ -1989,6 +2142,8 @@ fn subst_param(e: &Expr, bindings: &HashMap<String, Expr>) -> Expr {
             Box::new(subst_param(t, bindings)), Box::new(subst_param(c, bindings)), Box::new(subst_param(f, bindings))),
         Expr::Method(base, m, args) => Expr::Method(Box::new(subst_param(base, bindings)), m.clone(),
             args.iter().map(|a| subst_param(a, bindings)).collect()),
+        // lambda 的参数遮蔽外部绑定：编译期用户函数内联不深入 lambda body，保留原样
+        Expr::Lambda(_, _) => e.clone(),
     }
 }
 

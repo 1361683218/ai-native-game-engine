@@ -103,6 +103,40 @@ fn top_call(expr: &Expr) -> Option<&str> {
     }
 }
 
+/// v10.2：递归检查表达式里的 lambda body 是否含 alloc。
+/// lambda 在 map/filter 里会对每个元素调用一次——若 body 含 add_entity，
+/// 稳态期（_update）会一帧内分配 N 个实体，正是效果系统要防的单调增长。
+fn check_lambda_body(expr: &Expr, scope: Scope, line: usize) -> Option<EffectViolation> {
+    if scope != Scope::SteadyPhase { return None; }  // _ready 是分配期，lambda 里 alloc 也合法
+    match expr {
+        Expr::Lambda(_, body) => {
+            // lambda body 顶层就是 alloc 调用
+            if let Some(name) = top_call(body) {
+                if effect_of(name) == Effect::Alloc {
+                    return Some(EffectViolation { line, method: name.to_string(), scope });
+                }
+            }
+            check_lambda_body(body, scope, line)
+        }
+        Expr::Call(_, args) | Expr::Method(_, _, args) => {
+            args.iter().find_map(|a| check_lambda_body(a, scope, line))
+        }
+        Expr::Vector3(a, b, c) | Expr::Ternary(a, b, c) => {
+            check_lambda_body(a, scope, line)
+                .or_else(|| check_lambda_body(b, scope, line))
+                .or_else(|| check_lambda_body(c, scope, line))
+        }
+        Expr::Bin(a, _, b) => check_lambda_body(a, scope, line)
+            .or_else(|| check_lambda_body(b, scope, line)),
+        Expr::Array(items) => items.iter().find_map(|x| check_lambda_body(x, scope, line)),
+        Expr::Dict(pairs) => pairs.iter().find_map(|(_, v)| check_lambda_body(v, scope, line)),
+        Expr::Index(a, i) => check_lambda_body(a, scope, line)
+            .or_else(|| check_lambda_body(i, scope, line)),
+        Expr::EntityIndex(_, i, _) => check_lambda_body(i, scope, line),
+        _ => None,
+    }
+}
+
 fn check_stmt(stmt: &Stmt, scope: Scope) -> Option<EffectViolation> {
     let line = stmt.line;
     let mut violation_from = |name: &str| -> Option<EffectViolation> {
@@ -114,10 +148,12 @@ fn check_stmt(stmt: &Stmt, scope: Scope) -> Option<EffectViolation> {
     };
 
     match &stmt.kind {
-        StmtKind::Call(name, _) => violation_from(name),
+        StmtKind::Call(name, args) => violation_from(name)
+            .or_else(|| args.iter().find_map(|a| check_lambda_body(a, scope, line))),
         StmtKind::Var(_, expr, _) | StmtKind::Const(_, expr, _) | StmtKind::Return(expr)
         | StmtKind::Assert(expr) | StmtKind::Persist(_, expr, _) | StmtKind::Assign(_, expr) => {
             top_call(expr).and_then(violation_from)
+                .or_else(|| check_lambda_body(expr, scope, line))
         }
         StmtKind::If(_, then_body, else_body) => {
             check_scope(then_body, scope).or_else(|| check_scope(else_body, scope))

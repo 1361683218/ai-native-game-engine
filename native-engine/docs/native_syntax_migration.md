@@ -26,7 +26,7 @@
 |---|---|---|
 | ① 契约显性化 | 保证层从隐藏变成显式：效果系统、预算、生命周期、capability_tier 分层 | ✅ 已完成 |
 | ② 契约一等语法 | `contract:` 顶层块，把 budget/tier/effects 从 scene 字符串 hack 升级为原生声明 | 🔧 本次 |
-| ③ 表达式自有 | lambda / 一等函数值（VM 架构升级），解构赋值 | 规划 |
+| ③ 表达式自有 | lambda / 一等函数值 + 高阶函数（本次完成）；解构赋值仍规划 | 🔧 本次 |
 | ④ 完整 AGX | GDScript 兼容层变可选，AGX 自有语法成为主体 | 远期 |
 
 ## 三、第②步设计：contract 块
@@ -71,3 +71,43 @@ contract 块只能声明**契约**（预算/分层/效果规则），不能声�
 - 新写法优先（冲突时 contract 覆盖 scene，带 warning）
 - 旧写法零回归（考试 20 题、旧游戏、胶囊样例）
 - 文档代码块自检、dev_loop、考试门禁全绿
+
+## 五、第③步实现：一等函数值 lambda + 高阶函数（v10.2，已完成）
+
+### 关键架构判断
+
+上一轮暂缓 lambda 的理由是"用户函数编译期内联、VM 无函数值类型"。这次真正的破局点：
+**不改 `Value` 类型（保持 `serde_json::Value`），把闭包编码成 JSON 结构**：
+
+```
+{"__lambda": {"params": ["x"], "body": <Expr 序列化>, "captured": {"base": 10}}}
+```
+
+带来的好处：
+- `eval_expr` / `eval_call` 的**纯函数签名不变**（不需要把整个 `&mut Runtime` 传进去）
+- `step` / Runtime 字段零改动
+- 闭包值可以存进数组、字典、persist 变量——真正的一等公民
+
+### 落地清单
+
+- `Expr::Lambda(Vec<String>, Box<Expr>)`：表达式体（非语句块）是关键——让 VM 纯函数层就能求值
+- Expr 加 serde derive（只在 engine-agx 加 serde 依赖，不引入新 crate）
+- `make_lambda`：捕获 body 引用的自由变量（定义时快照，排除参数绑定）
+- `call_lambda`：captured + 参数进临时 vars，递归求值表达式体，不污染全局
+- 高阶函数 `apply` / `map` / `filter` / `reduce`，含容器方法形式 `arr.map(f)`
+- 直接调用 lambda 变量 `f(3)`（遮蔽同名内置函数）
+- 分层：lambda + 高阶函数归 extended，`tiers::check` 编译期拒绝 core 层使用
+- 安全：效果系统递归扫描 lambda body，禁止其中 alloc
+  （`map(arr, func(x): add_entity(...))` 一帧分配 N 个实体 = 单调增长）
+
+### 仍规划（未做）
+
+- 解构赋值 `var a, b = arr`：要改 parser/expand/vm/codegen 四处 Var/ForEach，碰 VM 核心
+- 真正的语句块 lambda（多语句、可变捕获）：需要 VM 支持闭包内的变量写入，架构升级
+- 递归 lambda：表达式体 lambda 无法引用自己（名字不在 captured 里），天然不支持，属刻意设计
+
+### 验证
+
+- engine-agx 129 单测（新增 4 条：高阶函数全跑通 / 闭包捕获 / core 拒绝 / effect 拦 alloc）
+- 端到端 `agxc --vm`：map → [2,4,6,8]，reduce → 10
+- 考试 235 检查点、渲染基线零回归、文档代码块自检全绿
