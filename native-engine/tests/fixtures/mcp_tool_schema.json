@@ -89,6 +89,15 @@
       "answer"
     ]
   },
+  "impact_query": {
+    "params": [
+      "changed",
+      "direct_only"
+    ],
+    "required": [
+      "changed"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",

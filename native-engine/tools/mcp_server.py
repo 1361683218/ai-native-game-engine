@@ -108,7 +108,7 @@ WORKFLOW = [
 
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
-    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect"],
+    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect", "impact_query"],
     "guide": ["guide_start", "guide_answer"],
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
@@ -367,6 +367,19 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "answer": {"type": "string", "description": "选项 id 或自然语言；'直接做/随便'跳过引导"},
         }, "required": ["answer"]},
+    },
+    {
+        "name": "impact_query",
+        "description": ("【改代码前先问影响面】把 dev_loop 的 grep 机制推广成依赖图查询："
+                        "给一个或多个文件路径，返回谁依赖它们（测试/工具/crate）的传递闭包。"
+                        "枢纽节点(mcp_server 这类被几十处 import 的聚合器)自动剪枝，不会退化成全量。"
+                        "和 dev_loop 共用同一张图——改前问、改后验，判断一致。"
+                        "用来决定必须先跑哪些自检、必须同步更新哪些文档/契约。"),
+        "parameters": {"type": "object", "properties": {
+            "changed": {"type": "array", "items": {"type": "string"},
+                        "description": "改动的文件路径，如 ['tools/gene.py']"},
+            "direct_only": {"type": "boolean", "description": "只看直接依赖（等价旧 grep），默认 false 走传递闭包"},
+        }, "required": ["changed"]},
     },
     {
         "name": "gene_compose",
@@ -1265,6 +1278,21 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             out["suggested_genes"] = _guide_session.spec().get("suggested_genes", [])
             out["next"] = "把 brief 交给 game_maker.make_game；suggested_genes 可给 gene_compose 参考"
         return out
+
+    if name == "impact_query":
+        # v9.2: 和 dev_loop 共用同一张依赖图——改前问影响面，改后 dev_loop 验，
+        # 两边判断同源，不会"AI 以为只改了一处、实际漏测一片"。
+        import impact as _impact
+        changed = args.get("changed", [])
+        if not isinstance(changed, list) or not changed:
+            return {"ok": False, "error": "changed 必须是非空文件路径数组",
+                    "next": 'impact_query(changed=["tools/gene.py"])'}
+        result = _impact.impacted(_impact.build_graph(), changed,
+                                  include_indirect=not bool(args.get("direct_only", False)))
+        result["ok"] = True
+        result["hint"] = ("把 tests 里的名字作为自检目标；hubs_trimmed 是枢纽节点"
+                          "（改动影响其契约时单独跑对应契约测试）")
+        return result
 
     if name in ("save_agix", "load_agix", "list_agix", "validate_agix"):
         if name == "save_agix":

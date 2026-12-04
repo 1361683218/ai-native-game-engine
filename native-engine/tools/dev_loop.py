@@ -102,14 +102,20 @@ def classify(files: list[str]) -> dict:
         elif f.startswith("agx/"):
             agx_lang = True
 
-    # 找 import 了改动工具的测试文件（精准，不跑全量）
+    # v9.2: 推广自 tools/impact.py 的依赖图查询（替代旧的单层 grep）。
+    # 新增工具改动 → 经传递闭包找到所有相关测试；枢纽(mcp_server 这类被几十处
+    # import 的聚合器)自带剪枝，不会退化成全量。AI 也能在改代码前用 impact_query
+    # 主动问同一张图，和 dev_loop 共用单一数据源。
+    import impact
+    changed_nodes = files + [f"crate:{c}" for c in crates]
+    impact_result = impact.impacted(impact.build_graph(), changed_nodes)
     related_tests: set[str] = set()
-    for tool in tools:
-        p = subprocess.run(["grep", "-rlE", f"import {tool}|from {tool}", "tests/"],
-                           cwd=str(ROOT), capture_output=True, text=True)
-        for line in p.stdout.splitlines():
-            if line.startswith("tests/test_") and line.endswith(".py"):
-                related_tests.add(Path(line).stem)
+    for t in impact_result["tests"]:
+        related_tests.add(t.split(":", 1)[1])
+    # 被直接改动的测试文件本身也要跑（它是 seed，不在 affected 里）
+    for n in impact_result["seeds"]:
+        if n.startswith("test:"):
+            related_tests.add(n.split(":", 1)[1])
 
     # v5.9: 材质/视觉相关改动 → 默认档也跑材质契约体检（0.4s，脚本自带新鲜度 SKIP）
     material_tools = {"visual_contract", "visual_probe", "check_material_contract"}
