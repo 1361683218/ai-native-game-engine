@@ -698,8 +698,9 @@ impl Runtime {
                         "运行时可用: inc/dec, stream_*, arr.append/pop_back/erase；查询用 stream_*() 表达式".into())),
                 }
             }
-            StmtKind::Scene(_, _) | StmtKind::Func(_, _, _, _) | StmtKind::At(_, _) | StmtKind::Signal(_) => {
-                // 这些是编译期结构，不进 _update body
+            StmtKind::Scene(_, _) | StmtKind::Func(_, _, _, _) | StmtKind::At(_, _) | StmtKind::Signal(_)
+            | StmtKind::Contract(_) => {
+                // 这些是编译期结构，不进 _update body（contract 在 compile_source 归一化时已消费）
             }
         }
         Ok(())

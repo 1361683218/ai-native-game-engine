@@ -171,6 +171,37 @@ fn check_stmt(stmt: &Stmt) -> Option<TierViolation> {
     }
 }
 
+/// 归一化：把顶层 contract 块的子声明合并进第一个 scene 块，并移除 contract 节点。
+/// 这样 codegen/tiers/effects 全部读到同一批 Assign，执行路径零改动。
+/// 新写法优先：contract 子声明追加到 scene body 末尾，覆盖同名旧裸赋值
+/// （codegen 顺序处理，后置值生效）。返回是否发生了合并（用于 warning）。
+pub fn normalize_contracts(stmts: &mut Vec<Stmt>) -> bool {
+    // 收集所有 contract 块的子声明
+    let mut merged: Vec<Stmt> = Vec::new();
+    for s in stmts.iter() {
+        if let StmtKind::Contract(body) = &s.kind {
+            merged.extend(body.iter().cloned());
+        }
+    }
+    if merged.is_empty() { return false; }
+
+    // 合并进第一个 scene 块；没有 scene 则按现有机制会报场景缺失（保持原行为）
+    let mut scene_body: Option<&mut Vec<Stmt>> = None;
+    for s in stmts.iter_mut() {
+        if let StmtKind::Scene(_, body) = &mut s.kind {
+            scene_body = Some(body);
+            break;
+        }
+    }
+    if let Some(body) = scene_body {
+        body.extend(merged);
+    }
+
+    // 移除 contract 节点（已消费）
+    stmts.retain(|s| !matches!(s.kind, StmtKind::Contract(_)));
+    true
+}
+
 /// 能力层清单——给 capabilities() 暴露，AI 写之前就知道哪些要声明。
 pub fn capability_tiers() -> Value {
     json!({

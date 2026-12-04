@@ -154,6 +154,38 @@ func _update(dt):
 - **安全底线**：任何层都没有删文件 / shell / 任意网络动词——超集是表达力和保证的超集，不是破坏能力的超集。
 - 查 `agx_capabilities().capability_tiers` 可拿到分层规则和 extended 函数清单。
 
+### 契约一等语法：`contract:` 块（AGX 原生，GDScript 没有）
+
+上面的预算/分层也能写在 scene 块里（`budget_entities 64` / `capability_tier extended`）——那是旧写法，
+是为了兼容已有游戏保留的。**推荐用 AGX 自己的 `contract:` 顶层块**——这些保证层契约终于有了一等公民地位，
+不再往 scene 块里塞字符串 hack：
+
+```gdscript
+scene "native":
+    quality draft
+
+contract:
+    tier extended
+    budget entities 32
+    budget particles 512
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0))
+
+func _update(dt):
+    var x = smoothstep(0, 1, dt * 60)
+```
+
+`contract:` 子声明：
+- `tier core|extended` —— 等价于 scene 块 `capability_tier`
+- `budget entities N` / `budget particles N` —— 等价于 scene 块 `budget_entities` / `budget_particles`
+- `effects steady_no_alloc` —— 效果规则声明（预留，当前由效果系统自动检查）
+
+**规则**：
+- 新旧写法等价、可共存；两者声明同一项时 **`contract:` 优先**（覆盖 scene 块旧写法），并给 warning 建议统一。
+- `contract:` 只能声明契约，不能声明破坏能力——安全底线不变。
+- 这是 AGX 自有语法的第一步：语法基底正从 GDScript 逐步迁移到 AGX 自己（见 `docs/native_syntax_migration.md`）。
+
 **`add_entity` 取景的正确写法**（裸考生实测最容易踩的三个坑全在这里）：
 
 ```gdscript

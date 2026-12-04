@@ -22,13 +22,16 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
             "error": e.msg, "next": "检查引号/缩进/非法字符"
         }),
     };
-    let ast = match parser::parse(toks) {
+    let mut ast = match parser::parse(toks) {
         Ok(a) => a,
         Err(e) => return json!({
             "ok": false, "stage": "parse", "line": e.line,
             "error": e.msg, "next": "检查冒号/缩进/括号；参考 agx/AGX_LANG.md"
         }),
     };
+    // v10.1 AGX 原生契约块归一化：contract: 子声明合并进 scene，
+    // 之后 codegen/tiers/effects 读到同一批 Assign，执行路径零改动。新写法优先。
+    let had_contract = tiers::normalize_contracts(&mut ast);
     // 编译期展开 if/for —— 循环/条件不留到运行时，生成确定场景
     let expanded = match expand::expand(&ast) {
         Ok(e) => e,
@@ -73,12 +76,19 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
         .or_insert_with(|| "assets/models/EiffelTower/eiffel-light.glb".into());
 
     match codegen::compile(&expanded, &registry) {
-        Ok(out) => json!({
-            "ok": true,
-            "scene": out.scene,
-            "scripts": out.scripts.iter().map(|(t, p, f)| json!({"t": t, "path": p, "func": f})).collect::<Vec<_>>(),
-            "warnings": out.warnings,
-        }),
+        Ok(out) => {
+            let mut warnings = out.warnings;
+            if had_contract {
+                warnings.push("使用 AGX 原生 contract: 块声明契约（覆盖 scene 块同名旧写法）；\
+                               建议统一用 contract: 块".into());
+            }
+            json!({
+                "ok": true,
+                "scene": out.scene,
+                "scripts": out.scripts.iter().map(|(t, p, f)| json!({"t": t, "path": p, "func": f})).collect::<Vec<_>>(),
+                "warnings": warnings,
+            })
+        },
         Err(e) => json!({
             "ok": false, "stage": "semantic", "line": e.line, "code": e.code,
             "error": e.msg, "next": e.next,
@@ -155,6 +165,44 @@ mod tests {
         for verb in ["shell", "exec", "remove", "unlink", "delete"] {
             assert!(!exec_surface.contains(verb), "可执行清单不该暴露破坏动词 '{}'", verb);
         }
+    }
+
+    #[test]
+    fn contract_block_equivalent_to_scene_hack() {
+        // AGX 原生 contract: 块与旧 scene 裸赋值等价——生成相同 scene JSON 契约字段
+        let new_style = "scene \"b\":\n    quality draft\ncontract:\n    budget entities 3\n    budget particles 512\nfunc _ready():\n    add_entity(\"a\",\"cube\",Vector3(0,0,0))\n    add_entity(\"b\",\"cube\",Vector3(1,0,0))";
+        let r = compile_source(new_style);
+        assert_eq!(r["ok"], true, "contract 块应正常编译: {}", r);
+        assert_eq!(r["scene"]["budget_entities"].as_f64(), Some(3.0), "contract budget 生效");
+        assert_eq!(r["scene"]["budget_particles"].as_f64(), Some(512.0));
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("contract")),
+                "用新写法应给统一提示: {}", r["warnings"]);
+
+        let old_style = "scene \"b\":\n    quality draft\n    budget_entities 3\n    budget_particles 512\nfunc _ready():\n    add_entity(\"a\",\"cube\",Vector3(0,0,0))\n    add_entity(\"b\",\"cube\",Vector3(1,0,0))";
+        let ro = compile_source(old_style);
+        assert_eq!(ro["scene"]["budget_entities"], r["scene"]["budget_entities"], "新旧写法等价");
+        assert_eq!(ro["scene"]["budget_particles"], r["scene"]["budget_particles"]);
+    }
+
+    #[test]
+    fn contract_tier_unlocks_extended() {
+        // contract 块声明 tier extended → 解锁 extended 函数（和旧 capability_tier 等价）
+        let src = "scene \"t\":\n    quality draft\ncontract:\n    tier extended\nfunc _update(dt):\n    var x = smoothstep(0, 1, 0.5)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "contract tier extended 应解锁: {}", r);
+        assert_eq!(r["scene"]["capability_tier"], "extended");
+
+        // 只在 contract 声明，没在 scene 写旧写法 → 也能解锁
+        assert!(r["warnings"].as_array().unwrap().len() > 0);
+    }
+
+    #[test]
+    fn contract_overrides_scene_hack() {
+        // 新旧并存时新写法优先：contract budget 1 覆盖 scene budget 3 → 2 实体超预算
+        let src = "scene \"b\":\n    budget_entities 3\ncontract:\n    budget entities 1\nfunc _ready():\n    add_entity(\"a\",\"cube\",Vector3(0,0,0))\n    add_entity(\"b\",\"cube\",Vector3(1,0,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "contract 覆盖 scene 后预算 1，2 实体应超预算: {}", r);
+        assert_eq!(r["code"], "E_BUDGET");
     }
 
     #[test]

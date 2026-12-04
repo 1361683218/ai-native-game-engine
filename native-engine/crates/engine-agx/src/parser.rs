@@ -55,6 +55,9 @@ pub struct Stmt {
 #[derive(Clone, Debug)]
 pub enum StmtKind {
     Scene(String, Vec<Stmt>),
+    // v10.1 AGX 原生契约块（GDScript 没有的顶层声明）。
+    // 子语句被归一化成普通 Assign（key 用现行字段名），执行路径零改动。
+    Contract(Vec<Stmt>),
     // name, params, body, v0.9 默认参数表 (name, default_expr)
     Func(String, Vec<String>, Vec<Stmt>, Vec<(String, Expr)>),
     Return(Expr),
@@ -172,6 +175,62 @@ impl Parser {
         Ok(stmts)
     }
 
+    /// v10.1 AGX 原生契约块解析。
+    /// 子声明归一化成普通 Assign（key 与 scene 裸赋值一致），
+    /// 这样 codegen / tiers / 效果系统全部复用现行路径，零侵入。
+    /// 支持的子声明：
+    ///   tier extended|core          → capability_tier
+    ///   budget entities N           → budget_entities
+    ///   budget particles N          → budget_particles
+    ///   effects steady_no_alloc     → effects（预留声明，本次只记录）
+    fn contract_block(&mut self) -> Result<Vec<Stmt>, ParseError> {
+        self.skip_newlines();
+        self.expect(&Tok::Indent)?;
+        let mut out = Vec::new();
+        loop {
+            self.skip_newlines();
+            match self.peek() {
+                Tok::Dedent => { self.advance(); break; }
+                Tok::Eof => break,
+                _ => {
+                    let line = self.line();
+                    let key = self.ident()?;
+                    match key.as_str() {
+                        "tier" => {
+                            let v = self.ident()?;
+                            // 值走 Ident（裸写 extended），兼容带引号
+                            let val = if v == "core" || v == "extended" {
+                                Expr::Ident(v)
+                            } else {
+                                Expr::Str(v)
+                            };
+                            out.push(Stmt::at(line, StmtKind::Assign("capability_tier".into(), val)));
+                        }
+                        "budget" => {
+                            let kind = self.ident()?;
+                            let n = match self.advance().tok {
+                                Tok::Num(n) => n,
+                                _ => return self.err("budget 后要写实体数，如 budget entities 64".into()),
+                            };
+                            let field = match kind.as_str() {
+                                "entities" => "budget_entities",
+                                "particles" => "budget_particles",
+                                _ => return self.err(format!("budget 只支持 entities / particles，得到 '{}'", kind)),
+                            };
+                            out.push(Stmt::at(line, StmtKind::Assign(field.into(), Expr::Num(n))));
+                        }
+                        "effects" => {
+                            let v = self.ident()?;
+                            out.push(Stmt::at(line, StmtKind::Assign("effects".into(), Expr::Ident(v))));
+                        }
+                        _ => return self.err(format!("contract 块不支持 '{}'，可用: tier / budget / effects", key)),
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// 解析 if 之后的 elif / else 链。
     /// elif 在 AST 层变成嵌套 If（作为 else_body 的唯一一条语句），
     /// 这样 codegen / vm / expand 都不用认识新语法，旧行为完全不变。
@@ -209,6 +268,14 @@ impl Parser {
                 self.expect(&Tok::Colon)?;
                 let body = self.block()?;
                 Ok(Some(Stmt::at(line, StmtKind::Scene(name, body))))
+            }
+            // v10.1 AGX 原生契约块：contract: 顶层声明，GDScript 里没有这个结构。
+            // 子声明归一化成普通 Assign，codegen/tiers 无需认识新执行路径。
+            Tok::Ident(ref kw) if kw == "contract" => {
+                self.advance();
+                self.expect(&Tok::Colon)?;
+                let body = self.contract_block()?;
+                Ok(Some(Stmt::at(line, StmtKind::Contract(body))))
             }
             Tok::Ident(ref kw) if kw == "func" => {
                 self.advance();

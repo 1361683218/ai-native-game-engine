@@ -1,0 +1,73 @@
+# AGX 原生语法迁移：从 GDScript 基底到自有语言
+
+> 2026-12-04。用户方向："语法基底也可以改，但要一步一步换成自己的实现。
+> GD 的 API 不能完整实现 AGX 的设想，这里需要更加完善的语言。"
+
+## 一、为什么语法基底要换
+
+上一轮定位翻转发现：AGX 的保证层（效果/预算/生命周期/能力分层/可验证契约）是 GDScript 没有的超集。
+但查证代码发现一个刺眼的事实——**这些 AGX 独有的设想，在语法层全是 hack**：
+
+- `budget_entities 64` / `capability_tier extended` / `subject eiffel-tower` / `mood night`
+  都是塞进 `scene` 块的"裸赋值"——GDScript 里根本没有这种语法，是我们硬塞的。
+- 效果系统（alloc 只能在 `_ready`）、生命周期（kill/reset）靠**单独扫描 AST**实现，
+  语法层没有它们的位置，AI 只能靠 `capabilities()` 文档"记住"规则。
+
+这就是用户说的"GD 的 API 不能完整实现 AGX 的设想"：**不是语法长得像不像，而是语言能不能原生表达保证层契约。**
+一门更完善的语言，必须让这些契约成为一等公民，而不是寄人篱下的字符串 hack。
+
+## 二、迁移铁律：一步一步，双轨兼容
+
+一次性推翻会毁掉所有已有游戏 + 20 题考试 + 胶囊样例。所以迁移分四步，每步守同一条铁律：
+
+**新语法优先 · 旧写法继续编译 · 考试与旧游戏零回归。迁移不是推翻。**
+
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| ① 契约显性化 | 保证层从隐藏变成显式：效果系统、预算、生命周期、capability_tier 分层 | ✅ 已完成 |
+| ② 契约一等语法 | `contract:` 顶层块，把 budget/tier/effects 从 scene 字符串 hack 升级为原生声明 | 🔧 本次 |
+| ③ 表达式自有 | lambda / 一等函数值（VM 架构升级），解构赋值 | 规划 |
+| ④ 完整 AGX | GDScript 兼容层变可选，AGX 自有语法成为主体 | 远期 |
+
+## 三、第②步设计：contract 块
+
+### 新语法（AGX 原生，GDScript 里不存在）
+
+```
+scene "game":
+    quality draft
+
+contract:
+    tier extended
+    budget entities 64
+    budget particles 512
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0))
+```
+
+### 设计要点
+
+1. **一等顶层块**：`contract:` 和 `scene:` / `func` 平级，是 AGX 自己的声明结构，
+   不再伪装成 scene 块里的属性赋值。语义清晰：这是"契约"，不是"场景属性"。
+2. **与旧写法等价、可共存**：
+   - 旧写法 `scene { budget_entities 64 / capability_tier extended }` 继续编译。
+   - 新写法 `contract { budget entities 64 / tier extended }` 生成**完全相同**的 scene JSON。
+   - 两者并存时**新写法优先**（contract 声明覆盖 scene 裸赋值），并给 warning 提示统一写法。
+3. **零侵入实现**：parser 把 contract 块内的子声明**归一化成和 scene 裸赋值相同的 `Assign` 节点**
+   （`contract.tier` → `capability_tier`，`contract.budget entities` → `budget_entities`）。
+   codegen / tiers 只需多认一个入口，执行路径不变。
+4. **为第③步铺路**：contract 块是 AGX 自有语法的第一个"非 GDScript 结构"，
+   证明编译器能承载 AGX 原生声明——后续 `effect` / `resource` / `invariant` 块都往这里加。
+
+### 安全底线不变
+
+contract 块只能声明**契约**（预算/分层/效果规则），不能声明破坏能力。
+任何写法下都没有删文件 / shell / 任意网络动词。
+
+## 四、验证
+
+- 新写法与旧写法编译出的 scene JSON 等价
+- 新写法优先（冲突时 contract 覆盖 scene，带 warning）
+- 旧写法零回归（考试 20 题、旧游戏、胶囊样例）
+- 文档代码块自检、dev_loop、考试门禁全绿
