@@ -401,6 +401,8 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "胶囊 json 路径"},
             "check_capabilities": {"type": "boolean", "description": "是否核引擎版本能力（兼容=验证）"},
+            "player": {"type": "object", "description": ("玩家端能力画像：supported_dialects / supported_tiers；"
+                                                       "不填默认全支持。瘦运行时只声明自己支持的范围，不满足拒收")},
         }, "required": ["path"]},
     },
     {
@@ -2779,8 +2781,15 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             p = Path(str(args.get("path", "")))
             if not p.exists():
                 return {"ok": False, "error": f"胶囊不存在: {p}"}
+            player = args.get("player")
+            if isinstance(player, str):
+                try:
+                    player = json.loads(player)
+                except (ValueError, TypeError):
+                    return {"ok": False, "error": "player 不是合法 JSON"}
             return _capsule.verify(_capsule.load(p),
-                                   check_capabilities=bool(args.get("check_capabilities", False)))
+                                   check_capabilities=bool(args.get("check_capabilities", False)),
+                                   player=player)
         return _capsule.handle_affected(str(args.get("gene_hash", "")))
 
     if name in ("gene_list", "gene_publish", "gene_compose"):

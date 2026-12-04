@@ -122,5 +122,77 @@ class TestSealVerify(unittest.TestCase):
             self.assertEqual(r["visibility"], "private")
 
 
+class TestDialectNegotiation(unittest.TestCase):
+    """v10.6：胶囊记录方言/能力层，玩家端按画像协商，不做静默降级。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = C.seal(["core.player"], name="dialect_capsule", frames=120)
+        cls.capsule = C.load(cls.result["path"]) if cls.result["ok"] else None
+
+    @staticmethod
+    def reseal(c):
+        """模拟重打包：改完声明后重算 digest（绕过内容寻址这一关）。"""
+        c["digest"] = C.sha256_obj({k: v for k, v in c.items() if k != "digest"})
+        return c
+
+    def test_language_recorded_and_defaulted(self):
+        self.assertTrue(self.result["ok"], self.result)
+        lock = self.capsule["version_lock"]
+        self.assertEqual(lock["dialect"], "compatible", "种子基因无方言声明 → compatible")
+        self.assertEqual(lock["capability_tier"], "core")
+        r = C.verify(self.capsule)
+        self.assertEqual(r["language"]["dialect"], "compatible")
+        self.assertTrue(r["ok"], r["errors"])
+
+    def test_native_source_extracts_language_contract(self):
+        src = ('dialect agx-native\nscene "d":\n    quality draft\n'
+               'contract:\n    budget entities 8\nfunc _update(dt):\n    var x = 1')
+        self.assertEqual(C.language_requirements(src),
+                         {"dialect": "agx-native", "capability_tier": "extended"})
+
+    def test_thin_player_rejects_native_and_extended(self):
+        c = copy.deepcopy(self.capsule)
+        c["version_lock"]["dialect"] = "agx-native"
+        c["version_lock"]["capability_tier"] = "extended"
+        self.reseal(c)
+        thin = {"supported_dialects": ["compatible"], "supported_tiers": ["core"]}
+        r = C.verify(c, player=thin)
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("方言" in e for e in r["errors"]), r["errors"])
+        self.assertTrue(any("能力层" in e for e in r["errors"]), r["errors"])
+
+    def test_core_only_player_rejects_extended_tier(self):
+        c = copy.deepcopy(self.capsule)
+        c["version_lock"]["capability_tier"] = "extended"
+        self.reseal(c)
+        r = C.verify(c, player={"supported_tiers": ["core"]})
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("能力层 extended" in e for e in r["errors"]), r["errors"])
+        self.assertFalse(any("方言" in e for e in r["errors"]), "compatible 不该报方言错")
+
+    def test_old_capsule_without_language_fields_loads(self):
+        c = copy.deepcopy(self.capsule)
+        c["version_lock"].pop("dialect", None)
+        c["version_lock"].pop("capability_tier", None)
+        self.reseal(c)
+        thin = {"supported_dialects": ["compatible"], "supported_tiers": ["core"]}
+        r = C.verify(c, player=thin)
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertEqual(r["language"]["dialect"], "compatible")
+
+    def test_tamper_dialect_without_reseal_rejected(self):
+        c = copy.deepcopy(self.capsule)
+        c["version_lock"]["dialect"] = "agx-native"
+        r = C.verify(c)
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("摘要不符" in e for e in r["errors"]), r["errors"])
+
+    def test_engine_capabilities_advertise_negotiation(self):
+        caps = C.engine_capabilities()
+        self.assertEqual(caps["supported_dialects"], ["compatible", "agx-native"])
+        self.assertEqual(caps["supported_tiers"], ["core", "extended"])
+
+
 if __name__ == "__main__":
     unittest.main()

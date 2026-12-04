@@ -41,6 +41,13 @@ import gene as G  # noqa: E402
 SCHEMA = "agx-capsule/1"
 CAPSULE_DIR = ROOT / "capsules"
 
+# 玩家端画像：完整引擎两种方言 / 两层能力都支持。
+# 瘦运行时可以只声明 ["compatible"] / ["core"]，加载时按画像协商，不做静默降级。
+DEFAULT_PLAYER = {
+    "supported_dialects": ["compatible", "agx-native"],
+    "supported_tiers": ["core", "extended"],
+}
+
 
 # ---------- 内容寻址 ----------
 
@@ -59,6 +66,25 @@ def sha256_obj(obj: Any) -> str:
 
 
 # ---------- 能力清单（version lock 层） ----------
+
+def language_requirements(source: str) -> dict[str, str]:
+    """从编译后的 scene 读方言与有效能力层——封印时写进 version_lock。
+
+    compatible 方言不在 scene 里记录 dialect/tier（零回归设计），所以缺字段一律视为
+    compatible + core。这样旧胶囊没有语言字段也能按默认画像加载。
+    """
+    try:
+        compiled = G.agx_bridge.compile_source(source)
+    except Exception:
+        compiled = {}
+    scene = compiled.get("scene") if isinstance(compiled, dict) else None
+    if not isinstance(scene, dict):
+        scene = {}
+    return {
+        "dialect": str(scene.get("dialect") or "compatible"),
+        "capability_tier": str(scene.get("capability_tier") or "core"),
+    }
+
 
 def engine_capabilities() -> dict[str, Any]:
     """胶囊封印时记录引擎能力指纹。runtime 加载前比对，不满足拒收。
@@ -81,6 +107,9 @@ def engine_capabilities() -> dict[str, Any]:
         # 胶囊只依赖 AGX 封闭词汇表的核心能力；实际 runtime 按此核对。
         "required": ["agx_vm", "entities", "events", "persist"],
         "capabilities_sha256": sha256_obj(caps),
+        # v10.6 方言协商：玩家端按画像声明支持范围，不满足直接拒收。
+        "supported_dialects": list(DEFAULT_PLAYER["supported_dialects"]),
+        "supported_tiers": list(DEFAULT_PLAYER["supported_tiers"]),
     }
 
 
@@ -157,8 +186,9 @@ def seal(gene_ids: list[str], *, name: str = "capsule",
         "engine": certificate.get("engine_version"),
     })
 
-    # 层 3：版本锁 + 能力清单
+    # 层 3：版本锁 + 能力清单 + 语言契约（方言/有效能力层）
     version_lock = engine_capabilities()
+    version_lock.update(language_requirements(source))
 
     # 层 4：血缘 DAG —— 基因完整 hash + 作者（可见性由 gene 的 license 决定）
     gene_records = [lib.get(gid) for gid in gene_ids]
@@ -192,10 +222,11 @@ def seal(gene_ids: list[str], *, name: str = "capsule",
     }
 
 
-def verify(capsule: dict[str, Any], *, check_capabilities: bool = False) -> dict[str, Any]:
-    """复核胶囊：重算每层哈希，任一字节改动拒收。
+def verify(capsule: dict[str, Any], *, check_capabilities: bool = False,
+           player: dict[str, Any] | None = None) -> dict[str, Any]:
+    """复核胶囊：重算每层哈希 + 玩家端方言/能力层协商，任一不满足拒收。
 
-    边界声明：本验证只证明"字节未被篡改 + 引擎曾验证过该行为"，
+    边界声明：本验证只证明"字节未被篡改 + 引擎曾验证过该行为 + 玩家端能加载"，
     不证明游戏有价值、安全无害或适合所有玩家。
     """
     errors: list[str] = []
@@ -223,13 +254,35 @@ def verify(capsule: dict[str, Any], *, check_capabilities: bool = False) -> dict
     if cert.get("source_sha12") and cert["source_sha12"] != G._sha12(source):
         errors.append("行为证书的 source_sha12 与源码不符")
 
+    want = capsule.get("version_lock", {})
+    if not isinstance(want, dict):
+        want = {}
+
     if check_capabilities:
         current = engine_capabilities()
-        want = capsule.get("version_lock", {})
         if want.get("engine_version") != current.get("engine_version"):
             errors.append(f"引擎版本不符：胶囊 {want.get('engine_version')} / 当前 {current.get('engine_version')}")
         if want.get("capabilities_sha256") != current.get("capabilities_sha256"):
             errors.append("引擎能力清单不符，拒收（兼容=验证，不做兼容层）")
+
+    # v10.6 方言协商：旧胶囊缺字段 → compatible/core，零回归；
+    # 瘦运行时只声明自己支持的方言/能力层，不满足直接拒收，不静默降级。
+    profile: dict[str, Any] = dict(DEFAULT_PLAYER)
+    if player:
+        for key in ("supported_dialects", "supported_tiers"):
+            if key in player:
+                profile[key] = player[key]
+    language = {
+        "dialect": str(want.get("dialect") or "compatible"),
+        "capability_tier": str(want.get("capability_tier") or "core"),
+        "player": profile,
+    }
+    if language["dialect"] not in profile["supported_dialects"]:
+        errors.append(f"玩家端不支持方言 {language['dialect']}（胶囊需要），拒收；\
+升级玩家端或让作者改用 compatible 方言重封")
+    if language["capability_tier"] not in profile["supported_tiers"]:
+        errors.append(f"玩家端不支持能力层 {language['capability_tier']}（胶囊需要），拒收；\
+升级玩家端或让作者收窄到 core 重封")
 
     return {
         "ok": not errors,
@@ -238,7 +291,9 @@ def verify(capsule: dict[str, Any], *, check_capabilities: bool = False) -> dict
         "source_digest": source_digest,
         "cert_fitness": cert.get("fitness"),
         "lineage_genes": lineage.upstream(source_digest),
-        "boundary": "验证仅证明字节未被篡改且引擎曾验证该行为；不证明游戏价值或安全性",
+        "language": language,
+        "boundary": "验证仅证明字节未被篡改、引擎曾验证该行为且玩家端可加载；\
+不证明游戏价值或安全性",
     }
 
 
@@ -276,9 +331,10 @@ def _cli() -> None:
     seal_p.add_argument("--visibility", choices=["public", "private"], default="public")
     seal_p.add_argument("--frames", type=int, default=350)
 
-    ver_p = sub.add_parser("verify", help="复核胶囊完整性")
+    ver_p = sub.add_parser("verify", help="复核胶囊完整性 + 玩家端方言协商")
     ver_p.add_argument("path")
     ver_p.add_argument("--check-capabilities", action="store_true")
+    ver_p.add_argument("--player", help='玩家端能力 JSON，如 \'{"supported_dialects":["compatible"]}\'')
 
     aff_p = sub.add_parser("affected", help="查哪些胶囊用了某基因 hash")
     aff_p.add_argument("gene_hash")
@@ -289,7 +345,13 @@ def _cli() -> None:
     if args.cmd == "seal":
         r = seal(args.genes, name=args.name, visibility=args.visibility, frames=args.frames)
     elif args.cmd == "verify":
-        r = verify(load(args.path), check_capabilities=args.check_capabilities)
+        try:
+            player = json.loads(args.player) if args.player else None
+        except json.JSONDecodeError as e:
+            r = {"ok": False, "error": f"--player 不是合法 JSON: {e}"}
+        else:
+            r = verify(load(args.path), check_capabilities=args.check_capabilities,
+                       player=player)
     elif args.cmd == "affected":
         r = handle_affected(args.gene_hash)
     else:

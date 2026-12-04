@@ -113,7 +113,8 @@
   "capsule_verify": {
     "params": [
       "check_capabilities",
-      "path"
+      "path",
+      "player"
     ],
     "required": [
       "path"

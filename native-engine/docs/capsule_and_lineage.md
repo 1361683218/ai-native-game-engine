@@ -16,6 +16,7 @@
 | C2PA `inputTo` ingredient 把 prompt/超参记为配方 | C2PA 2026 白皮书（[PDF](https://c2pa.org/wp-content/uploads/sites/33/2026/07/Use-of-Content-Credentials-to-Identify-Synthetic-and-Non-Synthetic-Content.pdf)） | 暂不实现：本项目 prompt 不随游戏胶囊分发（游戏源码自包含，无生成时 prompt 依赖） | 有依据地不做 |
 | SLSA provenance 有效 ≠ 安全（84 个恶意 npm 都带有效 L3 证明） | [sota-devsecops](https://github.com/igounton/sota-skills/raw/refs/heads/main/skills/sota-devsecops/rules/02-provenance-signing.md) | 写进边界声明：证书只证明引擎验过的行为，不证明善意 | 已吸收为原则 |
 | 记录式可复现（输入+模型版本+参数+工具结果可回溯），不承诺字节级相同 | Temporal/LangGraph 实践（[AppScale](https://appscale.blog/zh/blog/durable-execution-llm-agents-temporal-langgraph-checkpointing-2026)） | 胶囊存版本锁+能力清单，不承诺跨引擎字节级一致 | 已吸收为设计 |
+| 语义版本/能力协商：加载前按消费者声明的能力拒收，不静默降级 | OCI capability negotiation、npm engines 的严格模式 | v10.6：胶囊记录 `dialect` + `capability_tier`，玩家端画像只支持 compatible/core 时拒收 agx-native/extended 胶囊 | 已实现 |
 
 ## 一个关键判断：什么不该抄
 
@@ -35,8 +36,10 @@ capsule = {
     source_sha12,                    # 展示用短哈希
     idempotency_key,                 # 体检幂等键
   },
-  version_lock: {                    # 层3：引擎版本 + 能力清单
+  version_lock: {                    # 层3：引擎版本 + 能力清单 + 语言契约
     engine_version, required, capabilities_sha256,
+    dialect: "compatible" | "agx-native",   # v10.6：封印时从编译后 scene 读
+    capability_tier: "core" | "extended",   # 有效层，native 默认 extended
   },
   lineage: {                         # 层4：基因血缘 DAG
     edges: { <source_sha256>: [<gene_sha256>, ...] }
@@ -44,6 +47,25 @@ capsule = {
   digest: "<64位完整sha256>",        # 覆盖以上全部四层
 }
 ```
+
+## 方言协商：胶囊加载前的语义门禁
+
+v10.6 之前，胶囊只验字节和引擎能力指纹；但 AGX 后来有了 `dialect agx-native` 和
+core/extended 能力层——一个只支持 compatible/core 的瘦玩家端，加载 native/extended
+胶囊会产生静默语义偏差。现在把语言契约也封进 `version_lock`：
+
+- 封印时 `language_requirements(source)` 编译源码，从 scene JSON 读 `dialect` 和
+  `capability_tier`。compatible 方言不在 scene 记录这两个字段，按 **compatible + core** 默认，
+  旧胶囊零回归。
+- `verify(capsule, player={...})` 按玩家端画像协商：
+  `supported_dialects` / `supported_tiers` 不满足直接拒收，附"升级玩家端或作者收窄重封"建议。
+  不填画像默认全支持，完整引擎零回归。
+- 篡改 `dialect` 声明本身会被 digest 拒收；即使攻击者重算 digest，
+  协商门禁仍会按玩家端画像拒收——两道门独立。
+- CLI：`python3 tools/capsule.py verify <path> --player '{"supported_dialects":["compatible"]}'`
+- MCP：`capsule_verify(path, player={...})`，AI 加载前就能看到 `language` 协商结果。
+
+这是"兼容=验证，不做兼容层"原则的延伸：**不替玩家端偷偷降级语义**。
 
 ## 血缘 DAG 的 identity-based replay
 
@@ -59,18 +81,22 @@ capsule = {
 
 ## 验证
 
-`tests/test_capsule.py` 16 条测试：
+`tests/test_capsule.py` 23 条测试：
 - 完整 sha256（64位，非12位）、canonical 键序无关
 - 血缘反查/上游查询/去重、基因 hash 排除证书
 - 真封印（种子基因，fitness 75 / good_challenge）、四层齐全
 - 篡改源码/血缘/证书三类都拒收
 - 幂等键可复现、边界声明存在、private 可见性
+- v10.6 协商：语言契约提取、native/extended 拒收、旧胶囊默认兼容零回归、篡改 dialect 双门拒收
 
 ## 使用
 
 ```bash
 python3 tools/capsule.py seal core.player core.collect core.hud --name my_game
 python3 tools/capsule.py verify capsules/my_game.capsule.json
+# 瘦玩家端：只接受 compatible / core，native 或 extended 胶囊会被拒收
+python3 tools/capsule.py verify capsules/my_game.capsule.json \
+  --player '{"supported_dialects":["compatible"],"supported_tiers":["core"]}'
 python3 tools/capsule.py affected <gene_sha256>
 ```
 
@@ -78,8 +104,9 @@ MCP：`capsule_seal` / `capsule_verify` / `capsule_affected`（genes 分组）�
 
 ## 边界（必须写清）
 
-1. 胶囊验证只证明**字节未被篡改 + 引擎曾验证过该行为**，不证明游戏有价值、
-   安全无害、或适合所有玩家——和 Sigstore/C2PA 一样，"验证通过 ≠ 内容为真"。
+1. 胶囊验证只证明**字节未被篡改 + 引擎曾验证过该行为 + 当前玩家端能加载**，
+   不证明游戏有价值、安全无害、或适合所有玩家——和 Sigstore/C2PA 一样，
+   "验证通过 ≠ 内容为真"。
 2. 能力清单是"协商"不是"兼容层"：不满足直接拒收，不试图让新引擎兼容旧胶囊。
 3. 私密胶囊（`visibility=private`）源码仍封在包里（购买者要能玩），
    只是不进公开索引；血缘里仍记作者 hash，不公开也能分账。
