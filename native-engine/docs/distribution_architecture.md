@@ -79,6 +79,29 @@ python3 tools/publish.py --genes core.player core.collect --name my_game
 python3 tools/publish.py --genes core.player --name my_trick --visibility private
 ```
 
+### P3 落地：工位状态机（v10.9）
+
+`tools/workstation.py` / MCP `workstation` 把第五节的状态机变成可执行门禁：
+
+```
+requirement → creation → validation → publishing → done
+  规格证书     源码证书     行为证书     发布证书
+```
+
+- **按状态发工具**：每工位最多 6 个工具（上限钉 8），AI 不再一次面对全部 81 个工具。
+  `workstation(action='tools', state=...)` 只返回当前工位工具集和下一张证书要求。
+- **证书是唯一输入**：`advance(state, certificate)` 先校验证书结构，再推进；
+  规格证书不能在创作工位冒充源码证书，跳工位直接拒绝。
+- **证书内容寻址**：每张证书带 `certificate_digest = sha256(证书内容)`，
+  上游 digest 写进下游证书（如 `spec_digest`），血缘可追；改字段就改 digest。
+- **边界诚实**：状态机只验结构，不验证证书声称的事实——那是体检工位和发布工位的职责。
+
+```bash
+python3 tools/workstation.py start --goal "做一个收集游戏"
+python3 tools/workstation.py advance --state requirement \
+  --cert '{"goal":"收集游戏","success_criteria":["能移动","能计分"]}'
+```
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
@@ -136,7 +159,7 @@ python3 tools/publish.py --genes core.player --name my_trick --visibility privat
 | **P0** | 胶囊格式 + 内容哈希 + 血缘 DAG（基因协议已带哈希入口） | gene.py 的 certificate / source_sha12 |
 | **P1** | Player Runtime 瘦二进制 + 胶囊加载 + 证书复核（已实现） | engine-agx VM + capsule 协议 |
 | **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关（已实现） | gene_compose + capsule.seal + player-runtime |
-| **P3** | 工位状态机 + 按状态注入工具集 | TOOL_GROUPS + produce 编排 |
+| **P3** | 工位状态机 + 按状态注入工具集（已实现） | TOOL_GROUPS + 证书链 |
 | **P4** | 社区分发（正式版前仍是本地 git + 文件系统） | 公共基因库 genes/ |
 
 ## 七、明确不做

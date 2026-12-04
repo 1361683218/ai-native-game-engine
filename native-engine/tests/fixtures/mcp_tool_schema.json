@@ -156,6 +156,17 @@
       "name"
     ]
   },
+  "workstation": {
+    "params": [
+      "action",
+      "certificate",
+      "goal",
+      "state"
+    ],
+    "required": [
+      "action"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",

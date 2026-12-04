@@ -109,8 +109,9 @@ WORKFLOW = [
 
 # 35 个工具一次性列给 AI 会造成选择瘫痪；按任务分组，按需取用。
 TOOL_GROUPS = {
-    "quickstart": ["search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect", "impact_query"],
+    "quickstart": ["workstation", "search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect", "impact_query"],
     "guide": ["guide_start", "guide_answer"],
+    "workflow": ["workstation"],
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
@@ -444,6 +445,19 @@ TOOLS = [
             "player": {"type": "object", "description": "玩家端能力画像"},
             "require_runtime": {"type": "boolean", "description": "冒烟失败即拒发，默认只记录"},
         }, "required": ["genes", "name"]},
+    },
+    {
+        "name": "workstation",
+        "description": ("【P3 工位状态机】按状态注入工具集，不让 AI 一次看到全部工具。"
+                        "start 进需求工位，tools 查当前工位可用工具，advance 用上一工位证书推进；"
+                        "证书缺字段或跳工位直接拒绝。每工位 ≤8 个工具。"),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["start", "tools", "advance"],
+                       "description": "start=开工，tools=查当前工位工具，advance=交证书推进"},
+            "goal": {"type": "string", "description": "start 用：目标描述"},
+            "state": {"type": "string", "description": "tools/advance 用：requirement/creation/validation/publishing/done"},
+            "certificate": {"type": "object", "description": "advance 用：上一工位输出的证书 JSON"},
+        }, "required": ["action"]},
     },
     {
         "name": "gene_compose",
@@ -2823,6 +2837,19 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                                    check_capabilities=bool(args.get("check_capabilities", False)),
                                    player=player)
         return _capsule.handle_affected(str(args.get("gene_hash", "")))
+
+    if name == "workstation":
+        # P3 工位状态机：按状态发工具，证书交接；不把全部工具暴露给 AI。
+        import workstation as _workstation
+        action = str(args.get("action", ""))
+        if action == "start":
+            return _workstation.start(str(args.get("goal", "")))
+        if action == "tools":
+            return _workstation.tools_for(str(args.get("state", "requirement")))
+        if action == "advance":
+            return _workstation.advance(str(args.get("state", "requirement")),
+                                        args.get("certificate"))
+        return {"ok": False, "error": "action 只能是 start / tools / advance"}
 
     if name == "publish_game":
         # P2 发布工位：创作峰到游玩峰的唯一交接入口。
