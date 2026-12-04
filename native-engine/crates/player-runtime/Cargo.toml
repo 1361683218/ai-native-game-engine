@@ -1,0 +1,10 @@
+[package]
+name = "player-runtime"
+version = "0.0.1"
+edition = "2021"
+description = "P1 玩家端瘦运行时：验胶囊 + 跑 AGX VM，不链接 Studio/LLM/网络/渲染"
+
+[dependencies]
+engine-agx = { path = "../engine-agx" }
+serde_json = "1"
+sha2 = "0.10"

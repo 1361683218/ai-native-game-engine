@@ -32,6 +32,30 @@ UE 的病根是编辑器与运行时同进程，所以玩家要为"创作能力"
 
 **验收**：玩家从点开游戏到能操作 < 1 秒；runtime 二进制不链接 llm/网络/工具层。
 
+### P1 落地：玩家端瘦运行时（v10.7）
+
+双峰架构的游玩峰已产品化为独立 crate `player-runtime`，依赖只有
+`engine-agx`（编译器 + VM）、`serde_json`、`sha2`——不链接 Studio / LLM / MCP / 网络 / 渲染器。
+
+执行链只有三步：
+
+1. **验胶囊**：重算 canonical JSON 摘要、查血缘边指向源码 digest、核行为证书、
+   按玩家画像协商 `dialect` / `capability_tier`；不满足直接拒收，不静默降级。
+2. **编译**：`engine_agx::vm::prepare` 从胶囊源码拿到初始 scene 与 `_update` body。
+3. **长驻运行**：逐帧 `step`，每帧 `recycle_frame_logs()`，输出首/尾资源签名。
+   验收点是长跑后 prints/events/errors 归零、实体数不变——不是只看"能跑一帧"。
+
+入口：
+
+```bash
+cargo build -p player-runtime --release
+target/release/player-runtime capsules/demo_capsule.capsule.json \
+  --frames 120 --player '{"supported_dialects":["compatible"],"supported_tiers":["core"]}'
+```
+
+MCP：`player_runtime(path, frames, dt, player, check_capabilities, trace)`，
+AI 在游玩工位只拿这一个工具，不接触创作工具链。
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
@@ -87,7 +111,7 @@ UE 的病根是编辑器与运行时同进程，所以玩家要为"创作能力"
 | 阶段 | 做什么 | 复用已有 |
 |---|---|---|
 | **P0** | 胶囊格式 + 内容哈希 + 血缘 DAG（基因协议已带哈希入口） | gene.py 的 certificate / source_sha12 |
-| **P1** | Player Runtime 瘦二进制 + 胶囊加载 + 证书复核 | native-engine --vm + playability |
+| **P1** | Player Runtime 瘦二进制 + 胶囊加载 + 证书复核（已实现） | engine-agx VM + capsule 协议 |
 | **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关 | gene_compose + 打包脚本 |
 | **P3** | 工位状态机 + 按状态注入工具集 | TOOL_GROUPS + produce 编排 |
 | **P4** | 社区分发（正式版前仍是本地 git + 文件系统） | 公共基因库 genes/ |

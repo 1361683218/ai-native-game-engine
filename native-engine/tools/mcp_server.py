@@ -51,6 +51,7 @@ SERVER_NAME = "native-game-engine"
 SERVER_VERSION = "0.2.0"
 PROJECTS = ROOT / "projects"
 RENDER_BIN = ROOT / "target" / "release" / "native-engine"
+PLAYER_BIN = ROOT / "target" / "release" / "player-runtime"
 
 # 当前活跃场景与渲染历史（server 生命周期内保持）
 _current: dict[str, Any] | None = None
@@ -116,7 +117,8 @@ TOOL_GROUPS = {
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
     "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
-    "genes": ["gene_list", "gene_publish", "gene_compose", "capsule_seal", "capsule_verify", "capsule_affected"],
+    "genes": ["gene_list", "gene_publish", "gene_compose", "capsule_seal", "capsule_verify",
+              "capsule_affected", "player_runtime"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -413,6 +415,20 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "gene_hash": {"type": "string", "description": "基因的完整 sha256（capsule_seal 返回）"},
         }, "required": ["gene_hash"]},
+    },
+    {
+        "name": "player_runtime",
+        "description": ("【P1 游玩峰】玩家端瘦运行时：加载游戏胶囊 → 复核字节/证书/方言协商 → "
+                        "编译 AGX → 跑 VM 指定帧数。不链接 Studio/LLM/网络/渲染；每帧回收日志，"
+                        "返回首/尾资源签名验证长驻不增长。不兼容胶囊直接拒收。"),
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "胶囊 json 路径"},
+            "frames": {"type": "integer", "description": "模拟帧数，默认 60"},
+            "dt": {"type": "number", "description": "每帧时间步，默认 0.016"},
+            "player": {"type": "object", "description": "玩家端能力画像：supported_dialects / supported_tiers"},
+            "check_capabilities": {"type": "boolean", "description": "是否核引擎能力清单指纹"},
+            "trace": {"type": "boolean", "description": "是否返回逐帧轨迹（默认只返回摘要）"},
+        }, "required": ["path"]},
     },
     {
         "name": "gene_compose",
@@ -1843,7 +1859,8 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         # 不能拿 native-engine 的 mtime 去比（历史上 studio_tasks.rs 被误报 stale）。
         _bin_mtimes = {"studio": ROOT / "target/release/studio",
                        "agxc": ROOT / "target/release/agxc",
-                       "rt-tools": ROOT / "target/release/rt-tools"}
+                       "rt-tools": ROOT / "target/release/rt-tools",
+                       "player-runtime": PLAYER_BIN}
         for pattern in ("src/**/*.rs", "src/**/*.wgsl", "crates/**/*.rs",
                         "crates/**/*.wgsl", "Cargo.toml", "crates/*/Cargo.toml"):
             for p in ROOT.glob(pattern):
@@ -2791,6 +2808,35 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                                    check_capabilities=bool(args.get("check_capabilities", False)),
                                    player=player)
         return _capsule.handle_affected(str(args.get("gene_hash", "")))
+
+    if name == "player_runtime":
+        # P1 游玩峰：只调瘦二进制，不把 Studio/LLM 依赖带进玩家端。
+        if not PLAYER_BIN.exists():
+            return {"ok": False, "error": "player-runtime 未编译",
+                    "next": "cargo build -p player-runtime --release"}
+        p = Path(str(args.get("path", "")))
+        if not p.exists():
+            return {"ok": False, "error": f"胶囊不存在: {p}"}
+        cmd = [str(PLAYER_BIN), str(p),
+               "--frames", str(int(args.get("frames", 60))),
+               "--dt", str(float(args.get("dt", 0.016)))]
+        player = args.get("player")
+        if player:
+            cmd += ["--player", json.dumps(player, ensure_ascii=False)]
+        if args.get("check_capabilities"):
+            cmd.append("--check-capabilities")
+        if args.get("trace"):
+            cmd.append("--trace")
+        try:
+            proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "player-runtime 超时（60s）",
+                    "next": "减少 frames 或检查胶囊源码是否有长循环"}
+        out = (proc.stdout or proc.stderr).strip()
+        try:
+            return json.loads(out)
+        except ValueError:
+            return {"ok": False, "error": "player-runtime 输出不是 JSON", "raw": out[-500:]}
 
     if name in ("gene_list", "gene_publish", "gene_compose"):
         from gene import GeneLibrary, compose as _compose

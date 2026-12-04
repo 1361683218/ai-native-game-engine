@@ -128,6 +128,19 @@
       "gene_hash"
     ]
   },
+  "player_runtime": {
+    "params": [
+      "check_capabilities",
+      "dt",
+      "frames",
+      "path",
+      "player",
+      "trace"
+    ],
+    "required": [
+      "path"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",

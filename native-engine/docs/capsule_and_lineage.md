@@ -100,7 +100,10 @@ python3 tools/capsule.py verify capsules/my_game.capsule.json \
 python3 tools/capsule.py affected <gene_sha256>
 ```
 
-MCP：`capsule_seal` / `capsule_verify` / `capsule_affected`（genes 分组）。
+MCP：`capsule_seal` / `capsule_verify` / `capsule_affected` / `player_runtime`（genes 分组）。
+
+P1 玩家端瘦运行时 `crates/player-runtime` 用 Rust 复刻同一套验签与协商规则，
+再直接跑 AGX VM：玩家端不 spawn Python、不链接创作工具链，长驻逐帧回收日志。
 
 ## 边界（必须写清）
 
