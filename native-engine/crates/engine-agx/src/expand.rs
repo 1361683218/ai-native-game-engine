@@ -392,7 +392,7 @@ fn expand_with(ss: &[Stmt], env: &mut Env, depth: usize) -> Result<Vec<Stmt>, Ex
         match &s.kind {
             // contract 块在 compile_source 归一化阶段已合并进 scene，这里不应再出现；
             // 保守丢弃，避免 expand 后的 AST 残留声明节点。
-            StmtKind::Contract(_) => {}
+            StmtKind::Contract(_) | StmtKind::Dialect(_) => {}
             StmtKind::Scene(name, body) => {
                 out.push(Stmt::at(s.line, StmtKind::Scene(name.clone(), expand_with(body, env, depth)?)));
             }

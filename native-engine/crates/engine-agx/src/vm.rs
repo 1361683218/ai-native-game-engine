@@ -699,7 +699,7 @@ impl Runtime {
                 }
             }
             StmtKind::Scene(_, _) | StmtKind::Func(_, _, _, _) | StmtKind::At(_, _) | StmtKind::Signal(_)
-            | StmtKind::Contract(_) => {
+            | StmtKind::Contract(_) | StmtKind::Dialect(_) => {
                 // 这些是编译期结构，不进 _update body（contract 在 compile_source 归一化时已消费）
             }
         }

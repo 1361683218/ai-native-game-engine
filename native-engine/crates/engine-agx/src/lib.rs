@@ -29,6 +29,12 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
             "error": e.msg, "next": "检查冒号/缩进/括号；参考 agx/AGX_LANG.md"
         }),
     };
+    // v10.3 方言检测 + native 纯净性检查。必须在归一化之前：
+    // agx-native 禁用 scene 块裸赋值 hack，归一化后 contract 子声明也进 scene，无法区分来源。
+    let dialect = tiers::detect_dialect(&ast);
+    if let Some(violation) = tiers::check_native_purity(&ast, dialect) {
+        return violation.to_json();
+    }
     // v10.1 AGX 原生契约块归一化：contract: 子声明合并进 scene，
     // 之后 codegen/tiers/effects 读到同一批 Assign，执行路径零改动。新写法优先。
     let had_contract = tiers::normalize_contracts(&mut ast);
@@ -50,7 +56,7 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
     // 能力层契约：core 层默认最小面，extended-only 函数必须显式声明才可用。
     // 和 effects 一样扫原始 AST（expand 会丢掉 _update），带行号和等价改写建议。
     // 破坏动词任何层都不存在——分层不是放开安全，是分级发工具。
-    if let Some(violation) = tiers::check(&ast) {
+    if let Some(violation) = tiers::check(&ast, dialect) {
         return violation.to_json();
     }
     // 加载模型注册表：CLI 传入路径，或项目根 tools/model_registry.json
@@ -82,9 +88,19 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
                 warnings.push("使用 AGX 原生 contract: 块声明契约（覆盖 scene 块同名旧写法）；\
                                建议统一用 contract: 块".into());
             }
+            let mut scene = out.scene;
+            // v10.3 方言记录进 scene JSON（供胶囊/血缘/玩家端读取）。compatible 不记录，零回归。
+            if dialect == tiers::Dialect::AgxNative {
+                scene["dialect"] = json!(dialect.as_str());
+                // 有效能力层也写进 scene：native 默认 extended 时 codegen 没收到显式声明，
+                // 这里补上，让胶囊/玩家端读到的是真实生效的层，而不是"没写"。
+                if scene.get("capability_tier").is_none() {
+                    scene["capability_tier"] = json!(tiers::declared_tier(&ast, dialect).as_str());
+                }
+            }
             json!({
                 "ok": true,
-                "scene": out.scene,
+                "scene": scene,
                 "scripts": out.scripts.iter().map(|(t, p, f)| json!({"t": t, "path": p, "func": f})).collect::<Vec<_>>(),
                 "warnings": warnings,
             })
@@ -111,6 +127,62 @@ mod tests {
     use super::compile_source;
     use super::vm;
     use serde_json::json;
+
+    #[test]
+    fn dialect_native_forbids_contract_hacks() {
+        // agx-native 禁止 scene 块契约裸赋值（有 contract 等价写法）
+        let src = "dialect agx-native\nscene \"d\":\n    budget_entities 8\nfunc _ready():\n    add_entity(\"p\",\"cube\",Vector3(0,1,0))";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["stage"], "dialect");
+        assert_eq!(r["code"], "E_DIALECT");
+        assert_eq!(r["line"], 3);
+        assert!(r["next"].as_str().unwrap().contains("contract"));
+
+        // 场景外观元数据不算契约 hack，native 下仍可用
+        let ok = "dialect agx-native\nscene \"d\":\n    quality draft\ncontract:\n    budget entities 8\nfunc _ready():\n    add_entity(\"p\",\"cube\",Vector3(0,1,0))";
+        let ro = compile_source(ok);
+        assert_eq!(ro["ok"], true, "外观元数据在 native 下应可用: {}", ro);
+    }
+
+    #[test]
+    fn dialect_native_defaults_to_extended() {
+        // native 默认 extended：不必写 tier 就能用 lambda / 高阶函数
+        let src = "dialect agx-native\nscene \"d\":\n    quality draft\ncontract:\n    budget entities 8\nfunc _update(dt):\n    persist arr = [1,2,3]\n    persist doubled = map(arr, func(x): x * 2)";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], true, "native 默认 extended 应放行 lambda: {}", r);
+        assert_eq!(r["scene"]["dialect"], "agx-native");
+        assert_eq!(r["scene"]["capability_tier"], "extended", "native 默认层写进 scene");
+    }
+
+    #[test]
+    fn dialect_native_can_opt_back_to_core() {
+        // native 可显式 tier core 收窄——此时 lambda 又被拒
+        let src = "dialect agx-native\nscene \"d\":\n    quality draft\ncontract:\n    tier core\nfunc _update(dt):\n    var f = func(x): x * 2";
+        let r = compile_source(src);
+        assert_eq!(r["ok"], false, "native 下显式 tier core 应收窄: {}", r);
+        assert_eq!(r["stage"], "tier");
+    }
+
+    #[test]
+    fn dialect_compatible_is_zero_regression() {
+        // compatible（默认）：旧 scene 裸赋值照常，core 默认层不变
+        let old = "scene \"d\":\n    budget_entities 8\nfunc _ready():\n    add_entity(\"p\",\"cube\",Vector3(0,1,0))";
+        let r = compile_source(old);
+        assert_eq!(r["ok"], true, "旧写法零回归: {}", r);
+        assert!(r["scene"].get("dialect").is_none(), "compatible 不记录 dialect");
+
+        // 显式声明 compatible 也一样
+        let explicit = format!("dialect compatible\n{}", old);
+        let re = compile_source(&explicit);
+        assert_eq!(re["ok"], true);
+        assert!(re["scene"].get("dialect").is_none());
+
+        // capabilities 暴露两种方言
+        let caps = super::capabilities();
+        assert_eq!(caps["dialects"]["default"], "compatible");
+        assert_eq!(caps["dialects"]["native_forbidden_in_scene"].as_array().unwrap().len(), 3);
+    }
 
     #[test]
     fn lambda_higher_order_functions() {

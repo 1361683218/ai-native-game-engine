@@ -57,6 +57,8 @@ pub fn capabilities() -> Value {
         // AGX 超集定位：GDScript 语法基底 + AGX 超集保证 + 分层能力。
         // 默认 core 最小面压幻觉；extended 显式声明才开，破坏动词任何层都不存在。
         "capability_tiers": crate::tiers::capability_tiers(),
+        // v10.3 方言：GDScript 兼容层变可选。agx-native 强制 contract 块 + 默认 extended。
+        "dialects": crate::tiers::dialect_capabilities(),
         "effect_scopes": json!({
             "alloc_only_in_ready": METHODS.iter()
                 .filter(|m| effects::effect_of(m) == effects::Effect::Alloc)

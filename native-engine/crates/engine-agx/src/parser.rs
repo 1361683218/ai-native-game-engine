@@ -57,6 +57,8 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub enum StmtKind {
+    // v10.3 AGX 方言声明（顶层）：compatible（默认，GDScript 兼容）/ agx-native（纯 AGX）
+    Dialect(String),
     Scene(String, Vec<Stmt>),
     // v10.1 AGX 原生契约块（GDScript 没有的顶层声明）。
     // 子语句被归一化成普通 Assign（key 用现行字段名），执行路径零改动。
@@ -262,6 +264,15 @@ impl Parser {
     fn statement(&mut self) -> Result<Option<Stmt>, ParseError> {
         let line = self.line();
         match self.peek().clone() {
+            // v10.3 方言声明：dialect agx-native / dialect compatible（顶层无冒号块）
+            Tok::Ident(ref kw) if kw == "dialect" => {
+                self.advance();
+                let d = self.ident()?;
+                if d != "agx-native" && d != "compatible" {
+                    return self.err(format!("dialect 只支持 agx-native / compatible，得到 '{}'", d));
+                }
+                Ok(Some(Stmt::at(line, StmtKind::Dialect(d))))
+            }
             Tok::Ident(ref kw) if kw == "scene" => {
                 self.advance();
                 let name = match self.advance().tok {

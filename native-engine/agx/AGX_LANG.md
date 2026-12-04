@@ -35,6 +35,10 @@
 
 **安全底线不因超集改变**：无论哪一层，AGX 都没有删文件 / shell / 任意网络这类破坏动词——语言式安全的根基原样保留。"超集"是表达力和保证的超集，不是破坏能力的超集。
 
+**方言（v10.3）**：GDScript 兼容层现在是**可选**的。顶层写 `dialect agx-native` 声明纯 AGX——
+强制用 `contract:` 块、默认 extended 能力层；不声明则是 `compatible` 模式（旧写法全部照常）。
+详见下方「方言」节与 `docs/dialect_system.md`。
+
 ---
 
 ## 1. 一个完整例子
@@ -185,6 +189,40 @@ func _update(dt):
 - 新旧写法等价、可共存；两者声明同一项时 **`contract:` 优先**（覆盖 scene 块旧写法），并给 warning 建议统一。
 - `contract:` 只能声明契约，不能声明破坏能力——安全底线不变。
 - 这是 AGX 自有语法的第一步：语法基底正从 GDScript 逐步迁移到 AGX 自己（见 `docs/native_syntax_migration.md`）。
+
+### 方言：`dialect` 声明（v10.3，GDScript 兼容层变可选）
+
+顶层写 `dialect` 声明这门游戏用的是哪套方言：
+
+```gdscript
+dialect agx-native
+
+scene "native-game":
+    quality draft
+
+contract:
+    budget entities 16
+
+func _ready():
+    add_entity("player", "cube", Vector3(0, 1, 0))
+
+func _update(dt):
+    persist arr = [1, 2, 3]
+    persist doubled = map(arr, func(x): x * 2)
+```
+
+- **`compatible`（默认，不写就是它）**：GDScript 兼容模式。scene 裸赋值和 `contract:` 都能用，
+  能力层默认 core。旧游戏、考试、胶囊样例全部照常——零回归。
+- **`agx-native`**：纯 AGX 模式。三条规则：
+  1. 契约必须写在 `contract:` 块——scene 块的 `budget_entities` / `budget_particles` /
+     `capability_tier` 裸赋值会 `E_DIALECT` 拒绝（带行号 + 改成 contract 的修复建议）。
+     场景外观元数据 `quality` / `mood` / `subject` 等不是契约，两种方言都可用。
+  2. 默认 extended 能力层——lambda / 高阶函数 / 扩展数学函数直接可用，不必写 `tier extended`；
+     想收窄就写 `contract: tier core`。
+  3. scene JSON 记录 `dialect: "agx-native"` 和有效 `capability_tier`，供胶囊/血缘/玩家端读取。
+- **安全底线两种方言相同**：native 不是"解锁模式"，只是表达力与约束的预设组合——
+  同样没有破坏动词，效果系统同样禁止 `_update` 和 lambda body 里的 alloc。
+- 查 `agx_capabilities().dialects` 可拿到两种模式的规则和禁止清单。
 
 ### 一等函数值 lambda + 高阶函数（v10.2，extended 层）
 

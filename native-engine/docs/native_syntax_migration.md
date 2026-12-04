@@ -27,7 +27,7 @@
 | ① 契约显性化 | 保证层从隐藏变成显式：效果系统、预算、生命周期、capability_tier 分层 | ✅ 已完成 |
 | ② 契约一等语法 | `contract:` 顶层块，把 budget/tier/effects 从 scene 字符串 hack 升级为原生声明 | 🔧 本次 |
 | ③ 表达式自有 | lambda / 一等函数值 + 高阶函数（本次完成）；解构赋值仍规划 | 🔧 本次 |
-| ④ 完整 AGX | GDScript 兼容层变可选，AGX 自有语法成为主体 | 远期 |
+| ④ 完整 AGX | `dialect agx-native` 方言，GDScript 兼容层变可选（本次完成） | ✅ 已完成 |
 
 ## 三、第②步设计：contract 块
 
@@ -111,3 +111,39 @@ contract 块只能声明**契约**（预算/分层/效果规则），不能声�
 - engine-agx 129 单测（新增 4 条：高阶函数全跑通 / 闭包捕获 / core 拒绝 / effect 拦 alloc）
 - 端到端 `agxc --vm`：map → [2,4,6,8]，reduce → 10
 - 考试 235 检查点、渲染基线零回归、文档代码块自检全绿
+
+## 六、第④步：方言系统（v10.3，已完成——迁移收官）
+
+### 为什么不重写 parser
+
+四步走完的标志不是"把 func/var 全换成自创关键字"——那会推高幻觉（GDScript 是 AI 的肌肉记忆），
+是自毁优势。真正的标志是**AGX 有自己的身份边界**：能声明"我写的是纯 AGX"，
+编译器据此给比兼容模式更强的保证。GDScript 从"默认底座"退为"可选兼容层"。
+
+### 落地（详见 docs/dialect_system.md）
+
+- `dialect agx-native` / `dialect compatible` 顶层声明（StmtKind::Dialect）
+- native：**强制 contract 块**（scene 契约裸赋值 → E_DIALECT 带行号）、**默认 extended 层**、
+  scene JSON 记录 dialect + 有效 capability_tier；外观元数据（quality/mood 等）两种方言都可用
+- compatible（默认）：旧写法全部照常，零回归
+- 编译顺序要点：native 纯净性检查必须在 contract 归一化**之前**（归一化会把 contract 子声明
+  合并进 scene，之后无法区分来源）
+- 安全底线两种方言相同：native 不是解锁模式
+
+### 最终状态
+
+四步迁移全部完成：①契约显性化 → ②contract 一等语法 → ③lambda 一等函数值 → ④方言系统。
+AGX 现在是：GDScript 语法作为可选基底之一，保证层（效果/预算/生命周期/证书）是超集，
+自有语法（contract/lambda/dialect）是一等公民，安全底线始终不变。
+
+### 仍规划（不属于迁移四步）
+
+- 解构赋值、语句块 lambda、递归 lambda —— 见第五节
+- 胶囊加载时校验 dialect（胶囊已记录 capability_tier 血缘，下一步可接 dialect 协商）
+
+### 验证
+
+- engine-agx 133 单测（新增 4 条方言测试：禁止 hack / 默认 extended / 显式收窄 core / compatible 零回归）
+- 端到端 agxc：native+裸赋值 → E_DIALECT 行号 3；native+contract+lambda → 通过且记录方言；
+  compatible 旧游戏 → 零回归
+- 考试 235 检查点、渲染基线、文档代码块自检、dev_loop 全绿

@@ -16,6 +16,29 @@
 use crate::parser::{Expr, Stmt, StmtKind};
 use serde_json::{json, Value};
 
+/// v10.3 AGX 方言：compatible（默认，GDScript 兼容基底）/ agx-native（纯 AGX 自有语法）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialect {
+    Compatible,
+    AgxNative,
+}
+
+impl Dialect {
+    pub fn as_str(self) -> &'static str {
+        match self { Dialect::Compatible => "compatible", Dialect::AgxNative => "agx-native" }
+    }
+}
+
+/// 检测顶层 dialect 声明，默认 compatible（零回归）。
+pub fn detect_dialect(stmts: &[Stmt]) -> Dialect {
+    for s in stmts {
+        if let StmtKind::Dialect(d) = &s.kind {
+            if d == "agx-native" { return Dialect::AgxNative; }
+        }
+    }
+    Dialect::Compatible
+}
+
 /// 能力层。默认 Core。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
@@ -44,24 +67,36 @@ pub const EXTENDED_FUNCS: &[&str] = &[
 /// lambda 本身是 extended 层能力（一等函数值是 AGX 相对 GDScript 的新增表达力）。
 fn is_lambda_gated() -> bool { true }
 
-/// scene 块声明分层：capability_tier extended（无等号裸赋值）。默认 core。
-pub fn declared_tier(stmts: &[Stmt]) -> Tier {
+/// 有效能力层。compatible 默认 core；agx-native 默认 extended（可显式 `tier core` 收窄）。
+/// 归一化后 contract 子声明已合并进 scene，所以这里读 scene 块的 capability_tier 即可。
+pub fn declared_tier(stmts: &[Stmt], dialect: Dialect) -> Tier {
+    // 先找显式声明（contract 归一化后也在 scene body 里）
     for stmt in stmts {
         if let StmtKind::Scene(_, body) = &stmt.kind {
             for s in body {
                 if let StmtKind::Assign(name, e) = &s.kind {
                     if name != "capability_tier" { continue; }
-                    // 裸赋值 capability_tier extended 解析成 Ident；带引号的 Str 也兼容
                     let v = match e {
                         Expr::Ident(v) | Expr::Str(v) => v.as_str(),
                         _ => "",
                     };
-                    if v == "extended" { return Tier::Extended; }
+                    return match v {
+                        "extended" => Tier::Extended,
+                        "core" => Tier::Core,
+                        _ => default_tier(dialect),
+                    };
                 }
             }
         }
     }
-    Tier::Core
+    default_tier(dialect)
+}
+
+fn default_tier(dialect: Dialect) -> Tier {
+    match dialect {
+        Dialect::Compatible => Tier::Core,
+        Dialect::AgxNative => Tier::Extended,
+    }
 }
 
 /// 分层违规（带行号 + 可执行修复建议，和 effects.rs 同源）。
@@ -92,14 +127,59 @@ impl TierViolation {
 }
 
 /// 检查：core 层若用了 extended-only 能力，返回首个违规。
-pub fn check(stmts: &[Stmt]) -> Option<TierViolation> {
-    let tier = declared_tier(stmts);
+pub fn check(stmts: &[Stmt], dialect: Dialect) -> Option<TierViolation> {
+    let tier = declared_tier(stmts, dialect);
     if tier == Tier::Extended {
-        return None; // 显式开启，放行
+        return None; // extended 层（native 默认或显式开启），放行
     }
     for stmt in stmts {
         if let Some(v) = check_stmt(stmt) {
             return Some(v);
+        }
+    }
+    None
+}
+
+/// v10.3 native 方言纯净性：agx-native 下禁止 scene 块的"契约类"裸赋值 hack
+/// （budget_entities / budget_particles / capability_tier）——它们有 contract 块等价写法。
+/// 场景外观元数据（subject/mood/shot/quality/height）不是契约、无 contract 等价，
+/// 两种方言都可用，不在此列。
+const NATIVE_FORBIDDEN_IN_SCENE: &[&str] = &[
+    "budget_entities", "budget_particles", "capability_tier",
+];
+
+#[derive(Clone, Debug)]
+pub struct DialectViolation {
+    pub line: usize,
+    pub field: String,
+}
+
+impl DialectViolation {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "ok": false,
+            "stage": "dialect",
+            "code": "E_DIALECT",
+            "line": self.line,
+            "error": format!("agx-native 方言禁止 scene 块裸赋值 '{}'（GDScript 兼容写法）", self.field),
+            "next": format!("改用 AGX 原生 contract 块声明：把 '{}' 写进 contract: 里；\n                            或去掉 'dialect agx-native' 声明回到 compatible 模式", self.field),
+        })
+    }
+}
+
+/// 检查 native 纯净性。必须在 normalize_contracts 之前调用——
+/// 归一化会把 contract 子声明合并进 scene，那时就无法区分来源了。
+pub fn check_native_purity(stmts: &[Stmt], dialect: Dialect) -> Option<DialectViolation> {
+    if dialect != Dialect::AgxNative { return None; }
+    for stmt in stmts {
+        if let StmtKind::Scene(_, body) = &stmt.kind {
+            for s in body {
+                if let StmtKind::Assign(name, _) = &s.kind {
+                    if NATIVE_FORBIDDEN_IN_SCENE.contains(&name.as_str()) {
+                        return Some(DialectViolation { line: s.line, field: name.clone() });
+                    }
+                }
+            }
         }
     }
     None
@@ -194,7 +274,7 @@ fn check_stmt(stmt: &Stmt) -> Option<TierViolation> {
 /// 新写法优先：contract 子声明追加到 scene body 末尾，覆盖同名旧裸赋值
 /// （codegen 顺序处理，后置值生效）。返回是否发生了合并（用于 warning）。
 pub fn normalize_contracts(stmts: &mut Vec<Stmt>) -> bool {
-    // 收集所有 contract 块的子声明
+    // 收集所有 contract 块的子声明（保留原行号，预算错误能精确定位）
     let mut merged: Vec<Stmt> = Vec::new();
     for s in stmts.iter() {
         if let StmtKind::Contract(body) = &s.kind {
@@ -218,6 +298,21 @@ pub fn normalize_contracts(stmts: &mut Vec<Stmt>) -> bool {
     // 移除 contract 节点（已消费）
     stmts.retain(|s| !matches!(s.kind, StmtKind::Contract(_)));
     true
+}
+
+/// 方言清单——给 capabilities() 暴露，AI 写之前就知道两种模式的规则。
+pub fn dialect_capabilities() -> Value {
+    json!({
+        "default": "compatible",
+        "syntax": "顶层写 'dialect agx-native' 或 'dialect compatible'（无冒号）",
+        "modes": {
+            "compatible": "默认：GDScript 语法基底，scene 裸赋值 + contract 块都可用，core 默认层",
+            "agx-native": "纯 AGX：强制 contract 块（scene 裸赋值 → E_DIALECT），默认 extended 层，scene JSON 记录 dialect",
+        },
+        "native_forbidden_in_scene": NATIVE_FORBIDDEN_IN_SCENE,
+        "why": "GDScript 兼容层变可选：AGX 自有语法成为主体，但保留兼容模式让旧游戏零回归",
+        "rule": "方言只切换契约写法和能力层默认值；安全底线两种模式相同，均无破坏动词",
+    })
 }
 
 /// 能力层清单——给 capabilities() 暴露，AI 写之前就知道哪些要声明。
