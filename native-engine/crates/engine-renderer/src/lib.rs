@@ -902,6 +902,10 @@ struct HudRes {
 }
 
 pub struct Renderer {
+    /// v9.1: Renderer::new 总耗时（ms）。shader 创建散布在 2000 行函数体各处，
+    /// 强行按代码段拆分会撒谎——这里只记真实可测的构造总耗时。
+    /// 更细的分段（adapter / device / renderer / 首帧）由调用方测，见 startup_profile.rs。
+    creation_ms: f64,
     hud: Option<HudRes>,
     hud_format: wgpu::TextureFormat,
     device: wgpu::Device,
@@ -1093,6 +1097,7 @@ fn halton(index: u32, base: u32) -> f32 {
 impl Renderer {
     pub async fn new(device: wgpu::Device, queue: wgpu::Queue, scene: Scene, width: u32, height: u32,
                      final_format: wgpu::TextureFormat, caps: &engine_capabilities::GpuCapabilities) -> Self {
+        let startup_t0 = std::time::Instant::now();  // v9.1: 构造总耗时起点
         let hdr_format = wgpu::TextureFormat::Rgba16Float;
         let ldr_format = final_format;
         let taa_enabled = scene.taa_enabled; // 离屏=Rgba8Unorm, 窗口=surface 实际格式
@@ -3101,7 +3106,9 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&hzb_full_view) },
             ],
         });
+        let creation_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
         let mut r = Self {
+            creation_ms,
             hud: None,
             hud_format: final_format,
             device, queue, scene, camera,
@@ -4342,6 +4349,10 @@ impl Renderer {
         if let Some(p) = &self.profiler { p.report(&self.device); }
     }
 
+    /// v9.1: 渲染器构造耗时（ms）。启动预算的硬数据来源，
+    /// 调用方配合 adapter/device/首帧打点可拼出完整启动画像。
+    pub fn creation_ms(&self) -> f64 { self.creation_ms }
+
     /// 为链式 pass 运行时创建 bind group：source 是当前有效上游，其余固定资源取 self/targets。
     /// 这是 UE RDG "pass 声明输入 + 依赖重连" 的缩小版——不再预创建 N 个 source 变体。
     /// second 参数：TAA 时是 history view，SSGI composite 时是降噪间接光 view（互斥复用）
@@ -4699,6 +4710,7 @@ mod tests {
                 cloud_cover: 0.35, cloud_speed: 0.4, star_intensity: 1.0, turbidity: 1.0,
             },
             particles: vec![], particle_intensity: 1.0,
+            hud: vec![],  // P1b Scene.hud 字段补齐（历史测试构造漏更新）
             pass_order: vec![],
             motion_blur_enabled: false, motion_blur_intensity: 0.55,
             motion_blur_samples: 12, motion_blur_dt: 1.0 / 24.0,

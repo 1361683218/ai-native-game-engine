@@ -35,16 +35,32 @@
 PICO-8 卡带 32KB 玩法完整；PlayCanvas 同场景首帧 0.3s vs Unity WebGL 12.9s。
 **结论：启动慢不是引擎必然，是"把创作期能力装进玩家端"的结果。**
 
-### 启动（桌面 native，目标）
+### 启动（桌面 native）—— 实测已达标
 
-| 阶段 | 预算 | 手段 |
+**v9.1 实测修正**：下面表格上半部是调研阶段的推测预算；下半部是 2026-12-04
+用 `tools/startup_probe.py` 在本机（macOS / Metal）实测的**玩家路径**数据。
+关键结论：**调研里"shader 编译占冷启动 85%"在本引擎不成立**——全部 16 个
+shader + pipeline 构造只要 **14ms 量级**，远低于 80ms 预算。因此 P0a 原计划
+的"shader 预编译 + pipeline cache"没有收益，已撤销。
+
+特别说明两个坑：
+1. wgpu 30 的 `PipelineCache` **只支持 Vulkan 后端**，打包目标是 macOS(Metal)，
+   接了是拿不到收益的假优化。
+2. 离屏 `render_to_png` 会跑 TAA/自动曝光 **1~32 帧累积**，测出来的"首帧"
+   其实是出片耗时（实测 296ms），与玩家启动无关。测量必须走 `daemon` 到
+   `DAEMON_READY` 为止——`startup_probe.py` 锁死了这条路径。
+
+| 阶段 | 推测预算（调研） | 实测（daemon，5 次 p50/p95） |
 |---|---|---|
-| 二进制 mmap + relocation | 30–80ms | 最小 crate 集、strip |
-| GPU 初始化 + pipeline | 冷 400–800ms / 热 <80ms | shader 构建期预编译 WGSL→SPIR-V、持久化 pipeline cache |
-| 资源解码 | 100–300ms | KTX2/Basis GPU 直读、首场景资源 <8MB |
-| 脚本/场景装载 | 20–60ms | scene JSON → 紧凑 IR，mmap 零拷贝 |
+| GPU adapter | — | 7.7 / 7.9ms |
+| device 创建 | — | 2.7 / 3.6ms |
+| Renderer 构造（全部 shader + pipeline） | 冷 400–800 / 热 <80ms | **14.3 / 14.7ms** |
+| 到可操作（DAEMON_READY） | 热 ≤300ms | **24.6 / 25.6ms** |
+| 二进制 mmap + 资源解码 | 30–80 / 100–300ms | 未单独测（native 静态资源，无解码阶段） |
 
-**对外承诺目标：热启动 ≤ 300ms（含首帧），冷启动 ≤ 1.2s**（参照 Godot 1.85s / PlayCanvas 0.3s）。
+**验收**：`python3 tools/startup_probe.py --runs 5` → renderer p95 < 80ms、
+ready p95 < 300ms 双 PASS（实际 14.7 / 25.6ms）。`tests/test_startup_probe.py`
+4 条单测锁死解析/预算/测量路径。继续优化启动已无收益，应转向首帧渲染和稳态帧时。
 
 **runtime 最小 crate 集**：`engine-agx` / `engine-scene` / `engine-renderer` /
 `engine-geometry` / `engine-audio` / `engine-hud` / `engine-input` / `engine-window`。
@@ -116,7 +132,7 @@ PICO-8 卡带 32KB 玩法完整；PlayCanvas 同场景首帧 0.3s vs Unity WebGL
 
 | 阶段 | 做什么 | 验收 |
 |---|---|---|
-| P0a | pipeline cache + shader 预编译 | 冷启动 ≤1.2s / 热 ≤300ms 实测 |
+| P0a | ~~pipeline cache + shader 预编译~~ → 启动可观测性 | 已完成：实测 renderer 14.7ms / ready 25.6ms 双达标；原优化因 Metal 后端无收益而撤销 |
 | P0b | 胶囊格式 + CAS 哈希 + 血缘 DAG | 篡改一字节拒收；同基因跨游戏同哈希 |
 | P1 | 瘦 runtime crate 集 + 能力协商 | binary ≤20MB，无 egui 符号 |
 | P2 | 稳态准入（资源斜率采样） | 百万帧斜率≈0；泄漏游戏拒载 |

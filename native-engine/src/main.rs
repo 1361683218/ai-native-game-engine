@@ -55,6 +55,9 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
     let (backend, warn) = engine_rhi::Backend::from_env();
     if let Some(w) = warn { eprintln!("RHI_WARN:{}", w); }
     println!("RHI_BACKEND_JSON:{{\"requested\":\"{}\",\"shaders\":[\"wgsl\",\"spirv\",\"msl\",\"dxil\"]}}", backend.as_str());
+    // v9.1 启动分段计时：验证"热启动 ≤300ms / 冷 ≤1.2s"的硬数据来源。
+    // 只在 AGX_STARTUP_PROFILE 设置时输出，默认零开销（Instant::now 仅 4 次）。
+    let startup_t0 = std::time::Instant::now();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: backend.wgpu_backends(),
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -68,6 +71,7 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
         })
         .await
         .expect("找不到 GPU adapter");
+    let adapter_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
     // 平台能力探测 → 决定 features / 档位 / 特性开关
     let caps = native_engine::capabilities::GpuCapabilities::detect(&adapter);
     println!("GPU_CAPS_JSON:{}", caps.to_json());
@@ -104,6 +108,7 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
         })
         .await
         .expect("创建 device 失败");
+    let device_ms = startup_t0.elapsed().as_secs_f64() * 1000.0 - adapter_ms;
     // 离屏渲染分辨率：默认 1280×720；环境变量 AGX_WIDTH/AGX_HEIGHT 可覆盖（真 4K 出片）。
     // 上限用 adapter 的 max_texture_dimension_2d 裁剪，避免超硬件限制崩 device。
     let width: u32 = std::env::var("AGX_WIDTH").ok().and_then(|s| s.parse().ok())
@@ -112,7 +117,14 @@ async fn offscreen(output_path: &str, scene_path: &str, time: f32,
         .unwrap_or(DEFAULT_HEIGHT).min(caps.max_texture_dimension);
     println!("RENDER_SIZE_JSON:{{\"width\":{},\"height\":{}}}", width, height);
     let mut renderer = Renderer::new(device, queue, scene, width, height, wgpu::TextureFormat::Rgba8Unorm, &caps).await;
+    let render_ready_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
     renderer.render_to_png(output_path, time).await;
+    let total_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
+    if std::env::var_os("AGX_STARTUP_PROFILE").is_some() {
+        let r = (render_ready_ms - (adapter_ms + device_ms)).max(0.0);
+        println!("STARTUP_PROFILE_JSON:{{\"adapter_ms\":{:.2},\"device_ms\":{:.2},\"renderer_ms\":{:.2},\"renderer_self_ms\":{:.2},\"first_frame_ms\":{:.2},\"total_ms\":{:.2},\"warm\":false}}",
+                 adapter_ms, device_ms, r, renderer.creation_ms(), total_ms - render_ready_ms, total_ms);
+    }
     renderer.report_gpu_stats();
 }
 
@@ -126,11 +138,13 @@ async fn daemon(scene_path: &str, out_dir: &str) {
     let mut rt = Runtime::new(json.clone());
     let scene = Scene::from_value(&json).unwrap_or_else(|e| panic!("解析场景失败: {}", e));
 
+    let startup_t0 = std::time::Instant::now();  // v9.1: daemon 启动分段计时
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false,
     }).await.expect("找不到 GPU adapter");
+    let adapter_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
     let caps = native_engine::capabilities::GpuCapabilities::detect(&adapter);
     let features = if std::env::var_os("AGX_PROFILE").is_none() && caps.supports_timestamp {
         caps.device_features()
@@ -139,10 +153,17 @@ async fn daemon(scene_path: &str, out_dir: &str) {
         required_features: features, required_limits: wgpu::Limits::default(),
         ..Default::default()
     }).await.expect("创建 device 失败");
+    let device_ms = startup_t0.elapsed().as_secs_f64() * 1000.0 - adapter_ms;
     // 游戏预览可用 AGX_WIDTH/HEIGHT 降分辨率提速（PNG 编码是瓶颈）
     let w: u32 = std::env::var("AGX_WIDTH").ok().and_then(|s| s.parse().ok()).unwrap_or(1280);
     let h: u32 = std::env::var("AGX_HEIGHT").ok().and_then(|s| s.parse().ok()).unwrap_or(720);
     let mut renderer = Renderer::new(device, queue, scene, w, h, wgpu::TextureFormat::Rgba8Unorm, &caps).await;
+    let ready_ms = startup_t0.elapsed().as_secs_f64() * 1000.0;
+    if std::env::var_os("AGX_STARTUP_PROFILE").is_some() {
+        let r = ready_ms - adapter_ms - device_ms;
+        println!("DAEMON_STARTUP_JSON:{{\"adapter_ms\":{:.2},\"device_ms\":{:.2},\"renderer_ms\":{:.2},\"renderer_self_ms\":{:.2},\"ready_ms\":{:.2}}}",
+                 adapter_ms, device_ms, r, renderer.creation_ms(), ready_ms);
+    }
     let _ = std::fs::create_dir_all(out_dir);
 
     println!("DAEMON_READY:{{\"frames\":0}}");
