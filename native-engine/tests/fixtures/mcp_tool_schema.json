@@ -98,6 +98,35 @@
       "changed"
     ]
   },
+  "capsule_seal": {
+    "params": [
+      "frames",
+      "genes",
+      "name",
+      "visibility"
+    ],
+    "required": [
+      "genes",
+      "name"
+    ]
+  },
+  "capsule_verify": {
+    "params": [
+      "check_capabilities",
+      "path"
+    ],
+    "required": [
+      "path"
+    ]
+  },
+  "capsule_affected": {
+    "params": [
+      "gene_hash"
+    ],
+    "required": [
+      "gene_hash"
+    ]
+  },
   "gene_compose": {
     "params": [
       "frames",

@@ -116,7 +116,7 @@ TOOL_GROUPS = {
                  "sky_presets", "fog_presets", "particle_presets", "field_info"],
     "ai_fitness": ["playability_check", "learning_curve", "long_run_check", "adversarial_check",
                    "contract_checklist", "evolution_archive"],
-    "genes": ["gene_list", "gene_publish", "gene_compose"],
+    "genes": ["gene_list", "gene_publish", "gene_compose", "capsule_seal", "capsule_verify", "capsule_affected"],
     "audio": ["audio_library", "audio_mix", "audio_status"],
     "scene": ["new_scene", "compose_scene", "load_template", "scene_templates", "patch_scene", "set_entity", "set_scene",
               "add_entity", "add_component", "add_model", "add_light", "remove_entity", "undo"],
@@ -380,6 +380,37 @@ TOOLS = [
                         "description": "改动的文件路径，如 ['tools/gene.py']"},
             "direct_only": {"type": "boolean", "description": "只看直接依赖（等价旧 grep），默认 false 走传递闭包"},
         }, "required": ["changed"]},
+    },
+    {
+        "name": "capsule_seal",
+        "description": ("【P0b 发布】把基因组合封印成游戏胶囊：源码完整 sha256 寻址 + 行为证书 "
+                        "+ 引擎版本锁 + 基因血缘 DAG。封印前引擎体检，不合格拒封。"
+                        "返回 digest（64 位内容地址）、fitness、血缘基因 hash。"
+                        "visibility=private 用于'小巧思不想公开'，血缘仍记作者哈希可分账。"),
+        "parameters": {"type": "object", "properties": {
+            "genes": {"type": "array", "items": {"type": "string"}, "description": "基因 id 列表"},
+            "name": {"type": "string", "description": "胶囊名"},
+            "visibility": {"type": "string", "enum": ["public", "private"], "description": "公开/私密"},
+            "frames": {"type": "integer", "description": "长跑验证帧数，默认 350"},
+        }, "required": ["genes", "name"]},
+    },
+    {
+        "name": "capsule_verify",
+        "description": ("复核胶囊：重算四层哈希，任一字节篡改拒收；可核引擎版本/能力清单。"
+                        "边界：只证明字节未篡改且引擎曾验证该行为，不证明游戏价值或安全。"),
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "胶囊 json 路径"},
+            "check_capabilities": {"type": "boolean", "description": "是否核引擎版本能力（兼容=验证）"},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "capsule_affected",
+        "description": ("血缘反查：某基因 hash 变了，哪些已封印胶囊需要重新体检。"
+                        "借鉴 execution lineage 的 identity-based replay——只重算受影响下游，"
+                        "无关胶囊不动。分账也用它查作者用了哪些基因。"),
+        "parameters": {"type": "object", "properties": {
+            "gene_hash": {"type": "string", "description": "基因的完整 sha256（capsule_seal 返回）"},
+        }, "required": ["gene_hash"]},
     },
     {
         "name": "gene_compose",
@@ -2733,6 +2764,24 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             src = p.read_text(encoding="utf-8") if p.exists() else Path(args["path"]).read_text(encoding="utf-8")
         return _lc(source=src, episodes=int(args.get("episodes", 10)),
                    seed=int(args.get("seed", 42)))
+
+    if name in ("capsule_seal", "capsule_verify", "capsule_affected"):
+        # P0b: 胶囊四层 + 血缘 DAG，和 dev_loop 共用内容寻址思想
+        import capsule as _capsule
+        if name == "capsule_seal":
+            genes = args.get("genes", [])
+            if not genes:
+                return {"ok": False, "error": "genes 不能为空", "next": "gene_list 查看可用基因"}
+            return _capsule.seal(genes, name=str(args.get("name", "capsule")),
+                                 visibility=str(args.get("visibility", "public")),
+                                 frames=int(args.get("frames", 350)))
+        if name == "capsule_verify":
+            p = Path(str(args.get("path", "")))
+            if not p.exists():
+                return {"ok": False, "error": f"胶囊不存在: {p}"}
+            return _capsule.verify(_capsule.load(p),
+                                   check_capabilities=bool(args.get("check_capabilities", False)))
+        return _capsule.handle_affected(str(args.get("gene_hash", "")))
 
     if name in ("gene_list", "gene_publish", "gene_compose"):
         from gene import GeneLibrary, compose as _compose
