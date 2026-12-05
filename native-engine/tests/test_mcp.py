@@ -47,7 +47,7 @@ class TestMCPProtocol(unittest.TestCase):
         self.assertEqual(info["name"], "native-game-engine")
         tools = responses[1]["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(tools), 83)  # 75 + capsule*3（P0b）+ player_runtime（P1）+ publish_game（P2）+ workstation（P3）+ community（P4）+ pipeline（P5）
+        self.assertEqual(len(tools), 84)  # 75 + capsule*3（P0b）+ player_runtime（P1）+ publish_game（P2）+ workstation（P3）+ community（P4）+ pipeline（P5）+ longtask（MEA 长任务）
         for expected in ("compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm",
                          "new_scene", "add_entity", "add_model", "add_light", "patch_scene",
                          "undo", "scene_templates", "load_template", "fog_presets", "apply_fog_preset",
