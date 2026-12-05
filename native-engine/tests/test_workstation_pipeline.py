@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""P5 工位流水线单测：真血缘绑定、断点续跑、整链复核、内容寻址。"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import capsule as C  # noqa: E402
+import mcp_server as M  # noqa: E402
+import pipeline as P  # noqa: E402
+
+
+class TestPipeline(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_run_dir = P.RUN_DIR
+        P.RUN_DIR = Path(self._tmp.name)
+
+    def tearDown(self):
+        P.RUN_DIR = self._orig_run_dir
+        self._tmp.cleanup()
+
+    def _run_id(self, goal="做一个收集游戏"):
+        r = P.start(goal)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["state"], "requirement")
+        return r["run_id"]
+
+    def _pass_requirement(self, rid, goal="x"):
+        return P.advance(rid, {"goal": goal, "success_criteria": ["能玩", "能计分"]})
+
+    def _pass_creation(self, rid, spec_digest, src='scene "d":\n    quality draft'):
+        return P.advance(rid, {"source": src, "name": "d", "spec_digest": spec_digest})
+
+    def _pass_validation(self, rid, src):
+        return P.advance(rid, {"verified": True, "fitness": 75.0,
+                               "source_sha12": C.sha256_text(src)[:12]})
+
+    def _pass_publishing(self, rid):
+        return P.advance(rid, {"schema": "agx-publish/1", "digest": "a" * 64,
+                               "capsule_digest": "b" * 64, "visibility": "public",
+                               "language": {"dialect": "compatible", "capability_tier": "core"}})
+
+    def test_full_chain_and_verify(self):
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        self.assertTrue(r1["ok"], r1)
+        r2 = self._pass_creation(rid, r1["certificate"]["certificate_digest"])
+        self.assertTrue(r2["ok"], r2)
+        src = 'scene "d":\n    quality draft'
+        r3 = self._pass_validation(rid, src)
+        self.assertTrue(r3["ok"], r3)
+        r4 = self._pass_publishing(rid)
+        self.assertTrue(r4["ok"], r4)
+        self.assertTrue(r4["done"])
+        v = P.verify(rid)
+        self.assertTrue(v["ok"], v)
+        self.assertTrue(v["verified"])
+        self.assertEqual(v["checked"], 4)
+
+    def test_fake_spec_digest_rejected(self):
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        self.assertTrue(r1["ok"])
+        fake = self._pass_creation(rid, "0" * 64)
+        self.assertFalse(fake["ok"], "格式对但内容假的 spec_digest 必须拒收")
+        self.assertTrue(any("spec_digest 未指向" in e for e in fake["errors"]), fake["errors"])
+        self.assertEqual(P.status(rid)["passed"], ["requirement"], "失败不污染已通过工位")
+
+    def test_fake_source_sha12_rejected(self):
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        src = 'scene "d":\n    quality draft'
+        r2 = self._pass_creation(rid, r1["certificate"]["certificate_digest"], src)
+        self.assertTrue(r2["ok"])
+        fake = P.advance(rid, {"verified": True, "fitness": 75.0, "source_sha12": "1" * 12})
+        self.assertFalse(fake["ok"])
+        self.assertTrue(any("source_sha12 未指向" in e for e in fake["errors"]), fake["errors"])
+
+    def test_resume_from_breakpoint(self):
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        bad = self._pass_creation(rid, "0" * 64)
+        self.assertFalse(bad["ok"])
+        self.assertTrue(bad["resumable"])
+        again = P.start("做一个收集游戏")
+        self.assertEqual(again["run_id"], rid, "同 goal 重开幂等，回到断点")
+        self.assertEqual(P.status(rid)["passed"], ["requirement"])
+        good = self._pass_creation(rid, r1["certificate"]["certificate_digest"])
+        self.assertTrue(good["ok"], good)
+        self.assertEqual(P.status(rid)["state"], "validation")
+
+    def test_verify_detects_tampered_certificate(self):
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        self.assertTrue(r1["ok"])
+        run = P._load(rid)
+        run["history"][0]["certificate"]["success_criteria"] = ["被改了"]
+        (P.RUN_DIR / f"{rid}.json").write_text(
+            json.dumps(run, ensure_ascii=False), encoding="utf-8")
+        v = P.verify(rid)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("证书内容被改" in e for e in v["errors"]), v["errors"])
+
+    def test_run_id_content_addressed_and_idempotent(self):
+        rid1 = self._run_id("同一个目标")
+        rid2 = self._run_id("同一个目标")
+        self.assertEqual(rid1, rid2)
+        self.assertNotEqual(rid1, self._run_id("另一个目标"))
+        self.assertEqual(len(rid1), 12)
+
+    def test_publishing_rejects_without_behavior(self):
+        rid = self._run_id()
+        # 构造一个直接到 publishing 的 run（跳过中间工位）
+        run = P._load(rid)
+        run["state"] = "publishing"
+        (P.RUN_DIR / f"{rid}.json").write_text(
+            json.dumps(run, ensure_ascii=False), encoding="utf-8")
+        r = self._pass_publishing(rid)
+        self.assertFalse(r["ok"])
+        self.assertTrue(any("行为证书" in e for e in r["errors"]), r["errors"])
+
+    def test_mcp_dispatch(self):
+        r = M.handle_tool("pipeline", {"action": "start", "goal": "MCP 流水线"})
+        self.assertTrue(r["ok"], r)
+        rid = r["run_id"]
+        s = M.handle_tool("pipeline", {"action": "status", "run": rid})
+        self.assertTrue(s["ok"], s)
+        self.assertEqual(s["state"], "requirement")
+        v = M.handle_tool("pipeline", {"action": "verify", "run": rid})
+        self.assertTrue(v["ok"], v)
+
+
+if __name__ == "__main__":
+    unittest.main()

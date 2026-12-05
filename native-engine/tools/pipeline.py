@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""P5 工位流水线编排器：把 P3 的无状态单步状态机变成可断点续跑的整链执行。
+
+P3 workstation.py 只做无状态格式校验：每一步靠调用方自己传 state 和证书，
+且 spec_digest / source_sha12 只验"位数对不对"，不验是否真指向上游证书——
+伪造一个 64 位假 digest 就能过。本模块补两件事：
+
+1. 持久化执行上下文：run 落盘 workflow/<run_id>.json，记住跑到哪、每步证书。
+2. 真血缘绑定：推进时重算上游证书 digest，对不上直接拒收。
+
+失败只标记当前工位，已通过的证书链不动——同一 run_id 可从断点续跑，不必从头。
+
+用法：
+  python3 tools/pipeline.py start --goal "做一个收集游戏"
+  python3 tools/pipeline.py advance --run <id> --cert @spec.json
+  python3 tools/pipeline.py status --run <id>
+  python3 tools/pipeline.py verify --run <id>
+  from tools.pipeline import start, advance, status, verify
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import capsule as C  # noqa: E402
+import workstation as W  # noqa: E402
+
+SCHEMA = "agx-pipeline/1"
+RUN_DIR = ROOT / "workflow"
+# 工位推进顺序（与 workstation.STATES 一致，这里显式声明便于整链复核）
+ORDER = ["requirement", "creation", "validation", "publishing", "done"]
+
+
+def _run_path(run_id: str) -> Path:
+    return RUN_DIR / f"{run_id}.json"
+
+
+def _load(run_id: str) -> dict[str, Any] | None:
+    p = _run_path(run_id)
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write(run: dict[str, Any]) -> None:
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    run["updated_at"] = int(time.time())
+    _run_path(run["run_id"]).write_text(
+        json.dumps(run, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _err(run_id: str, msg: str, *, next_step: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": False, "run_id": run_id, "error": msg}
+    if next_step:
+        out["next"] = next_step
+    return out
+
+
+# ---------- 血缘绑定：证书里的上游 digest 必须等于已通过证书的真实 digest ----------
+
+def _link_errors(run: dict[str, Any], state: str, cert: dict[str, Any]) -> list[str]:
+    """把"格式对不对"升级成"是不是真指向上游证书"。返回断链错误列表。"""
+    passed: dict[str, dict[str, Any]] = {
+        h["state"]: h["certificate"] for h in run.get("history", [])
+    }
+    errors: list[str] = []
+
+    if state == "creation":
+        want = passed.get("requirement", {}).get("certificate_digest")
+        got = cert.get("spec_digest")
+        if want is None:
+            errors.append("没有已通过的规格证书，spec_digest 无从绑定")
+        elif got != want:
+            errors.append(f"spec_digest 未指向规格证书：{got} != {want}")
+
+    elif state == "validation":
+        src = passed.get("creation", {}).get("source")
+        want = C.sha256_text(src)[:12] if isinstance(src, str) else None
+        got = cert.get("source_sha12")
+        if want is None:
+            errors.append("没有已通过的源码证书，source_sha12 无从绑定")
+        elif got != want:
+            errors.append(f"source_sha12 未指向源码证书：{got} != {want}")
+
+    elif state == "publishing":
+        beh = passed.get("validation")
+        if beh is None:
+            errors.append("没有已通过的行为证书，不能发布")
+        else:
+            if beh.get("verified") is not True:
+                errors.append("上游行为证书 verified 不是 true")
+            lang = cert.get("language")
+            if isinstance(lang, dict):
+                # 发布证书的语言声明必须是对象（方言/能力层），这里只核结构；
+                # 内容寻址在 capsule.seal 里由 digest 保证，编排层不假装重跑体检。
+                if not lang.get("dialect") or not lang.get("capability_tier"):
+                    errors.append("language 必须带 dialect 与 capability_tier")
+
+    return errors
+
+
+# ---------- 对外动作 ----------
+
+def start(goal: str, *, run_id: str | None = None) -> dict[str, Any]:
+    if not isinstance(goal, str) or not goal.strip():
+        return _err("", "goal 不能为空", next_step="写清目标再开工")
+    goal = goal.strip()
+    rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else C.sha256_text(goal)[:12]
+    existing = _load(rid)
+    if existing is not None:
+        # 幂等：同目标重开返回当前进度，不覆盖已通过证书——断点续跑的入口。
+        return status(rid)
+    run: dict[str, Any] = {
+        "schema": SCHEMA,
+        "run_id": rid,
+        "goal": goal,
+        "state": W.START_STATE,
+        "history": [],
+        "failures": [],
+    }
+    _write(run)
+    view = W.tools_for(run["state"])
+    view["run_id"] = rid
+    view["resumed"] = False
+    view["next"] = f"产出规格证书后 pipeline(action='advance', run='{rid}', certificate=...)"
+    return view
+
+
+def advance(run_id: str, certificate: Any) -> dict[str, Any]:
+    run = _load(run_id)
+    if run is None:
+        return _err(run_id, "run 不存在", next_step="先 pipeline(action='start', goal=...)")
+
+    state = run.get("state")
+    if state not in W.STATES:
+        return _err(run_id, f"run 状态异常: {state}", next_step="pipeline(action='verify') 查整链")
+
+    # 格式校验复用 P3，语义不改；这里再叠真血缘绑定。
+    normalized, errors = W.validate_certificate(state, certificate)
+    if errors:
+        return _record_failure(run, state, errors)
+    assert normalized is not None
+    link = _link_errors(run, state, normalized)
+    if link:
+        return _record_failure(run, state, link)
+
+    # 通过：追加证书（内容寻址），推进工位。已通过的 history 不动——失败隔离。
+    run.setdefault("history", []).append({
+        "state": state,
+        "certificate": normalized,
+        "certificate_digest": normalized["certificate_digest"],
+    })
+    next_state = W.STATES[state]["next"]
+    run["state"] = next_state or "done"
+    # 清掉该工位的旧失败记录（重跑通过）——保留其它工位失败史供审计。
+    run["failures"] = [f for f in run.get("failures", []) if f.get("state") != state]
+    _write(run)
+
+    view = W.tools_for(run["state"]) if run["state"] in W.STATES else {
+        "ok": True, "state": "done", "tools": [], "done": True,
+        "instruction": "工位链完成，可 verify 整链复核"}
+    view["ok"] = True
+    view["run_id"] = run_id
+    view["from"] = state
+    view["certificate"] = normalized
+    view["progress"] = f"{len(run['history'])}/{len(ORDER) - 1} 工位已通过"
+    if run["state"] == "done":
+        view["done"] = True
+        view["next"] = f"pipeline(action='verify', run='{run_id}') 复核整链"
+    else:
+        view["next"] = f"在 {run['state']} 工位产出 {W.STATES[run['state']]['certificate']}"
+    return view
+
+
+def _record_failure(run: dict[str, Any], state: str, errors: list[str]) -> dict[str, Any]:
+    """失败只标记当前工位，不回滚已通过证书——同 run_id 可重试该工位。"""
+    run.setdefault("failures", []).append({
+        "state": state, "errors": errors, "at": int(time.time())})
+    _write(run)
+    return {
+        "ok": False,
+        "run_id": run["run_id"],
+        "state": state,
+        "errors": errors,
+        "resumable": True,
+        "next": f"修正后重跑当前工位：pipeline(action='advance', run='{run['run_id']}', certificate=...)",
+    }
+
+
+def status(run_id: str) -> dict[str, Any]:
+    run = _load(run_id)
+    if run is None:
+        return _err(run_id, "run 不存在", next_step="先 pipeline(action='start', goal=...)")
+    state = run.get("state")
+    view = W.tools_for(state) if state in W.STATES else {
+        "ok": True, "state": "done", "tools": [], "done": True,
+        "instruction": "工位链完成，可 verify 整链复核"}
+    view.update({
+        "run_id": run_id,
+        "goal": run.get("goal"),
+        "progress": f"{len(run.get('history', []))}/{len(ORDER) - 1} 工位已通过",
+        "passed": [h["state"] for h in run.get("history", [])],
+        "last_failure": (run.get("failures") or [None])[-1],
+    })
+    return view
+
+
+def verify(run_id: str) -> dict[str, Any]:
+    """整链复核：工位顺序 + 每张证书 digest 重算 + 上下游血缘绑定。
+
+    不重跑体检、不证明证书声称的事实——和 P4 目录一样，边界诚实写清。
+    """
+    run = _load(run_id)
+    if run is None:
+        return _err(run_id, "run 不存在", next_step="先 pipeline(action='start', goal=...)")
+
+    errors: list[str] = []
+    history = run.get("history", [])
+    # 1) 工位顺序连续、无跳工位、无重复
+    states = [h.get("state") for h in history]
+    expect = ORDER[:len(states)]
+    if states != expect:
+        errors.append(f"工位顺序断裂/跳工位：实际 {states}，应为 {expect}")
+    # 2) 每张证书 digest 重算（改字段就改 digest）
+    for h in history:
+        cert = h.get("certificate")
+        if not isinstance(cert, dict):
+            errors.append(f"{h.get('state')} 证书不是对象")
+            continue
+        core = {k: v for k, v in cert.items()
+                if k not in ("certificate_digest", "certificate_kind")}
+        if C.sha256_obj(core) != h.get("certificate_digest"):
+            errors.append(f"{h.get('state')} 证书内容被改（digest 重算不符）")
+    # 3) 逐工位血缘绑定（用已通过证书重算，不信任证书里的声明）
+    for state in states:
+        if state in ("requirement", "done"):
+            continue
+        cert = next(h["certificate"] for h in history if h["state"] == state)
+        link = _link_errors({"history": history}, state, cert)
+        errors.extend(link)
+
+    done = not errors and run.get("state") == "done"
+    return {
+        "ok": not errors,
+        "run_id": run_id,
+        "goal": run.get("goal"),
+        "verified": done,
+        "checked": len(history),
+        "errors": errors,
+        "boundary": "复核只校验证书链顺序/digest/血缘绑定，不重跑体检、不证明游戏好玩或安全",
+    }
+
+
+def _cli() -> None:
+    ap = argparse.ArgumentParser(description="P5 工位流水线编排器：整链执行 + 断点续跑")
+    ap.add_argument("action", choices=["start", "advance", "status", "verify"])
+    ap.add_argument("--goal", help="start 用：目标描述")
+    ap.add_argument("--run", help="run_id（start 可省略，按 goal 内容哈希生成）")
+    ap.add_argument("--cert", help="advance 用：证书 JSON 字符串或 @文件路径")
+    args = ap.parse_args()
+
+    if args.action == "start":
+        r = start(args.goal or "")
+    elif args.action == "status":
+        r = status(args.run or "")
+    elif args.action == "verify":
+        r = verify(args.run or "")
+    else:
+        cert_text = args.cert or ""
+        if cert_text.startswith("@"):
+            cert_text = Path(cert_text[1:]).read_text(encoding="utf-8")
+        try:
+            cert = json.loads(cert_text) if cert_text else None
+        except ValueError as e:
+            r = _err(args.run or "", f"证书不是合法 JSON: {e}")
+        else:
+            r = advance(args.run or "", cert)
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    _cli()

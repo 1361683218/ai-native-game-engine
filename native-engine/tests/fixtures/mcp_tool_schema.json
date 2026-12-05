@@ -167,6 +167,17 @@
       "action"
     ]
   },
+  "pipeline": {
+    "params": [
+      "action",
+      "certificate",
+      "goal",
+      "run"
+    ],
+    "required": [
+      "action"
+    ]
+  },
   "community": {
     "params": [
       "action",

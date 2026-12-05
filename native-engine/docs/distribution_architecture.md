@@ -132,6 +132,36 @@ python3 tools/community.py resolve --key demo_capsule
 python3 tools/community.py export
 ```
 
+### P5 落地：工位流水线编排器（v10.11）
+
+`tools/pipeline.py` / MCP `pipeline` 把 P3 的无状态单步机升级为**可断点续跑的整链执行**：
+
+```
+start(goal) → run 落盘（记住进度）→ advance 逐工位交证书 → status 查断点 → verify 整链复核
+```
+
+P3 留下两个真实缺口，P5 补上：
+
+- **无状态 → 有状态**：P3 的 `advance` 靠调用方自己传 `state`，AI 得记住跑到哪，
+  失败就得从头。P5 把执行上下文落盘 `workflow/<run_id>.json`（run_id = goal 内容哈希前 12 位），
+  同 goal 重开幂等回到断点；失败只标记当前工位、已通过证书链不动，可从断点重跑该工位。
+- **格式校验 → 真血缘绑定**：P3 只验 `spec_digest` 是 64 位、`source_sha12` 是 12 位——
+  伪造一个位数对的假 digest 就能过。P5 推进时**重算上游证书的真实 digest**：
+  `spec_digest` 必须等于已通过的规格证书 `certificate_digest`，
+  `source_sha12` 必须等于源码证书里 `source` 的真实短哈希，对不上直接拒收。
+- **整链复核 `verify`**：查工位顺序无跳步、每张证书 digest 重算（改字段就改 digest）、
+  逐工位上下游血缘绑定。边界诚实写清：**只校验证书链结构，不重跑体检、不证明好玩或安全**。
+
+```bash
+python3 tools/pipeline.py start --goal "做一个收集游戏"
+python3 tools/pipeline.py advance --run <id> --cert @spec.json
+python3 tools/pipeline.py status --run <id>
+python3 tools/pipeline.py verify --run <id>
+```
+
+`workflow/` 是运行时产物（run 状态），已加入 .gitignore，不提交。
+MCP `workstation` 与 `pipeline` 同属 `workflow` 工具组：前者做无状态单步教学，后者做有状态整链编排。
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
@@ -191,6 +221,7 @@ python3 tools/community.py export
 | **P2** | 发布工位：从基因组合一键封印胶囊 + 公开/私密开关（已实现） | gene_compose + capsule.seal + player-runtime |
 | **P3** | 工位状态机 + 按状态注入工具集（已实现） | TOOL_GROUPS + 证书链 |
 | **P4** | 社区分发（正式版前仍是本地 git + 文件系统，已实现） | 公共基因库 genes/ + 胶囊索引 |
+| **P5** | 工位流水线编排：有状态断点续跑 + 真血缘绑定 + 整链复核（已实现） | workstation.py 证书链 + capsule.sha256 |
 
 ## 七、明确不做
 

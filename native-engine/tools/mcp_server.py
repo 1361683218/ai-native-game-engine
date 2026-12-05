@@ -111,7 +111,7 @@ WORKFLOW = [
 TOOL_GROUPS = {
     "quickstart": ["workstation", "search", "compile_scene", "produce", "list_capabilities", "engine_health", "reflect", "impact_query"],
     "guide": ["guide_start", "guide_answer"],
-    "workflow": ["workstation"],
+    "workflow": ["workstation", "pipeline"],
     "agen": ["save_agix", "load_agix", "list_agix", "validate_agix", "compile_scene"],
     "agx": ["compile_agx", "load_agx", "validate_agx", "run_agx_scripts", "agx_capabilities", "run_agx_vm"],
     "discover": ["search", "composer_presets", "list_capabilities", "gpu_capabilities", "scene_templates", "camera_path_presets",
@@ -457,6 +457,21 @@ TOOLS = [
             "goal": {"type": "string", "description": "start 用：目标描述"},
             "state": {"type": "string", "description": "tools/advance 用：requirement/creation/validation/publishing/done"},
             "certificate": {"type": "object", "description": "advance 用：上一工位输出的证书 JSON"},
+        }, "required": ["action"]},
+    },
+    {
+        "name": "pipeline",
+        "description": ("【P5 工位流水线】把 P3 的无状态单步机变成可断点续跑的整链执行。"
+                        "start 建 run（落盘记住进度），advance 交证书推进（真血缘绑定：spec_digest/"
+                        "source_sha12 必须与上游证书真实 digest 相符，伪造即拒），status 查断点，"
+                        "verify 整链复核（顺序/证书 digest/上下游血缘）。失败只标记当前工位，"
+                        "已通过证书不动，同 run_id 可从断点重跑，不必从头。"),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["start", "advance", "status", "verify"],
+                       "description": "start=建 run；advance=交证书推进；status=查断点；verify=整链复核"},
+            "goal": {"type": "string", "description": "start 用：目标描述"},
+            "run": {"type": "string", "description": "run_id；start 可省略（按 goal 内容哈希生成）"},
+            "certificate": {"type": "object", "description": "advance 用：当前工位证书 JSON"},
         }, "required": ["action"]},
     },
     {
@@ -2868,6 +2883,20 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return _workstation.advance(str(args.get("state", "requirement")),
                                         args.get("certificate"))
         return {"ok": False, "error": "action 只能是 start / tools / advance"}
+
+    if name == "pipeline":
+        # P5 工位流水线：有状态整链执行 + 真血缘绑定 + 断点续跑。
+        import pipeline as _pipeline
+        action = str(args.get("action", ""))
+        if action == "start":
+            return _pipeline.start(str(args.get("goal", "")), run_id=args.get("run"))
+        if action == "advance":
+            return _pipeline.advance(str(args.get("run", "")), args.get("certificate"))
+        if action == "status":
+            return _pipeline.status(str(args.get("run", "")))
+        if action == "verify":
+            return _pipeline.verify(str(args.get("run", "")))
+        return {"ok": False, "error": "action 只能是 start / advance / status / verify"}
 
     if name == "publish_game":
         # P2 发布工位：创作峰到游玩峰的唯一交接入口。
