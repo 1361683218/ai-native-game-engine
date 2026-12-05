@@ -1494,6 +1494,49 @@ func _update(dt):
     }
 
     #[test]
+    fn array_bool_index_rejected_consistently() {
+        // 读写下标语义统一：旧代码 a[flag]=9 能把 bool 当 1/0 写进去，
+        // 但 a[flag] 读不出来——同样的下标写进去读不出，静默行为分裂。
+        // 现在两条路径都拒绝，且错误明确"数组下标必须是数字"。
+        let bad = [
+            ("字面量写", "var a = [1,2,3]\n    a[true] = 9"),
+            ("变量写", "var a = [1,2,3]\n    var flag = true\n    a[flag] = 9"),
+            ("字面量读", "var a = [1,2,3]\n    var x = a[true]"),
+            ("变量读", "var a = [1,2,3]\n    var flag = true\n    var x = a[flag]"),
+            ("字符串写", "var a = [1,2,3]\n    a[\"x\"] = 9"),
+        ];
+        for (name, body) in bad {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = vm::run_frames(&src, 1, 0.1).unwrap_err();
+            assert!(r.msg.contains("数组下标必须是数字"),
+                    "{} 应明确拒绝 bool/字符串下标: {}", name, r.msg);
+            assert!(r.line > 0, "{} 要带行号", name);
+        }
+
+        // 合法下标不受影响：数字、数字变量、算术、字典字符串 key
+        let src = r#"
+scene "d":
+    quality draft
+func _update(dt):
+    var a = [1, 2, 3]
+    a[1] = 9
+    var i = 2
+    a[i] = 7
+    a[i + 0] = 8
+    var d = {"k": 1}
+    d["k"] = 5
+    persist r1 = a[1]
+    persist r2 = a[2]
+    persist r3 = d["k"]
+"#;
+        let r = vm::run_frames(src, 1, 0.1).unwrap();
+        let vars = &r["trace"][0]["vars"];
+        assert_eq!(vars["r1"], 9.0, "数字下标写: {}", vars);
+        assert_eq!(vars["r2"], 8.0, "变量/算术下标写: {}", vars);
+        assert_eq!(vars["r3"], 5.0, "字典 key 写: {}", vars);
+    }
+
+    #[test]
     fn v04_stream_ledger_budget_and_trace() {
         // 虚拟流送账本：预算上限、拒绝计数、逐帧 trace 快照——评分器全靠这些断言
         let src = r#"

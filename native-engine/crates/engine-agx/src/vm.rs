@@ -882,11 +882,13 @@ impl Runtime {
             if let Some(container) = self.vars.get_mut(&base) {
                 match container {
                     Value::Array(arr) => {
+                        // 下标只接受数字。旧代码把 bool 当 1/0（a[flag]=9 能写），
+                        // 但读路径 Expr::Index 只认 Number——同样的 a[flag] 写进去读不出，
+                        // 行为分裂。统一收紧：bool 下标明确拒绝，不给静默死代码。
                         let i = match &key {
                             Value::Number(n) => n.as_f64().unwrap_or(0.0) as isize,
-                            Value::Bool(b) => if *b { 1 } else { 0 },
                             _ => return Err(verr(line, "数组下标必须是数字".into(),
-                                "用 arr[i] = v，i 是数字变量".into())),
+                                "用 arr[i] = v，i 是数字变量；bool 不能当下标".into())),
                         };
                         if i < 0 || i as usize >= arr.len() {
                             return Err(verr(line, format!("数组下标越界: {}", i),
@@ -1015,6 +1017,8 @@ fn eval_index_val(text: &str, vars: &HashMap<String, Value>) -> Option<Value> {
     if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
         return Some(Value::String(text[1..text.len()-1].to_string()));
     }
+    if text == "true" { return Some(json!(true)); }
+    if text == "false" { return Some(json!(false)); }
     if let Ok(n) = text.parse::<f64>() { return Some(json!(n)); }
     if let Some(v) = vars.get(text) { return Some(v.clone()); }
     // 简单二元 + - * /：i+1 / "tile"+str(i)（str 已折叠为字符串）

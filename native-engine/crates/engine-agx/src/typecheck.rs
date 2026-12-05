@@ -201,11 +201,11 @@ fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
                     "用 substr(s, i, n) 或 split 取子串".into(),
                 ));
             }
-            // 数组下标必须是数字（VM 写路径兼容 bool 下标，故 bool 放过不误伤）
-            if ta == Ty::Array && matches!(tb, Ty::Str | Ty::Vector | Ty::Array | Ty::Dict) {
+            // 数组下标只接受数字。bool 旧写法能写不能读（行为分裂），一并收紧。
+            if ta == Ty::Array && matches!(tb, Ty::Str | Ty::Bool | Ty::Vector | Ty::Array | Ty::Dict) {
                 return Some((
                     "数组下标必须是数字".into(),
-                    "用 arr[i]，i 是整数变量；不要拿字符串/向量当下标".into(),
+                    "用 arr[i]，i 是整数变量；bool/字符串/向量都不能当下标".into(),
                 ));
             }
             check_expr(a, env).or_else(|| check_expr(b, env))
