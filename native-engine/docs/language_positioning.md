@@ -72,4 +72,4 @@
 1. ~~lambda / 一等函数值~~（v10.2 已兑现，v10.4 补完有界递归 + 块体）
 2. ~~解构赋值~~（v10.5 已兑现，降糖路线零侵入）
 3. 更多 extended 能力按需挂入 `EXTENDED_FUNCS` 单一数据源
-4. 胶囊加载时校验 dialect —— 胶囊已记录 capability_tier 血缘，下一步接方言协商
+4. ~~胶囊加载时校验 dialect~~（已兑现：capsule.verify(player=...) 按 supported_dialects/supported_tiers 协商，不兼容拒收）

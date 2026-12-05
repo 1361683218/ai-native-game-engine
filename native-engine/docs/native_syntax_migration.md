@@ -26,7 +26,7 @@
 |---|---|---|
 | ① 契约显性化 | 保证层从隐藏变成显式：效果系统、预算、生命周期、capability_tier 分层 | ✅ 已完成 |
 | ② 契约一等语法 | `contract:` 顶层块，把 budget/tier/effects 从 scene 字符串 hack 升级为原生声明 | 🔧 本次 |
-| ③ 表达式自有 | lambda / 一等函数值 + 高阶函数（本次完成）；解构赋值仍规划 | 🔧 本次 |
+| ③ 表达式自有 | lambda / 一等函数值 + 高阶函数（本次完成）；解构赋值 v10.5 已补完 | ✅ 已完成 |
 | ④ 完整 AGX | `dialect agx-native` 方言，GDScript 兼容层变可选（本次完成） | ✅ 已完成 |
 
 ## 三、第②步设计：contract 块
@@ -139,7 +139,9 @@ AGX 现在是：GDScript 语法作为可选基底之一，保证层（效果/预
 ### 仍规划（不属于迁移四步）
 
 - ~~解构赋值~~ —— v10.5 已补完（第八节）；语句块/递归 lambda 已在 v10.4 补完（第七节）
-- 胶囊加载时校验 dialect（胶囊已记录 capability_tier 血缘，下一步可接 dialect 协商）
+- ~~胶囊加载时校验 dialect~~ —— 已兑现：`capsule.verify(player={...})` 按
+  `supported_dialects` / `supported_tiers` 协商，不兼容拒收（见 `docs/capsule_and_lineage.md`）
+- 当前无明确待办；新能力按需挂入 `EXTENDED_FUNCS` 单一数据源
 
 ### 验证
 

@@ -152,10 +152,17 @@ def gate_render_baseline(baseline_path=None) -> dict:
 
 
 def gate_docs() -> dict:
+    # 两项文档门禁：代码块实编（文档示例不撒谎）+ 路线图债（待办声明跟上实现）。
     rc, out = run([sys.executable, "tools/check_docs.py"])
     m = re.search(r"文档代码块自检: (\d+)/(\d+) 通过", out)
     detail = m.group(0) if m else (out.splitlines()[-1][:120] if out else "无输出")
-    return {"name": "文档代码块门禁", "ok": rc == 0, "detail": detail, "raw": out[-400:]}
+    rc2, out2 = run([sys.executable, "tools/check_roadmap.py"])
+    m2 = re.search(r"路线图债自检: (\d+)/(\d+) 文档无过时声明", out2)
+    detail2 = m2.group(0) if m2 else (out2.splitlines()[-1][:120] if out2 else "无输出")
+    return {"name": "文档门禁（代码块 + 路线图债）",
+            "ok": rc == 0 and rc2 == 0,
+            "detail": f"{detail}；{detail2}",
+            "raw": (out + "\n" + out2)[-500:]}
 
 
 def gate_samples() -> dict:
