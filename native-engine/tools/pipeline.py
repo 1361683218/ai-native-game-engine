@@ -190,18 +190,77 @@ def advance(run_id: str, certificate: Any) -> dict[str, Any]:
     return view
 
 
+def _expected_links(run: dict[str, Any], state: str) -> dict[str, str]:
+    """从已通过的证书算出当前工位应填的上游 digest 真值——AI 直接抄，不用猜。"""
+    passed: dict[str, dict[str, Any]] = {
+        h["state"]: h["certificate"] for h in run.get("history", [])
+    }
+    links: dict[str, str] = {}
+    if state == "creation":
+        want = passed.get("requirement", {}).get("certificate_digest")
+        if want:
+            links["spec_digest"] = want
+    elif state == "validation":
+        src = passed.get("creation", {}).get("source")
+        if isinstance(src, str):
+            links["source_sha12"] = C.sha256_text(src)[:12]
+    return links
+
+
+def _fix_hints(errors: list[str], expected: dict[str, str]) -> list[str]:
+    """把错误翻成可执行动作，不重复原错误文本。"""
+    hints: list[str] = []
+    for e in errors:
+        if "缺必填字段" in e:
+            field = e.split("'")[1] if "'" in e else "该字段"
+            hint = f"补上证书字段 {field}"
+            if field in expected:
+                hint += f"（应为 {expected[field]}，从上游证书算出的真值）"
+            hints.append(hint)
+        elif "未指向" in e:
+            key = e.split()[0]
+            hint = f"把 {key} 改成上游证书真值"
+            if key in expected:
+                hint += f"：{expected[key]}"
+            hints.append(hint)
+        elif "没有已通过" in e or "不能发布" in e:
+            hints.append("先完成上游工位并通过，再重跑本工位")
+        elif "必须是" in e:
+            hints.append(f"修正类型/格式：{e}")
+        else:
+            hints.append(f"按错误修正：{e}")
+    return hints
+
+
 def _record_failure(run: dict[str, Any], state: str, errors: list[str]) -> dict[str, Any]:
-    """失败只标记当前工位，不回滚已通过证书——同 run_id 可重试该工位。"""
+    """失败只标记当前工位，不回滚已通过证书——同 run_id 可重试该工位。
+
+    返回里带诊断：当前工位工具集、证书必填字段、上游 digest 真值、修复动作——
+    AI 拿到失败一跳就能自愈，不必再查 status/tools 猜怎么修。
+    """
     run.setdefault("failures", []).append({
         "state": state, "errors": errors, "at": int(time.time())})
     _write(run)
+
+    info = W.STATES[state]
+    expected = _expected_links(run, state)
+    diagnosis = {
+        "certificate_kind": info["certificate"],
+        "required_fields": list(info["required"]),
+        "tools": list(info["tools"]),
+        "instruction": info["instruction"],
+        "expected_links": expected,   # 上游 digest 真值，直接抄进证书
+        "fix_hints": _fix_hints(errors, expected),
+    }
     return {
         "ok": False,
         "run_id": run["run_id"],
         "state": state,
         "errors": errors,
         "resumable": True,
-        "next": f"修正后重跑当前工位：pipeline(action='advance', run='{run['run_id']}', certificate=...)",
+        "diagnosis": diagnosis,
+        "retry": f"pipeline(action='advance', run='{run['run_id']}', certificate=<按 diagnosis 修正后的证书>)",
+        "next": f"按 diagnosis.fix_hints 修正证书后重跑当前工位；可用工具见 diagnosis.tools",
     }
 
 

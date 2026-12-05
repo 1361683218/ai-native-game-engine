@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import capsule as C  # noqa: E402
 import mcp_server as M  # noqa: E402
 import pipeline as P  # noqa: E402
+import workstation as W  # noqa: E402
 
 
 class TestPipeline(unittest.TestCase):
@@ -123,6 +124,42 @@ class TestPipeline(unittest.TestCase):
         r = self._pass_publishing(rid)
         self.assertFalse(r["ok"])
         self.assertTrue(any("行为证书" in e for e in r["errors"]), r["errors"])
+
+    def test_failure_carries_actionable_diagnosis(self):
+        """失败返回带上游真值/工具集/修复动作，AI 一跳自愈，不必查 status/tools。"""
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        want = r1["certificate"]["certificate_digest"]
+        bad = self._pass_creation(rid, "0" * 64)
+        self.assertFalse(bad["ok"])
+        d = bad["diagnosis"]
+        self.assertEqual(d["certificate_kind"], "source_certificate")
+        self.assertIn("spec_digest", d["required_fields"])
+        self.assertEqual(d["expected_links"]["spec_digest"], want, "给出上游真值")
+        self.assertTrue(any(want in h for h in d["fix_hints"]), "修复提示带真值")
+        self.assertEqual(d["tools"], W.tools_for("creation")["tools"], "工具集真实可用")
+        self.assertIn("pipeline(action='advance'", bad["retry"])
+
+    def test_ai_self_heals_full_chain_from_diagnosis(self):
+        """模拟 AI：故意填错 → 读诊断 → 按真值修正 → 走完全链 → verify 通过。"""
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        spec_digest = r1["certificate"]["certificate_digest"]
+
+        # AI 填错 digest → 失败
+        bad = self._pass_creation(rid, "0" * 64)
+        self.assertFalse(bad["ok"])
+        # AI 只读失败返回（不查 status/tools）就能修正
+        fixed_digest = bad["diagnosis"]["expected_links"]["spec_digest"]
+        self.assertEqual(fixed_digest, spec_digest)
+        r2 = self._pass_creation(rid, fixed_digest)
+        self.assertTrue(r2["ok"], r2)
+        src = 'scene "d":\n    quality draft'
+        r3 = self._pass_validation(rid, src)
+        self.assertTrue(r3["ok"])
+        r4 = self._pass_publishing(rid)
+        self.assertTrue(r4["done"])
+        self.assertTrue(P.verify(rid)["ok"])
 
     def test_done_run_rejects_further_advance(self):
         """已完成的 run 不能再交证书——否则往 done 后追加，破坏整链顺序。"""

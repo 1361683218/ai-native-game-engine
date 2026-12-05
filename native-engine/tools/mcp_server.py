@@ -465,7 +465,8 @@ TOOLS = [
                         "start 建 run（落盘记住进度），advance 交证书推进（真血缘绑定：spec_digest/"
                         "source_sha12 必须与上游证书真实 digest 相符，伪造即拒），status 查断点，"
                         "verify 整链复核（顺序/证书 digest/上下游血缘）。失败只标记当前工位，"
-                        "已通过证书不动，同 run_id 可从断点重跑，不必从头。"),
+                        "已通过证书不动，同 run_id 可从断点重跑，不必从头。失败返回带 diagnosis："
+                        "上游 digest 真值/必填字段/可用工具/修复动作，AI 一跳自愈不必再查。"),
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["start", "advance", "status", "verify"],
                        "description": "start=建 run；advance=交证书推进；status=查断点；verify=整链复核"},

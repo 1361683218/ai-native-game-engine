@@ -173,6 +173,12 @@ python3 tools/pipeline_e2e.py --name my_e2e
 python3 tests/test_pipeline_e2e.py   # 可重复验收
 ```
 
+**失败自愈**（v10.12）：工位校验失败时返回不止是错误，还带 `diagnosis`——
+当前工位的证书种类、必填字段、可用工具、以及 `expected_links`（从已通过证书算出的上游 digest 真值）。
+AI 拿到失败一跳就能修正重跑，不必再查 status/tools 猜怎么修。这是"AI 自检"闭环的最后一环：
+证书链保证事实不被伪造，诊断保证失败可被机器自愈。`test_ai_self_heals_full_chain_from_diagnosis`
+模拟了"填错 → 读诊断 → 按真值修正 → 走完全链 → verify 通过"的完整回路。
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：
