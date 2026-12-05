@@ -37,6 +37,29 @@ def req(rid: int, name: str, args: dict | None = None) -> dict:
 
 
 class TestMCPProtocol(unittest.TestCase):
+    def test_tools_list_group_and_brief_save_context(self):
+        """stdio 体验：默认响应保持标准 MCP；分组/摘要让 AI 按需加载，不必每次吞全量 schema。"""
+        responses = run_requests([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"group": "workflow"}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/list",
+             "params": {"group": "workflow", "brief": True}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {"group": "nope"}},
+        ])
+        default, grouped, brief, bad = responses
+        # 默认路径零元数据——标准客户端行为完全不变。
+        self.assertNotIn("group", default["result"])
+        self.assertIn("inputSchema", default["result"]["tools"][0])
+        # 分组：只返回该组工具，带组清单供 AI 继续探索。
+        names = [t["name"] for t in grouped["result"]["tools"]]
+        self.assertEqual(names, ["workstation", "pipeline", "longtask"])
+        self.assertIn("groups", grouped["result"])
+        # 摘要：砍掉 inputSchema，体积必须显著小于分组完整响应。
+        self.assertNotIn("inputSchema", brief["result"]["tools"][0])
+        self.assertLess(len(json.dumps(brief["result"])), len(json.dumps(grouped["result"])))
+        # 未知组：错误里列出可用组，AI 一跳自愈。
+        self.assertIn("可用", bad["error"]["message"])
+
     def test_initialize_and_tools_list(self):
         responses = run_requests([
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},

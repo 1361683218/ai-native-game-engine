@@ -41,6 +41,21 @@ SCHEMA = "agx-longtask/1"
 TASK_DIR = ROOT / "longtask"
 CHECK_KINDS = ("file_sha12", "json_field", "text_contains", "nonempty_file")
 
+# stdio 体验：AI 从 MCP 只拿到 JSON，没有文档可翻。错误响应必须带可照抄的
+# 完整调用（含真实参数名），省略号 next 会让 AI 猜参数——这是裸错误的变种。
+START_EXAMPLE: dict[str, Any] = {
+    "action": "start",
+    "goal": "写清长任务目标",
+    "plan": [{
+        "id": "s1", "title": "子任务名", "contract": "验收契约",
+        "checks": [{"id": "c1", "kind": "nonempty_file",
+                    "path": "仓库内相对路径", "min_bytes": 1}],
+    }],
+}
+IOC_START = ("longtask(action='start', goal='<目标>', plan=[{"
+             "id:'s1', title:'子任务', contract:'验收契约', checks:[{"
+             "id:'c1', kind:'nonempty_file', path:'仓库内相对路径', min_bytes:1}]}])")
+
 
 def _task_path(run_id: str) -> Path:
     return TASK_DIR / f"{run_id}.json"
@@ -61,10 +76,14 @@ def _write(task: dict[str, Any]) -> None:
         json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _err(run_id: str, msg: str, *, next_step: str = "") -> dict[str, Any]:
+def _err(run_id: str, msg: str, *, next_step: str = "",
+         example: dict[str, Any] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"ok": False, "run_id": run_id, "error": msg}
     if next_step:
         out["next"] = next_step
+    if example is not None:
+        # example 是完整可照抄的参数对象，AI 直接填值调用，不用猜参数名。
+        out["example"] = example
     return out
 
 
@@ -153,10 +172,12 @@ def _validate_plan(plan: Any) -> tuple[list[dict[str, Any]], list[str]]:
 
 def start(goal: str, *, plan: Any = None, run_id: str | None = None) -> dict[str, Any]:
     if not isinstance(goal, str) or not goal.strip():
-        return _err("", "goal 不能为空", next_step="写清长任务目标再开工")
+        return _err("", "goal 不能为空", next_step=IOC_START + "；goal 必填",
+                    example=START_EXAMPLE)
     clean, errors = _validate_plan(plan)
     if errors:
-        return _err("", "plan 不合法", next_step="按 errors 修正 plan 后重试")
+        return _err("", "plan 不合法；errors 见返回", next_step=IOC_START + "；按 errors 修正 plan",
+                    example=START_EXAMPLE)
     rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else C.sha256_text(goal)[:12]
     if _load(rid) is not None:
         return status(rid)
@@ -177,14 +198,15 @@ def brief(run_id: str) -> dict[str, Any]:
     """
     task = _load(run_id)
     if task is None:
-        return _err(run_id, "task 不存在", next_step="longtask(action='start', goal=..., plan=...)")
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
     if task.get("state") == "done":
         return {"ok": True, "run_id": run_id, "done": True,
                 "next": f"longtask(action='verify', run='{run_id}') 漂移复核"}
     idx = int(task.get("round", 0))
     plan = task.get("plan", [])
     if idx >= len(plan):
-        return _err(run_id, "轮次超出计划", next_step="longtask(action='verify') 复核")
+        return _err(run_id, "轮次超出计划",
+                    next_step=f"longtask(action='verify', run='{run_id}') 复核")
     step = plan[idx]
     return {
         "ok": True, "run_id": run_id, "goal": task.get("goal"),
@@ -205,7 +227,7 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
     """
     task = _load(run_id)
     if task is None:
-        return _err(run_id, "task 不存在", next_step="longtask(action='start', ...)")
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
     if task.get("state") == "done":
         return {"ok": False, "run_id": run_id, "done": True,
                 "error": "task 已完成，不能继续审计",
@@ -213,7 +235,8 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
     idx = int(task.get("round", 0))
     plan = task.get("plan", [])
     if idx >= len(plan):
-        return _err(run_id, "轮次超出计划", next_step="longtask(action='verify')")
+        return _err(run_id, "轮次超出计划",
+                    next_step=f"longtask(action='verify', run='{run_id}')")
     step = plan[idx]
     results = [_eval_check(c) for c in step["checks"]]
     report_digest = C.sha256_text(report)[:12] if report else ""
@@ -260,7 +283,7 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
 def status(run_id: str) -> dict[str, Any]:
     task = _load(run_id)
     if task is None:
-        return _err(run_id, "task 不存在", next_step="longtask(action='start', ...)")
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
     return {
         "ok": True, "run_id": run_id, "goal": task.get("goal"), "state": task.get("state"),
         "round": task.get("round"), "total_rounds": len(task.get("plan", [])),
@@ -275,7 +298,7 @@ def verify(run_id: str) -> dict[str, Any]:
     """漂移检测：把历史审计过的条件全部只读重算，环境变了就报出来。"""
     task = _load(run_id)
     if task is None:
-        return _err(run_id, "task 不存在", next_step="longtask(action='start', ...)")
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
     drift: list[dict[str, Any]] = []
     checked = 0
     for h in task.get("history", []):
@@ -314,7 +337,8 @@ def _cli() -> None:
         try:
             plan = json.loads(plan_text) if plan_text else None
         except ValueError as e:
-            r = _err("", f"plan 不是合法 JSON: {e}")
+            r = _err("", f"plan 不是合法 JSON: {e}",
+                     next_step=IOC_START + "；plan 用 JSON 数组", example=START_EXAMPLE)
         else:
             r = start(args.goal or "", plan=plan)
     elif args.action == "brief":

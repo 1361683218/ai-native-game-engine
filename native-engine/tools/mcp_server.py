@@ -2129,6 +2129,9 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "render_pipeline": "Shadow → GBuffer → SSAO → Lighting → Particle → SSR → SSGI → Glass → VolumetricFog → MotionBlur → DOF → TAA → Exposure → Bloom → Tonemap",
             "workflow": WORKFLOW,
             "tool_groups": TOOL_GROUPS,
+            "tools_list_hint": ("tools/list 支持 params.group 按组取工具（如 'workflow'）、"
+                                "params.brief=true 只取名字+一句话；不传则全量 84 个约 38K 字符。"
+                                "不确定用哪组先 tools/list(params={brief:true}) 看目录。"),
             "vocab": load_vocab(),
             "camera_recipes": CAMERA_RECIPES,
             "camera_path_presets": [
@@ -3360,14 +3363,36 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any] | None:
     if method == "ping":
         return rpc_result(rid, {})
     if method == "tools/list":
+        # stdio 体验：84 个工具的完整 schema 约 38K 字符，每次 tools/list 都全量吞
+        # 是持续 token 成本。支持 group 过滤 + brief 摘要（客户端不传则行为不变）。
         # MCP 规范要求字段名 inputSchema（不是 parameters）。内部 TOOLS 沿用
         # parameters 便于 Python 侧读取，出口做一次映射，避免真实客户端拒绝连接。
-        wire_tools = [
-            {k: v for k, v in t.items() if k != "parameters"} |
-            {"inputSchema": t.get("parameters", {"type": "object", "properties": {}})}
-            for t in TOOLS
-        ]
-        return rpc_result(rid, {"tools": wire_tools})
+        params = request.get("params") or {}
+        group = params.get("group")
+        brief = params.get("brief") is True
+        selected = TOOLS
+        if isinstance(group, str) and group:
+            names = set(TOOL_GROUPS.get(group, []))
+            if not names:
+                return rpc_error(rid, -32602,
+                                 f"未知工具组: {group}；可用 {', '.join(sorted(TOOL_GROUPS))}")
+            selected = [t for t in TOOLS if t["name"] in names]
+        if brief:
+            wire_tools = [{"name": t["name"],
+                           "description": str(t.get("description", "")).split("。")[0]}
+                          for t in selected]
+        else:
+            wire_tools = [
+                {k: v for k, v in t.items() if k != "parameters"} |
+                {"inputSchema": t.get("parameters", {"type": "object", "properties": {}})}
+                for t in selected
+            ]
+        result: dict[str, Any] = {"tools": wire_tools}
+        if group is not None or brief:
+            # 元数据只在用了过滤时附带：默认响应与标准 MCP 客户端完全一致。
+            result.update(group=group if isinstance(group, str) else "all",
+                          count=len(wire_tools), groups=sorted(TOOL_GROUPS))
+        return rpc_result(rid, result)
     if method == "prompts/list":
         return rpc_result(rid, {"prompts": [
             {"name": "guided_game", "description": "【用户没想清楚时先用这个】AI 主动问引导问题，不让用户面对空白输入框"},

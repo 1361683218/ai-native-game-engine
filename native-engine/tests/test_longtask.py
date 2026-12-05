@@ -79,7 +79,24 @@ class TestLongTask(unittest.TestCase):
         bad2 = [{"id": "s1", "checks": []}]
         self.assertFalse(L.start("x", plan=bad2, run_id="t6")["ok"])
 
-    def test_06_multi_round_brief_only_shows_verified_facts(self):
+    def test_06_errors_are_copy_paste_actionable(self):
+        """stdio 体验：AI 只拿到 JSON，错误必须给可照抄的 next/example，不许裸省略号。"""
+        cases = [
+            L.start("", plan=self._plan()),
+            L.start("x", plan=[], run_id="e1"),
+            L.brief("missing"),
+            L.audit("missing"),
+            L.status("missing"),
+            L.verify("missing"),
+        ]
+        for r in cases:
+            self.assertFalse(r["ok"])
+            self.assertIn("next", r, f"错误缺 next: {r}")
+            self.assertNotIn("...", r["next"], f"next 有省略号，AI 得猜参数: {r['next']}")
+            self.assertIn("example", r, f"错误缺可照抄 example: {r}")
+            self.assertIn("plan", r["example"], "example 必须是完整 start 参数")
+
+    def test_07_multi_round_brief_only_shows_verified_facts(self):
         plan = [
             {"id": "a", "checks": [{"id": "c1", "kind": "nonempty_file",
                                     "path": "a.txt", "min_bytes": 1}]},
