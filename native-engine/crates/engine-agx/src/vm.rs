@@ -1601,7 +1601,7 @@ fn eval_expr(
                         }))
                     }
                 }
-                "+" | "-" | "*" => {
+                "+" | "-" | "*" | "/" => {
                     let va = eval_expr(a, vars, scene, ledger, line)?;
                     let vb = eval_expr(b, vars, scene, ledger, line)?;
                     // 字符串拼接："tile_" + str(i) —— 动态 tile id 的核心
@@ -1610,29 +1610,38 @@ fn eval_expr(
                         let sb = value_as_str(&vb).ok_or_else(|| verr(line, "字符串拼接类型不对".into(), "字符串 + 字符串/数字".into()))?;
                         return Ok(Value::String(format!("{}{}", sa, sb)));
                     }
-                    // 向量 ± 向量 / 向量 * 标量 / 标量 * 向量
+                    // 向量 ± 向量 / 向量 * 标量 / 向量 / 标量（逐元素）
                     if va.is_array() || vb.is_array() {
-                        if op == "*" {
-                            if let (Some(x), Some(y)) = (va.as_f64(), vb.as_f64()) { return Ok(json!(x * y)); }
-                        }
                         let xa = if va.is_array() { as_vec3(&va, line)? } else {
-                            let s = va.as_f64().ok_or_else(|| verr(line, "向量运算类型不对".into(), "向量 + 向量 或 向量 * 数字".into()))?;
+                            let s = va.as_f64().ok_or_else(|| verr(line, "向量运算类型不对".into(), "向量 + 向量 或 向量 * 数字 / 向量 / 数字".into()))?;
                             [s, s, s]
                         };
                         let xb = if vb.is_array() { as_vec3(&vb, line)? } else {
-                            let s = vb.as_f64().ok_or_else(|| verr(line, "向量运算类型不对".into(), "向量 + 向量 或 向量 * 数字".into()))?;
+                            let s = vb.as_f64().ok_or_else(|| verr(line, "向量运算类型不对".into(), "向量 + 向量 或 向量 * 数字 / 向量 / 数字".into()))?;
                             [s, s, s]
                         };
                         let out = match op.as_str() {
                             "+" => [xa[0]+xb[0], xa[1]+xb[1], xa[2]+xb[2]],
                             "-" => [xa[0]-xb[0], xa[1]-xb[1], xa[2]-xb[2]],
                             "*" => [xa[0]*xb[0], xa[1]*xb[1], xa[2]*xb[2]],
+                            "/" => {
+                                // 逐元素除；除零带行号明确拒绝，不产生 inf/NaN 污染后续帧
+                                if xb.iter().any(|v| v.abs() < 1e-12) {
+                                    return Err(verr(line, "向量除法除数为零".into(),
+                                        "检查分母，或给一个很小的正数（如 1e-6）".into()));
+                                }
+                                [xa[0]/xb[0], xa[1]/xb[1], xa[2]/xb[2]]
+                            }
                             _ => unreachable!(),
                         };
                         return Ok(json!(out));
                     }
                     let (x, y) = (eval_num(a, vars, scene, ledger, line)?, eval_num(b, vars, scene, ledger, line)?);
-                    Ok(json!(match op.as_str() { "+" => x + y, "-" => x - y, "*" => x * y, _ => unreachable!() }))
+                    Ok(json!(match op.as_str() {
+                        "+" => x + y, "-" => x - y, "*" => x * y,
+                        "/" => { if y.abs() < 1e-12 { return Err(verr(line, "除数为零".into(), "检查分母".into())); } x / y },
+                        _ => unreachable!(),
+                    }))
                 }
                 // v0.9 幂运算：浮点 pow，右结合由 parser 保证
                 "**" => {
@@ -1656,7 +1665,7 @@ fn eval_expr(
                 _ => {
                     let (x, y) = (eval_num(a, vars, scene, ledger, line)?, eval_num(b, vars, scene, ledger, line)?);
                     Ok(json!(match op.as_str() {
-                        "/" => x / y, "%" => x % y,
+                        "%" => x % y,
                         _ => return Err(verr(line, format!("未知运算符 '{}'", op), "用 + - * / % ** & | ^ << >>".into())),
                     }))
                 }

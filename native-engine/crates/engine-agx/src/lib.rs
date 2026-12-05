@@ -1374,6 +1374,38 @@ func _update(dt):
     }
 
     #[test]
+    fn vector_division_elementwise_and_divzero() {
+        // 向量 / 标量、向量 / 向量、标量 / 向量都逐元素；压轴题不必再写 d * (1 / s)
+        let src = r#"
+func _update(dt):
+    var d = Vector3(6, 4, 2)
+    var e = Vector3(2, 2, 4)
+    var by_scalar = d / 2
+    var by_vec = d / e
+    var scalar_by_vec = 12 / d
+"#;
+        let r = vm::run_frames(src, 1, 0.1).unwrap();
+        let vars = &r["trace"][0]["vars"];
+        assert_eq!(vars["by_scalar"][0], 3.0, "6/2: {}", vars);
+        assert_eq!(vars["by_scalar"][2], 1.0, "2/2: {}", vars);
+        assert_eq!(vars["by_vec"][0], 3.0, "6/2: {}", vars);
+        assert_eq!(vars["by_vec"][2], 0.5, "2/4: {}", vars);
+        assert_eq!(vars["scalar_by_vec"][0], 2.0, "12/6: {}", vars);
+        assert_eq!(vars["scalar_by_vec"][2], 6.0, "12/2: {}", vars);
+
+        // 除零带行号拒绝，不产生 inf/NaN 污染后续帧
+        let bad = r#"
+func _update(dt):
+    var d = Vector3(6, 4, 2)
+    var z = Vector3(1, 0, 3)
+    var n = d / z
+"#;
+        let err = vm::run_frames(bad, 1, 0.1).unwrap_err();
+        assert!(err.msg.contains("除数为零"), "{}", err.msg);
+        assert!(err.line > 0, "除零错误要带行号");
+    }
+
+    #[test]
     fn v04_stream_ledger_budget_and_trace() {
         // 虚拟流送账本：预算上限、拒绝计数、逐帧 trace 快照——评分器全靠这些断言
         let src = r#"
