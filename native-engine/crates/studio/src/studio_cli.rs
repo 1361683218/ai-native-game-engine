@@ -1,6 +1,7 @@
 //! CLI 备选入口：无 GUI 环境也能一步步做出游戏（CI / 远程 / AI 调用友好）。
-//! studio --cli --prompt "游戏描述" --name 游戏名 [--provider mock|openai|anthropic]
+//! studio --cli --prompt "游戏描述" --name 游戏名 [--provider deepseek|openai|anthropic|mock]
 //!        [--api-key KEY] [--base-url URL] [--model MODEL] [--frames N]
+//! 默认 DeepSeek 路由；--base-url / --model 不传时按服务商预设自动填好。
 
 use crate::studio_app::TaskResult;
 use crate::studio_tasks;
@@ -28,14 +29,16 @@ fn drain(rx: &std::sync::mpsc::Receiver<TaskResult>) {
 
 pub fn run() {
     let prompt = arg("--prompt").unwrap_or_else(|| {
-        eprintln!("用法: studio --cli --prompt '游戏描述' --name 游戏名 [--provider mock]");
+        eprintln!("用法: studio --cli --prompt '游戏描述' --name 游戏名 [--provider deepseek|openai|anthropic|mock]");
         std::process::exit(2);
     });
     let name = arg("--name").unwrap_or_else(|| "my-game".into());
-    let provider = arg("--provider").unwrap_or_else(|| "mock".into());
-    let base = arg("--base-url").unwrap_or_else(|| "https://api.openai.com/v1".into());
-    let model = arg("--model").unwrap_or_else(|| "gpt-4o-mini".into());
-    let key = arg("--api-key").unwrap_or_default();
+    let provider = arg("--provider").unwrap_or_else(|| "deepseek".into());
+    let route = crate::studio_app::preset(&provider);
+    let base = arg("--base-url").unwrap_or_else(|| route.base_url.to_string());
+    let model = arg("--model").unwrap_or_else(|| route.model.to_string());
+    let key = arg("--api-key")
+        .unwrap_or_else(|| std::env::var("DEEPSEEK_API_KEY").unwrap_or_default());
     let frames: usize = arg("--frames").and_then(|s| s.parse().ok()).unwrap_or(30);
 
     let (tx, rx) = channel();

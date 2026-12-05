@@ -23,6 +23,41 @@ pub struct ChatMsg {
 #[derive(Clone, PartialEq)]
 pub enum Role { User, Ai, System }
 
+/// 服务商预设：选择后自动填好接口地址与模型路由，用户只需填 Key。
+pub(crate) struct ProviderPreset {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub base_url: &'static str,
+    pub model: &'static str,
+    pub models: &'static [&'static str],
+}
+
+pub(crate) const PROVIDER_PRESETS: &[ProviderPreset] = &[
+    ProviderPreset {
+        key: "deepseek", label: "DeepSeek（默认）",
+        base_url: "https://api.deepseek.com/v1", model: "deepseek-chat",
+        models: &["deepseek-chat", "deepseek-reasoner"],
+    },
+    ProviderPreset {
+        key: "openai", label: "OpenAI",
+        base_url: "https://api.openai.com/v1", model: "gpt-4o-mini",
+        models: &["gpt-4o-mini", "gpt-4o"],
+    },
+    ProviderPreset {
+        key: "anthropic", label: "Anthropic",
+        base_url: "https://api.anthropic.com/v1", model: "claude-3-5-haiku-latest",
+        models: &["claude-3-5-haiku-latest", "claude-sonnet-4-5"],
+    },
+    ProviderPreset {
+        key: "mock", label: "演示模式（无需 API）",
+        base_url: "", model: "", models: &[],
+    },
+];
+
+pub(crate) fn preset(key: &str) -> &'static ProviderPreset {
+    PROVIDER_PRESETS.iter().find(|p| p.key == key).unwrap_or(&PROVIDER_PRESETS[0])
+}
+
 /// 后台任务结果
 pub enum TaskResult {
     Log(String),
@@ -71,11 +106,13 @@ impl StudioApp {
         let [center, _explorer] = dock.main_surface_mut().split_left(root, 0.22, vec![Tab::Explorer]);
         let [_center, _agent] = dock.main_surface_mut().split_right(center, 0.28, vec![Tab::Agent]);
 
+        let default_route = preset("deepseek");
         Self {
-            provider: "mock".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            model: "gpt-4o-mini".into(),
-            api_key: String::new(),
+            provider: default_route.key.into(),
+            base_url: default_route.base_url.into(),
+            model: default_route.model.into(),
+            // Key 只从环境变量进内存；桌面启动脚本负责注入，不写盘。
+            api_key: std::env::var("DEEPSEEK_API_KEY").unwrap_or_default(),
             game_name: "my-game".into(),
             source: String::new(),
             chat: vec![ChatMsg { role: Role::Ai,
@@ -209,15 +246,26 @@ impl StudioApp {
     fn ui_agent(&mut self, ui: &mut egui::Ui) {
         // 顶部：连接设置（折叠，不占对话空间）
         ui.collapsing("⚙ AI 连接", |ui| {
+            let selected = preset(&self.provider).label.to_string();
             egui::ComboBox::from_label("服务商")
-                .selected_text(&self.provider).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.provider, "mock".into(), "演示模式（无需 API）");
-                    ui.selectable_value(&mut self.provider, "openai".into(), "OpenAI 兼容");
-                    ui.selectable_value(&mut self.provider, "anthropic".into(), "Anthropic");
+                .selected_text(selected).show_ui(ui, |ui| {
+                    for p in PROVIDER_PRESETS {
+                        if ui.selectable_label(self.provider == p.key, p.label).clicked() {
+                            self.provider = p.key.to_string();
+                            self.base_url = p.base_url.to_string();
+                            self.model = p.model.to_string();
+                        }
+                    }
                 });
-            if self.provider == "openai" {
+            if self.provider != "mock" {
                 ui.label("接口地址"); ui.text_edit_singleline(&mut self.base_url);
-                ui.label("模型"); ui.text_edit_singleline(&mut self.model);
+                ui.horizontal(|ui| {
+                    ui.label("模型路由");
+                    for m in preset(&self.provider).models {
+                        if ui.button(*m).clicked() { self.model = (*m).to_string(); }
+                    }
+                });
+                ui.label("模型（可手填）"); ui.text_edit_singleline(&mut self.model);
             }
             ui.label("API Key（只存内存）");
             ui.add(egui::TextEdit::singleline(&mut self.api_key).password(true));
@@ -482,5 +530,19 @@ impl eframe::App for StudioApp {
             .style(style)
             .show_inside(ui, &mut AppTabViewer(self));
         self.dock = dock;
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn default_route_is_deepseek() {
+        let p = preset("deepseek");
+        assert_eq!(p.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(p.model, "deepseek-chat");
+        assert!(p.models.contains(&"deepseek-reasoner"));
+        assert_eq!(preset("unknown").key, "deepseek");
     }
 }
