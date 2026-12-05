@@ -1418,9 +1418,9 @@ func _update(dt):
             ("字符串乘", "var x = \"a\" * 2", "字符串不能参与算术"),
             ("字符串比较", "var x = \"a\" > 2", "字符串不能和数字比较"),
             ("向量取模", "var d = Vector3(6,4,2)\n    var x = d % 2", "向量不支持取模"),
-            ("向量比较", "var a = Vector3(1,2,3)\n    var b = Vector3(4,5,6)\n    var x = a > b", "向量不能比较"),
+            ("向量比较", "var a = Vector3(1,2,3)\n    var b = Vector3(4,5,6)\n    var x = a > b", "不能比较大小"),
             ("字典算术", "var d = {\"a\":1}\n    var x = d + 2", "字典不能参与算术"),
-            ("数学函数收向量", "var v = Vector3(1,2,3)\n    var x = sin(v)", "参数不能是向量"),
+            ("数学函数收向量", "var v = Vector3(1,2,3)\n    var x = sin(v)", "参数必须是数字"),
         ];
         for (name, body, want) in bad {
             let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
@@ -1439,6 +1439,52 @@ func _update(dt):
             "var d = Vector3(1,2,3)\n    var x = d + Vector3(4,5,6)",
             "var d = Vector3(6,4,2)\n    var x = d / 2",
             "var x = 1 > 2",
+        ];
+        for body in good {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = crate::compile_source(&src);
+            assert_eq!(r["ok"], true, "合法写法被误伤: {} → {}", body, r);
+        }
+    }
+
+    #[test]
+    fn typecheck_catches_second_tier_type_mismatches() {
+        // 第二梯队：容器运算/比较、函数参数方向、类型注解、下标类型——
+        // 全是编译期可确定、VM 必炸的错配（实测过）。
+        let bad = [
+            ("数组取模", "var a = [1,2,3]\n    var x = a % 2", "数组不支持取模"),
+            ("数组比大小", "var a = [1,2,3]\n    var x = a > 2", "不能比较大小"),
+            ("字典比大小", "var d = {\"a\":1}\n    var x = d > 2", "不能比较大小"),
+            ("length收数字", "var x = length(3)", "参数必须是 Vector3"),
+            ("length收字符串", "var s = \"abc\"\n    var x = length(s)", "参数必须是 Vector3"),
+            ("sqrt收字符串", "var x = sqrt(\"a\")", "参数必须是数字"),
+            ("注解不符-字符串", "var x: int = \"a\"", "类型注解不符"),
+            ("注解不符-向量", "var x: int = Vector3(1,2,3)", "类型注解不符"),
+            ("数组字符串下标", "var a = [1,2,3]\n    var x = a[\"a\"]", "数组下标必须是数字"),
+            ("字符串下标", "var s = \"abc\"\n    var x = s[0]", "字符串不支持下标"),
+        ];
+        for (name, body, want) in bad {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = crate::compile_source(&src);
+            assert_eq!(r["ok"], false, "{} 应编译期拒绝: {}", name, r);
+            assert_eq!(r["stage"], "typecheck", "{} 应停在 typecheck: {}", name, r);
+            assert!(r["error"].as_str().unwrap_or("").contains(want),
+                    "{} 错误应含 '{}': {}", name, want, r);
+        }
+
+        // 合法写法零误伤：数组四则当向量、length 向量/字符串方法、
+        // Float 接受整数、Vector3/Array 注解、数字下标、cloth 风格 length 差分
+        let good = [
+            "var a = [1,2,3]\n    var x = a * 2",
+            "var a = [1,2,3]\n    var x = a / 2",
+            "var s = \"abc\"\n    var x = s.length()",
+            "var v = Vector3(1,2,3)\n    var x = length(v)",
+            "var x: float = 1",
+            "var x: Vector3 = Vector3(1,2,3)",
+            "var x: Array = Vector3(1,2,3)",
+            "var a = [1,2,3]\n    a[1] = 9",
+            "var d = {\"a\":1}\n    var x = d[\"a\"]",
+            "var a = Vector3(1,2,3)\n    var b = Vector3(4,5,6)\n    var x = length(a - b)",
         ];
         for body in good {
             let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
@@ -2069,7 +2115,9 @@ func _update(dt):
         let r = vm::run_frames(src, 1, 0.1);
         assert!(r.is_err());
         let e = r.err().unwrap();
-        assert!(e.msg.contains("Int"), "错误信息含期望类型: {}", e.msg);
+        // 类型不符现在可能在编译期 typecheck 就被拦（更早、更明确），
+        // 也可能在 VM check_type 拦——两条路径都要含期望类型 + 实际类型 + 行号。
+        assert!(e.msg.contains("Int") || e.msg.contains("int"), "错误信息含期望类型: {}", e.msg);
         assert!(e.msg.contains("字符串"), "错误信息含实际类型: {}", e.msg);
         assert_eq!(e.line, 2, "错误带真实行号");
     }

@@ -2428,7 +2428,10 @@ pub fn prepare(src: &str) -> Result<(Value, Option<Vec<Stmt>>), VmError> {
     //    但 while 只会出现在 _update 里，编译期 expand 不碰它——安全）
     let compiled = super::compile_source(src);
     if compiled["ok"] != true {
-        return Err(verr(0,
+        // 编译期错误（typecheck/tiers/effects）自带行号——别丢，
+        // 否则跑 VM 路径时 AI 拿到 line=0，定位不到出错的源码行。
+        let line = compiled["line"].as_u64().unwrap_or(0) as usize;
+        return Err(verr(line,
             compiled["error"].as_str().unwrap_or("编译失败").to_string(),
             compiled["next"].as_str().unwrap_or("检查 .agx 语法").to_string()));
     }

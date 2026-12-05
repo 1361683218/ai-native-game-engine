@@ -42,6 +42,28 @@ func _ready():
         finally:
             p.unlink()
 
+    def test_expect_error_blocks(self):
+        """反例块（gdscript-expect-error）：必须真报错才 PASS，防文档承诺脱节"""
+        import tempfile
+        cases = [
+            ("```gdscript-expect-error\nvar x: int = \"oops\"\n```\n", "pass"),
+            ("```gdscript-expect-error\nvar x: int = 1\n```\n", "FAIL"),
+            ("```agx-expect-error\nvar x = \"a\" * 2\n```\n", "pass"),
+        ]
+        for content, want in cases:
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+                f.write(content)
+                p = Path(f.name)
+            try:
+                r = check_docs.check_doc(p)
+                self.assertEqual(len(r), 1, content)
+                self.assertEqual(r[0]["status"], want,
+                                 f"反例块判定错: {content} → {r[0]}")
+                if want == "pass":
+                    self.assertEqual(r[0]["kind"], "expect-error")
+            finally:
+                p.unlink()
+
     def test_snippet_wrapping(self):
         """代码片段（无 scene/func）要能包成完整程序编译"""
         snippet = "camera.distance = 9.0\nfog.density = 0.01\n"

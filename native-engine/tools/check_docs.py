@@ -11,6 +11,8 @@ AI 照文档抄必踩"。文档和编译器必须同步——这个工具就是�
   等运行时语法在 _ready 里本来就非法，不能算文档撒谎）
 - VM 报「未定义变量/越界」→ 片段依赖上下文变量，放行；报「没有属性/未知方法/
   语法错」→ 真撒谎，判 FAIL
+- ```gdscript-expect-error / agx-expect-error → 反例块：必须被编译期拒绝才 PASS
+  （文档写"这样写会报错"时，门禁验证它真的报错，防止文档承诺与实际行为脱节）
 - ```python / 其他语言块 → 跳过
 - 任一代码块校验失败 → 退出码 1，列出失败块和行号
 
@@ -35,7 +37,7 @@ def extract_blocks(md_path: Path) -> list[tuple[int, str, str]]:
     """返回 [(起始行号, 语言, 代码), ...]"""
     text = md_path.read_text(encoding="utf-8")
     blocks = []
-    pattern = re.compile(r"^```(\w*)\s*\n(.*?)^```", re.MULTILINE | re.DOTALL)
+    pattern = re.compile(r"^```([\w-]*)\s*\n(.*?)^```", re.MULTILINE | re.DOTALL)
     for m in pattern.finditer(text):
         line = text[:m.start()].count("\n") + 1
         blocks.append((line, m.group(1), m.group(2)))
@@ -60,7 +62,9 @@ def is_context_missing(err: str) -> bool:
 def check_doc(md_path: Path) -> list[dict]:
     results = []
     for line, lang, code in extract_blocks(md_path):
-        if lang not in ("gdscript", "gd", "agx"):
+        expect_error = lang.endswith("-expect-error")
+        base_lang = lang[:-len("-expect-error")] if expect_error else lang
+        if base_lang not in ("gdscript", "gd", "agx"):
             results.append({"line": line, "lang": lang, "status": "skipped"})
             continue
         # 完整程序 or 片段
@@ -69,6 +73,18 @@ def check_doc(md_path: Path) -> list[dict]:
         source = code if full else wrap_snippet(code)
         r = agx.compile_source(source)
         kind = "full" if full else "snippet"
+
+        if expect_error:
+            # 反例块：编译期必须拒绝。VM 运行时才拒不算——文档承诺的是"这样写编译不过"。
+            ok = r.get("ok") is not True
+            results.append({
+                "line": line, "lang": lang,
+                "status": "pass" if ok else "FAIL",
+                "kind": "expect-error",
+                "error": None if ok else "反例块竟然编译通过（文档说会报错）",
+                "stage": None, "next": None, "vm_error": None,
+            })
+            continue
 
         if not r.get("ok"):
             # 编译期两条路都试过了：完整程序已是 _update 则直接跑；片段改包 _update
@@ -112,7 +128,12 @@ def main() -> int:
             tag = "PASS" if r["status"] == "pass" else "FAIL"
             detail = f" ({r['kind']})" if r["status"] == "pass" else \
                      f" [{r['stage']}] {r['error']} → {r['next']}"
-            print(f"{tag} {p.relative_to(ROOT)}:{r['line']}{detail}")
+            # 外部路径（如 /tmp 临时测试文档）不在仓库内，relative_to 会崩——安全显示
+            try:
+                shown = p.relative_to(ROOT)
+            except ValueError:
+                shown = p
+            print(f"{tag} {shown}:{r['line']}{detail}")
             if r["status"] == "FAIL":
                 failed += 1
         all_results.extend(results)
