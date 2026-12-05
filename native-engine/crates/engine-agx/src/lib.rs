@@ -7,6 +7,7 @@ pub mod expand;
 pub mod codegen;
 pub mod effects;
 pub mod tiers;
+pub mod typecheck;
 pub mod vm;
 
 use serde_json::{json, Value};
@@ -60,6 +61,11 @@ pub fn compile_source_with_registry(src: &str, registry_path: Option<&str>) -> V
     // 和 effects 一样扫原始 AST（expand 会丢掉 _update），带行号和等价改写建议。
     // 破坏动词任何层都不存在——分层不是放开安全，是分级发工具。
     if let Some(violation) = tiers::check(&ast, dialect) {
+        return violation.to_json();
+    }
+    // 静态类型检查：拦"编译过但 VM 运行时才炸"的确定类型错配。
+    // 只推断字面量与局部绑定，不确定的放过——和 effects/tiers 一样扫原始 AST。
+    if let Some(violation) = typecheck::check(&ast) {
         return violation.to_json();
     }
     // 加载模型注册表：CLI 传入路径，或项目根 tools/model_registry.json
@@ -1403,6 +1409,42 @@ func _update(dt):
         let err = vm::run_frames(bad, 1, 0.1).unwrap_err();
         assert!(err.msg.contains("除数为零"), "{}", err.msg);
         assert!(err.line > 0, "除零错误要带行号");
+    }
+
+    #[test]
+    fn typecheck_rejects_runtime_type_errors_at_compile_time() {
+        // 编译期拦确定错配——不再让 AI 编译通过却在 VM 运行时炸
+        let bad = [
+            ("字符串乘", "var x = \"a\" * 2", "字符串不能参与算术"),
+            ("字符串比较", "var x = \"a\" > 2", "字符串不能和数字比较"),
+            ("向量取模", "var d = Vector3(6,4,2)\n    var x = d % 2", "向量不支持取模"),
+            ("向量比较", "var a = Vector3(1,2,3)\n    var b = Vector3(4,5,6)\n    var x = a > b", "向量不能比较"),
+            ("字典算术", "var d = {\"a\":1}\n    var x = d + 2", "字典不能参与算术"),
+            ("数学函数收向量", "var v = Vector3(1,2,3)\n    var x = sin(v)", "参数不能是向量"),
+        ];
+        for (name, body, want) in bad {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = crate::compile_source(&src);
+            assert_eq!(r["ok"], false, "{} 应编译期拒绝", name);
+            assert_eq!(r["stage"], "typecheck", "{} 应停在类型检查: {}", name, r);
+            assert!(r["error"].as_str().unwrap_or("").contains(want),
+                    "{} 错误信息应含 '{}': {}", name, want, r);
+            assert!(r["line"].as_u64().unwrap_or(0) > 0, "{} 要带行号", name);
+        }
+
+        // 合法写法不误伤：字符串拼接/相等、向量加法/除法、数字比较
+        let good = [
+            "var x = \"a\" + \"b\"",
+            "var x = \"a\" == \"b\"",
+            "var d = Vector3(1,2,3)\n    var x = d + Vector3(4,5,6)",
+            "var d = Vector3(6,4,2)\n    var x = d / 2",
+            "var x = 1 > 2",
+        ];
+        for body in good {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = crate::compile_source(&src);
+            assert_eq!(r["ok"], true, "合法写法被误伤: {} → {}", body, r);
+        }
     }
 
     #[test]
