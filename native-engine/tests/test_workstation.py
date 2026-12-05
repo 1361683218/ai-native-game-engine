@@ -75,6 +75,18 @@ class TestWorkstation(unittest.TestCase):
         changed, _ = W.validate_certificate("requirement", tampered)
         self.assertNotEqual(first["certificate_digest"], changed["certificate_digest"])
 
+    def test_every_station_has_actionable_turn_reminder(self):
+        """每工位带一句短提醒（借鉴 CC turnReminder），且不空、不重复 instruction。"""
+        for state, info in W.STATES.items():
+            with self.subTest(state=state):
+                reminder = info.get("turn_reminder", "")
+                self.assertIsInstance(reminder, str)
+                self.assertTrue(reminder.strip(), f"{state} 缺 turn_reminder")
+                self.assertLessEqual(len(reminder), 80, "提醒要短，每轮可注入")
+                self.assertNotEqual(reminder, info["instruction"])
+        view = W.tools_for("creation")
+        self.assertEqual(view["turn_reminder"], W.STATES["creation"]["turn_reminder"])
+
     def test_mcp_dispatch(self):
         r = M.handle_tool("workstation", {"action": "start", "goal": "收集游戏"})
         self.assertTrue(r["ok"], r)

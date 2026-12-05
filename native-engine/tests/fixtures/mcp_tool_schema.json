@@ -172,6 +172,7 @@
       "action",
       "certificate",
       "goal",
+      "idle_seconds",
       "run"
     ],
     "required": [

@@ -34,6 +34,7 @@ STATES: dict[str, dict[str, Any]] = {
         "required": ["goal", "success_criteria"],
         "next": "creation",
         "instruction": "查能力与约束，输出规格证书：goal + success_criteria",
+        "turn_reminder": "先查真实能力再定规格，success_criteria 不凭记忆写",
     },
     "creation": {
         "tools": ["compile_scene", "save_agix", "gene_compose", "composer_presets",
@@ -42,6 +43,7 @@ STATES: dict[str, dict[str, Any]] = {
         "required": ["source", "name", "spec_digest"],
         "next": "validation",
         "instruction": "用规格证书生成 AGX 源码，输出源码证书（含上游 spec_digest）",
+        "turn_reminder": "源码来自真工具，spec_digest 抄上一张证书的 certificate_digest",
     },
     "validation": {
         "tools": ["validate_agix", "playability_check", "long_run_check",
@@ -50,6 +52,7 @@ STATES: dict[str, dict[str, Any]] = {
         "required": ["verified", "fitness", "source_sha12"],
         "next": "publishing",
         "instruction": "体检源码，verified=true 且 fitness/source_sha12 齐全才能进发布工位",
+        "turn_reminder": "fitness/source_sha12 取自体检工具真值，不填假数",
     },
     "publishing": {
         "tools": ["publish_game", "capsule_verify", "player_runtime"],
@@ -57,6 +60,7 @@ STATES: dict[str, dict[str, Any]] = {
         "required": ["schema", "digest", "capsule_digest", "visibility", "language"],
         "next": "done",
         "instruction": "一键发布并复核，输出 agx-publish/1 发布证书",
+        "turn_reminder": "private 不进公开索引；发布证书取自真实 manifest，不自己编 digest",
     },
     "done": {
         "tools": ["gene_list", "capsule_affected", "player_runtime"],
@@ -64,6 +68,7 @@ STATES: dict[str, dict[str, Any]] = {
         "required": [],
         "next": None,
         "instruction": "已发布：用血缘反查分账，或再用玩家端加载验证",
+        "turn_reminder": "已发布：verify 整链，血缘反查分账",
     },
 }
 
@@ -90,6 +95,7 @@ def tools_for(state: str) -> dict[str, Any]:
         "certificate_required": info["certificate"],
         "required_fields": list(info["required"]),
         "instruction": info["instruction"],
+        "turn_reminder": info["turn_reminder"],
         "tool_budget": MAX_TOOLS_PER_STATION,
     }
 

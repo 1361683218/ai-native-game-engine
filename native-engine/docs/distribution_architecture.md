@@ -179,6 +179,23 @@ AI 拿到失败一跳就能修正重跑，不必再查 status/tools 猜怎么修
 证书链保证事实不被伪造，诊断保证失败可被机器自愈。`test_ai_self_heals_full_chain_from_diagnosis`
 模拟了"填错 → 读诊断 → 按真值修正 → 走完全链 → verify 通过"的完整回路。
 
+**借鉴 Claude Code 逆向报告的两个机制**（v10.13，样本 v2.1.337）：
+
+- **turnReminder**：CC 的 output style 每轮注入一句短提醒（如 Proactive 的
+  "Execute autonomously, minimize interruptions"）。我们的工位本来只注入工具集，
+  现在每工位带一句 `turn_reminder`（≤80 字），随 `tools_for` / `advance` / `status` /
+  失败诊断一起返回——需求工位"先查真实能力再定规格"、发布工位"private 不进公开索引"。
+  行为基调也随工位切换，不只是工具集。
+- **孤儿 run 恢复**：CC resume 时扫描 transcript 重建后台任务状态，把上进程退出遗留的
+  任务标为孤儿并通知。我们的 `pipeline(action='recover')` 扫 `workflow/` 下非 done 且
+  超 1 小时未更新的 run（阈值可用 `idle_seconds` 调），报告断点工位、已通过证书、
+  下一张证书的 `expected_links` 真值。边界诚实：只报告、不自动改状态、不假设证书仍有效。
+
+```bash
+python3 tools/pipeline.py recover                    # 扫孤儿 run
+python3 tools/pipeline.py recover --idle-seconds 300 # 自定义阈值
+```
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：

@@ -150,6 +150,7 @@ def advance(run_id: str, certificate: Any) -> dict[str, Any]:
         # 同 goal 重开是幂等回断点查看，不是重跑一条已完成的链。
         return {"ok": False, "run_id": run_id, "state": "done", "done": True,
                 "error": "run 已完成，不能继续推进",
+                "turn_reminder": W.STATES["done"]["turn_reminder"],
                 "next": f"pipeline(action='verify', run='{run_id}') 复核整链；"
                         "要重跑请用新 goal 或显式 run_id"}
 
@@ -176,7 +177,8 @@ def advance(run_id: str, certificate: Any) -> dict[str, Any]:
 
     view = W.tools_for(run["state"]) if run["state"] in W.STATES else {
         "ok": True, "state": "done", "tools": [], "done": True,
-        "instruction": "工位链完成，可 verify 整链复核"}
+        "instruction": "工位链完成，可 verify 整链复核",
+        "turn_reminder": W.STATES["done"]["turn_reminder"]}
     view["ok"] = True
     view["run_id"] = run_id
     view["from"] = state
@@ -258,6 +260,7 @@ def _record_failure(run: dict[str, Any], state: str, errors: list[str]) -> dict[
         "state": state,
         "errors": errors,
         "resumable": True,
+        "turn_reminder": info["turn_reminder"],
         "diagnosis": diagnosis,
         "retry": f"pipeline(action='advance', run='{run['run_id']}', certificate=<按 diagnosis 修正后的证书>)",
         "next": f"按 diagnosis.fix_hints 修正证书后重跑当前工位；可用工具见 diagnosis.tools",
@@ -271,7 +274,8 @@ def status(run_id: str) -> dict[str, Any]:
     state = run.get("state")
     view = W.tools_for(state) if state in W.STATES else {
         "ok": True, "state": "done", "tools": [], "done": True,
-        "instruction": "工位链完成，可 verify 整链复核"}
+        "instruction": "工位链完成，可 verify 整链复核",
+        "turn_reminder": W.STATES["done"]["turn_reminder"]}
     view.update({
         "run_id": run_id,
         "goal": run.get("goal"),
@@ -328,12 +332,77 @@ def verify(run_id: str) -> dict[str, Any]:
     }
 
 
+# 孤儿判定阈值：非 done 且超过 1 小时未更新的 run 视为上次进程遗留。
+# 与 CC daemon 的 idle 语义一致（1h），但这里只报告、不自动改状态。
+ORPHAN_IDLE_SECONDS = 3600
+
+
+def recover(*, idle_seconds: int | None = None) -> dict[str, Any]:
+    """扫描遗留 run：非 done 且长时间未更新，报告断点供 AI 续跑。
+
+    不自动改状态、不自动推进——只回答"有哪些孤儿、断在哪、该交什么证书"。
+    边界诚实：不假设孤儿一定可恢复（证书可能已失效），AI 需自行判断。
+    """
+    threshold = ORPHAN_IDLE_SECONDS if idle_seconds is None else max(0, int(idle_seconds))
+    now = int(time.time())
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    orphans: list[dict[str, Any]] = []
+    scanned = 0
+
+    for p in sorted(RUN_DIR.glob("*.json")):
+        scanned += 1
+        try:
+            run = json.loads(p.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            orphans.append({"run_id": p.stem, "error": "run 文件损坏，无法判断断点"})
+            continue
+        if not isinstance(run, dict):
+            continue
+        state = run.get("state")
+        if state == "done":
+            continue
+        updated = run.get("updated_at")
+        if not isinstance(updated, (int, float)):
+            orphans.append({"run_id": run.get("run_id", p.stem),
+                            "state": state, "error": "缺 updated_at，无法判定是否孤儿"})
+            continue
+        if now - int(updated) <= threshold:
+            continue  # 活跃 run，不是孤儿
+        # 孤儿：报告断点 + 下一张证书要求（从已通过证书算出真值）
+        info = W.STATES.get(state, {})
+        orphans.append({
+            "run_id": run.get("run_id", p.stem),
+            "goal": run.get("goal"),
+            "state": state,
+            "idle_seconds": now - int(updated),
+            "passed": [h["state"] for h in run.get("history", [])],
+            "certificate_required": info.get("certificate"),
+            "required_fields": list(info.get("required", [])),
+            "expected_links": _expected_links(run, state),
+            "tools": list(info.get("tools", [])),
+            "turn_reminder": info.get("turn_reminder"),
+            "last_failure": (run.get("failures") or [None])[-1],
+            "resume": f"pipeline(action='status', run='{run.get('run_id', p.stem)}') 查断点后按证书要求交证书",
+        })
+
+    return {
+        "ok": True,
+        "scanned": scanned,
+        "orphan_count": len(orphans),
+        "orphans": orphans,
+        "idle_threshold_seconds": threshold,
+        "boundary": "只报告非 done 且超时的 run；不自动改状态、不假设证书仍有效，由 AI 判断能否续跑",
+    }
+
+
 def _cli() -> None:
     ap = argparse.ArgumentParser(description="P5 工位流水线编排器：整链执行 + 断点续跑")
-    ap.add_argument("action", choices=["start", "advance", "status", "verify"])
+    ap.add_argument("action", choices=["start", "advance", "status", "verify", "recover"])
     ap.add_argument("--goal", help="start 用：目标描述")
     ap.add_argument("--run", help="run_id（start 可省略，按 goal 内容哈希生成）")
     ap.add_argument("--cert", help="advance 用：证书 JSON 字符串或 @文件路径")
+    ap.add_argument("--idle-seconds", type=int, default=None,
+                    help="recover 用：孤儿判定空闲秒数，默认 3600")
     args = ap.parse_args()
 
     if args.action == "start":
@@ -342,6 +411,8 @@ def _cli() -> None:
         r = status(args.run or "")
     elif args.action == "verify":
         r = verify(args.run or "")
+    elif args.action == "recover":
+        r = recover(idle_seconds=args.idle_seconds)
     else:
         cert_text = args.cert or ""
         if cert_text.startswith("@"):

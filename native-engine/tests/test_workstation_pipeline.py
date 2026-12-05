@@ -180,6 +180,64 @@ class TestPipeline(unittest.TestCase):
         self.assertTrue(v["ok"], v)
         self.assertEqual(v["checked"], 4)
 
+    def test_recover_reports_only_stale_unfinished_runs(self):
+        """孤儿检测：只报非 done 且超时的 run，排除活跃和已完成。"""
+        import json as _json
+        import time as _time
+
+        def pass_all(rid):
+            r1 = self._pass_requirement(rid)
+            src = 'scene "d":\n    quality draft'
+            self._pass_creation(rid, r1["certificate"]["certificate_digest"], src)
+            self._pass_validation(rid, src)
+            self._pass_publishing(rid)
+
+        orphan = self._run_id("孤儿目标")
+        r1 = self._pass_requirement(orphan)
+        run = P._load(orphan)
+        run["updated_at"] = int(_time.time()) - 7200
+        (P.RUN_DIR / f"{orphan}.json").write_text(
+            _json.dumps(run, ensure_ascii=False), encoding="utf-8")
+
+        active = self._run_id("活跃目标")
+        done = self._run_id("完成目标")
+        pass_all(done)
+
+        r = P.recover()
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["scanned"], 3)
+        ids = [o["run_id"] for o in r["orphans"]]
+        self.assertEqual(ids, [orphan])
+        o = r["orphans"][0]
+        self.assertEqual(o["state"], "creation")
+        self.assertEqual(o["passed"], ["requirement"])
+        self.assertEqual(o["expected_links"]["spec_digest"],
+                         r1["certificate"]["certificate_digest"])
+        self.assertEqual(o["turn_reminder"], W.tools_for("creation")["turn_reminder"])
+        self.assertIn("status", o["resume"])
+        self.assertNotIn(active, ids)
+        self.assertNotIn(done, ids)
+
+    def test_recover_custom_idle_threshold(self):
+        """阈值可调：把 run 调到 10 秒前，只有阈值 < 10 才算孤儿。"""
+        import json as _json
+        import time as _time
+        rid = self._run_id("阈值目标")
+        run = P._load(rid)
+        run["updated_at"] = int(_time.time()) - 10
+        (P.RUN_DIR / f"{rid}.json").write_text(
+            _json.dumps(run, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(P.recover(idle_seconds=3600)["orphan_count"], 0)
+        self.assertEqual(P.recover(idle_seconds=5)["orphan_count"], 1)
+
+    def test_failure_and_status_carry_turn_reminder(self):
+        rid = self._run_id()
+        bad = P.advance(rid, {"goal": "x"})  # 缺 success_criteria
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["turn_reminder"], W.tools_for("requirement")["turn_reminder"])
+        s = P.status(rid)
+        self.assertEqual(s["turn_reminder"], W.tools_for("requirement")["turn_reminder"])
+
     def test_mcp_dispatch(self):
         r = M.handle_tool("pipeline", {"action": "start", "goal": "MCP 流水线"})
         self.assertTrue(r["ok"], r)
@@ -189,6 +247,9 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(s["state"], "requirement")
         v = M.handle_tool("pipeline", {"action": "verify", "run": rid})
         self.assertTrue(v["ok"], v)
+        rec = M.handle_tool("pipeline", {"action": "recover"})
+        self.assertTrue(rec["ok"], rec)
+        self.assertIn("orphans", rec)
 
 
 if __name__ == "__main__":
