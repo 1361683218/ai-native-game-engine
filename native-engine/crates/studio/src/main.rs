@@ -31,11 +31,20 @@ fn main() -> eframe::Result<()> {
 
 /// 注入中文字体 —— egui 默认字体不含 CJK，不装会显示成方块
 fn install_chinese_font(ctx: &egui::Context) {
+    // 优先纯 TTF（ab_glyph 对 TTC collection 支持有限），按平台从精确到通用排列。
     let candidates = [
+        // Windows 10/11 自带中文字体（纯 TTF，字形完整）
+        "C:/Windows/Fonts/Deng.ttf",            // 等线：现代无衬线，首选
+        "C:/Windows/Fonts/simhei.ttf",          // 黑体
+        "C:/Windows/Fonts/NotoSansSC-VF.ttf",   // 思源黑体（部分系统装了）
+        "C:/Windows/Fonts/msyh.ttc",            // 微软雅黑（TTC，回退）
+        // macOS
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/PingFang.ttc",
+        // Linux
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     ];
     let Some(path) = candidates.iter().find(|p| std::path::Path::new(p).exists()) else { return };
     let Ok(bytes) = std::fs::read(path) else { return };
