@@ -1494,6 +1494,43 @@ func _update(dt):
     }
 
     #[test]
+    fn typecheck_catches_builtin_arity_and_logic_operands() {
+        // 内建函数参数个数：`sqrt()` / `sqrt(1,2)` / `pow(2)` / `clamp(2,0)`
+        // 全是编译过运行才炸，AI 编译通过就误以为能跑。
+        let bad = [
+            ("sqrt 无参", "var x = sqrt()", "需要 1 个参数"),
+            ("sqrt 两参", "var x = sqrt(1, 2)", "需要 1 个参数"),
+            ("pow 一参", "var x = pow(2)", "需要 2 个参数"),
+            ("clamp 两参", "var x = clamp(2, 0)", "需要 3 个参数"),
+            ("length 无参", "var x = length()", "需要 1 个参数"),
+            ("distance 一参", "var x = distance(Vector3(1,2,3))", "需要 2 个参数"),
+            ("not 向量", "var a = Vector3(1,2,3)\n    var x = not a", "not 的操作数"),
+            ("向量 and 数字", "var a = Vector3(1,2,3)\n    var x = a and 1", "and/or 的操作数"),
+            ("字符串 or 数字", "var x = \"s\" or 1", "and/or 的操作数"),
+        ];
+        for (name, body, want) in bad {
+            let src = format!("scene \"d\":\n    quality draft\nfunc _update(dt):\n    {}\n", body);
+            let r = crate::compile_source(&src);
+            assert_eq!(r["ok"], false, "{} 应编译期拒绝: {}", name, r);
+            assert_eq!(r["stage"], "typecheck", "{} 应停在 typecheck: {}", name, r);
+            assert!(r["error"].as_str().unwrap_or("").contains(want),
+                    "{} 错误应含 '{}': {}", name, want, r);
+        }
+
+        // 合法写法零误伤：正确 arity、数字逻辑、用户顶层 func 遮蔽内建名
+        let good = [
+            "func _update(dt):\n    var x = sqrt(4)\n    var y = pow(2, 3)\n    var z = clamp(5, 0, 1)",
+            "func _update(dt):\n    var x = not 3\n    var y = 1 and 2",
+            "func sqrt(a, b):\n    return a + b\nfunc _update(dt):\n    persist r = sqrt(1, 2)",
+            "func length(x):\n    return x\nfunc _update(dt):\n    persist r = length(3)",
+        ];
+        for body in good {
+            let r = crate::compile_source(body);
+            assert_eq!(r["ok"], true, "合法写法被误伤: {} → {}", body, r);
+        }
+    }
+
+    #[test]
     fn array_bool_index_rejected_consistently() {
         // 读写下标语义统一：旧代码 a[flag]=9 能把 bool 当 1/0 写进去，
         // 但 a[flag] 读不出来——同样的下标写进去读不出，静默行为分裂。

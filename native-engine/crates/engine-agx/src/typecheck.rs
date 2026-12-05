@@ -94,7 +94,44 @@ fn definitely_non_num(t: Ty) -> bool {
     matches!(t, Ty::Str | Ty::Bool | Ty::Vector | Ty::Array | Ty::Dict)
 }
 
-fn infer(e: &Expr, env: &HashMap<String, Ty>) -> Ty {
+/// 内建函数的固定参数个数。对齐 VM 的 `vals.len()` 校验——个数不对必炸。
+/// 用户自定义 func 可遮蔽内建名，调用方会先排除被遮蔽的名字。
+fn builtin_arity(name: &str) -> Option<usize> {
+    match name {
+        // 1 参
+        "sin" | "cos" | "tan" | "sqrt" | "abs" | "floor" | "ceil" | "round"
+        | "rad" | "deg" | "asin" | "acos" | "log2" | "log10" | "ln" | "exp"
+        | "sign" | "f32" | "fract" | "length" | "normalize" => Some(1),
+        // 2 参
+        "min" | "max" | "hypot" | "atan2" | "pow" | "fmod" | "step" | "pingpong"
+        | "distance" | "dot" | "cross" => Some(2),
+        // 3 参
+        "clamp" | "lerp" | "smoothstep" => Some(3),
+        _ => None,
+    }
+}
+
+/// 收集用户自定义函数名——它们遮蔽同名内建，arity/类型检查必须跳过。
+fn collect_user_funcs(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
+    for st in stmts {
+        match &st.kind {
+            StmtKind::Func(name, _, body, _) => {
+                out.insert(name.clone());
+                collect_user_funcs(body, out);
+            }
+            StmtKind::Scene(_, body) | StmtKind::Contract(body) => collect_user_funcs(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// 检查上下文：变量类型 + 用户自定义函数名（遮蔽内建）。
+struct Ctx<'a> {
+    env: &'a HashMap<String, Ty>,
+    user_funcs: &'a std::collections::HashSet<String>,
+}
+
+fn infer(e: &Expr, ctx: &Ctx) -> Ty {
     match e {
         Expr::Num(_) => Ty::Num,
         Expr::Str(_) => Ty::Str,
@@ -102,19 +139,19 @@ fn infer(e: &Expr, env: &HashMap<String, Ty>) -> Ty {
         Expr::Vector3(_, _, _) => Ty::Vector,
         Expr::Array(_) => Ty::Array,
         Expr::Dict(_) => Ty::Dict,
-        Expr::Ident(s) => env.get(s).copied().unwrap_or(Ty::Unknown),
+        Expr::Ident(s) => ctx.env.get(s).copied().unwrap_or(Ty::Unknown),
         // 一元负号在 parser 里编码成 0 - x，结果必然是数字或向量——
         // 但 x 类型未知时保守返回 Unknown，不误伤。
-        Expr::Bin(a, op, b) if op == "-" && matches!(**a, Expr::Num(_)) => infer(b, env),
+        Expr::Bin(a, op, b) if op == "-" && matches!(**a, Expr::Num(_)) => infer(b, ctx),
         _ => Ty::Unknown,
     }
 }
 
 /// 检查一个表达式，返回首条确定错配。
-fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
+fn check_expr(e: &Expr, ctx: &Ctx) -> Option<(String, String)> {
     match e {
         Expr::Bin(a, op, b) => {
-            let (ta, tb) = (infer(a, env), infer(b, env));
+            let (ta, tb) = (infer(a, ctx), infer(b, ctx));
             let str_arith = ta == Ty::Str || tb == Ty::Str;
             let vec_unsupported = ta == Ty::Vector || tb == Ty::Vector;
             // 数组支持 + - * /（VM 当向量逐元素算），但 % ** 和比较大小不支持。
@@ -152,20 +189,45 @@ fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
                     "字典不能参与算术运算".into(),
                     "用 d[key] 取出值再运算".into(),
                 )),
+                // 逻辑运算的操作数必须能求真假（数字/布尔）。not 编码成 Bool(false) ! x，
+                // 左是常量不算，只查右；and/or 两边都查。
+                "!" if matches!(tb, Ty::Str | Ty::Vector | Ty::Array | Ty::Dict) => Some((
+                    "not 的操作数必须是布尔或数字".into(),
+                    "用比较表达式如 not (i > 3)".into(),
+                )),
+                "and" | "or"
+                    if matches!(ta, Ty::Str | Ty::Vector | Ty::Array | Ty::Dict)
+                    || matches!(tb, Ty::Str | Ty::Vector | Ty::Array | Ty::Dict) => Some((
+                    "and/or 的操作数必须是布尔或数字".into(),
+                    "用比较表达式如 (i > 3) and (j < 5)".into(),
+                )),
                 _ => None,
             };
             if bad.is_some() {
                 return bad;
             }
             // 递归：先左后右，子节点错配也要抓
-            if let Some(x) = check_expr(a, env) { return Some(x); }
-            check_expr(b, env)
+            if let Some(x) = check_expr(a, ctx) { return Some(x); }
+            check_expr(b, ctx)
         }
         Expr::Call(f, args) => {
+            // 用户自定义 func 遮蔽内建时，按用户函数的签名（静态未知）放过，不按内建 arity 检查。
+            let shadowed = ctx.user_funcs.contains(f);
+            if !shadowed {
+                if let Some(want) = builtin_arity(f) {
+                    if args.len() != want {
+                        return Some((
+                            format!("函数 {} 需要 {} 个参数，实际给了 {}", f, want, args.len()),
+                            format!("写成 {}({})", f,
+                                    (0..want).map(|i| format!("a{}", i)).collect::<Vec<_>>().join(", ")),
+                        ));
+                    }
+                }
+            }
             // 数值函数：参数是数字，传向量/字符串/数组/字典 → VM "参数需要数字"
-            if numeric_fn(f) {
+            if numeric_fn(f) && !shadowed {
                 for a in args {
-                    if definitely_non_num(infer(a, env)) {
+                    if definitely_non_num(infer(a, ctx)) {
                         return Some((
                             format!("函数 {} 的参数必须是数字", f),
                             "向量拆分量（v.x/v.y/v.z）或 length(v)；字符串转数字再传".into(),
@@ -175,9 +237,9 @@ fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
             }
             // 向量函数：参数必须是 Vector3，传数字/字符串 → VM "期望 Vector3"。
             // 数组放行（长度 3 的数组就是 Vector3，静态无法确定长度，交给运行时）。
-            if vector_fn(f) {
+            if vector_fn(f) && !shadowed {
                 for a in args {
-                    let t = infer(a, env);
+                    let t = infer(a, ctx);
                     if matches!(t, Ty::Num | Ty::Str | Ty::Bool | Ty::Dict) {
                         return Some((
                             format!("函数 {} 的参数必须是 Vector3", f),
@@ -187,13 +249,13 @@ fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
                 }
             }
             for a in args {
-                if let Some(x) = check_expr(a, env) { return Some(x); }
+                if let Some(x) = check_expr(a, ctx) { return Some(x); }
             }
             None
         }
         Expr::Index(a, b) => {
-            let tb = infer(b, env);
-            let ta = infer(a, env);
+            let tb = infer(b, ctx);
+            let ta = infer(a, ctx);
             // 字符串不支持下标访问（s[0] → VM "下标访问类型不对"）
             if ta == Ty::Str {
                 return Some((
@@ -208,60 +270,62 @@ fn check_expr(e: &Expr, env: &HashMap<String, Ty>) -> Option<(String, String)> {
                     "用 arr[i]，i 是整数变量；bool/字符串/向量都不能当下标".into(),
                 ));
             }
-            check_expr(a, env).or_else(|| check_expr(b, env))
+            check_expr(a, ctx).or_else(|| check_expr(b, ctx))
         }
         Expr::Vector3(a, b, c) => {
             for x in [a, b, c] {
-                if let Some(e) = check_expr(x, env) { return Some(e); }
+                if let Some(e) = check_expr(x, ctx) { return Some(e); }
             }
             None
         }
         Expr::Array(items) => {
             for x in items {
-                if let Some(e) = check_expr(x, env) { return Some(e); }
+                if let Some(e) = check_expr(x, ctx) { return Some(e); }
             }
             None
         }
         Expr::Dict(items) => {
             for (_, x) in items {
-                if let Some(e) = check_expr(x, env) { return Some(e); }
+                if let Some(e) = check_expr(x, ctx) { return Some(e); }
             }
             None
         }
         Expr::Ternary(a, b, c) => {
             for x in [a, b, c] {
-                if let Some(e) = check_expr(x, env) { return Some(e); }
+                if let Some(e) = check_expr(x, ctx) { return Some(e); }
             }
             None
         }
         Expr::Method(base, _, args) => {
-            if let Some(e) = check_expr(base, env) { return Some(e); }
+            if let Some(e) = check_expr(base, ctx) { return Some(e); }
             for a in args {
-                if let Some(e) = check_expr(a, env) { return Some(e); }
+                if let Some(e) = check_expr(a, ctx) { return Some(e); }
             }
             None
         }
-        Expr::EntityIndex(_, idx, _) => check_expr(idx, env),
+        Expr::EntityIndex(_, idx, _) => check_expr(idx, ctx),
         Expr::Lambda(_, _, body) => match body.as_ref() {
-            LambdaBody::Expr(e) => check_expr(e, env),
+            LambdaBody::Expr(e) => check_expr(e, ctx),
             LambdaBody::Block(_) => None, // 块体内部局部绑定复杂，保守放过
         },
         _ => None,
     }
 }
 
-fn check_stmts(stmts: &[Stmt], env: &mut HashMap<String, Ty>) -> Option<TypeViolation> {
+fn check_stmts(stmts: &[Stmt], env: &mut HashMap<String, Ty>,
+               user_funcs: &std::collections::HashSet<String>) -> Option<TypeViolation> {
     for st in stmts {
-        if let Some(v) = check_stmt(st, env) {
+        if let Some(v) = check_stmt(st, env, user_funcs) {
             return Some(v);
         }
         // 局部绑定进符号表——让 var d = Vector3(...) 后续 d % 2 被抓到
+        let ctx = Ctx { env, user_funcs };
         match &st.kind {
             StmtKind::Var(name, e, _) | StmtKind::Persist(name, e, _) => {
-                env.insert(name.clone(), infer(e, env));
+                env.insert(name.clone(), infer(e, &ctx));
             }
             StmtKind::Const(name, e, _) => {
-                env.insert(name.clone(), infer(e, env));
+                env.insert(name.clone(), infer(e, &ctx));
             }
             _ => {}
         }
@@ -271,12 +335,14 @@ fn check_stmts(stmts: &[Stmt], env: &mut HashMap<String, Ty>) -> Option<TypeViol
 
 /// 检查单条语句。返回带真实行号的违规——递归进 Func/Scene 时保留内层语句自己的行，
 /// 不能用外层定义行覆盖（否则 _update 里的错配总报到 func 那一行）。
-fn check_stmt(st: &Stmt, env: &HashMap<String, Ty>) -> Option<TypeViolation> {
+fn check_stmt(st: &Stmt, env: &HashMap<String, Ty>,
+              user_funcs: &std::collections::HashSet<String>) -> Option<TypeViolation> {
+    let ctx = Ctx { env, user_funcs };
     let at = |msg: String, next: String| Some(TypeViolation { line: st.line, msg, next });
     match &st.kind {
         StmtKind::Var(_, e, ty) | StmtKind::Persist(_, e, ty) | StmtKind::Const(_, e, ty) => {
             if let Some(spec) = ty {
-                let t = infer(e, env);
+                let t = infer(e, &ctx);
                 if !annotation_compatible(t, spec) {
                     return at(
                         format!("类型注解不符：声明为 {}，实际是 {}", annotation_name(spec), ty_name(t)),
@@ -284,26 +350,26 @@ fn check_stmt(st: &Stmt, env: &HashMap<String, Ty>) -> Option<TypeViolation> {
                     );
                 }
             }
-            check_expr(e, env).and_then(|(msg, next)| at(msg, next))
+            check_expr(e, &ctx).and_then(|(msg, next)| at(msg, next))
         }
         StmtKind::Assign(_, e) | StmtKind::Return(e) | StmtKind::Assert(e) => {
-            check_expr(e, env).and_then(|(msg, next)| at(msg, next))
+            check_expr(e, &ctx).and_then(|(msg, next)| at(msg, next))
         }
         StmtKind::Call(_, args) => {
             for a in args {
-                if let Some(x) = check_expr(a, env) { return at(x.0, x.1); }
+                if let Some(x) = check_expr(a, &ctx) { return at(x.0, x.1); }
             }
             None
         }
         // 循环体/分支里的绑定可能依赖运行时，符号表不完整——只检查已有的确定项，
         // 不往 env 写入循环变量，避免误伤。
-        StmtKind::ForEach(_, e, _body) => check_expr(e, env).and_then(|(msg, next)| at(msg, next)),
-        StmtKind::Match(e, _) => check_expr(e, env).and_then(|(msg, next)| at(msg, next)),
+        StmtKind::ForEach(_, e, _body) => check_expr(e, &ctx).and_then(|(msg, next)| at(msg, next)),
+        StmtKind::Match(e, _) => check_expr(e, &ctx).and_then(|(msg, next)| at(msg, next)),
         // 深入函数体/场景体——错配绝大多数在 _update 里。
         // 用克隆 env：函数局部变量不污染外层；内层违规带自己的行号。
         StmtKind::Scene(_, body) | StmtKind::Contract(body) => {
             let mut inner = env.clone();
-            check_stmts(body, &mut inner)
+            check_stmts(body, &mut inner, user_funcs)
         }
         StmtKind::Func(_, params, body, defaults) => {
             let mut inner = env.clone();
@@ -311,10 +377,11 @@ fn check_stmt(st: &Stmt, env: &HashMap<String, Ty>) -> Option<TypeViolation> {
             for p in params {
                 inner.insert(p.clone(), Ty::Unknown);
             }
+            let inner_ctx = Ctx { env: &inner, user_funcs };
             for (_, e) in defaults {
-                if let Some(x) = check_expr(e, &inner) { return at(x.0, x.1); }
+                if let Some(x) = check_expr(e, &inner_ctx) { return at(x.0, x.1); }
             }
-            check_stmts(body, &mut inner)
+            check_stmts(body, &mut inner, user_funcs)
         }
         _ => None,
     }
@@ -322,6 +389,9 @@ fn check_stmt(st: &Stmt, env: &HashMap<String, Ty>) -> Option<TypeViolation> {
 
 /// 扫原始 AST，返回首条确定错配。调用方在 expand 之前跑。
 pub fn check(ast: &[Stmt]) -> Option<TypeViolation> {
+    // 用户自定义 func 可遮蔽内建名（如 func sqrt(a,b)），被遮蔽的名字不按内建 arity/类型检查。
+    let mut user_funcs = std::collections::HashSet::new();
+    collect_user_funcs(ast, &mut user_funcs);
     let mut env: HashMap<String, Ty> = HashMap::new();
-    check_stmts(ast, &mut env)
+    check_stmts(ast, &mut env, &user_funcs)
 }
