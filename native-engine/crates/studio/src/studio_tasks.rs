@@ -10,7 +10,11 @@ use std::sync::mpsc::Sender;
 const SYSTEM_PROMPT: &str = r#"你是 AGX 游戏引擎的专家程序员。输出**完整可编译的 .agx 源码**。
 
 ## 语言要点（严格遵守）
-- `scene "name":` + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=Vector3(r,g,b))`、`add_model`、`add_light`
+- `scene "name":` + `func _ready():` 搭场景：`add_entity(id, shape, Vector3(...), color=Vector3(r,g,b))`、`add_model`
+  - **灯光签名（写错就编译失败）**：`add_light(Vector3(x,y,z), Vector3(r,g,b), radius=3, intensity=1)`。
+    第 1 个是位置 Vector3、第 2 个是颜色 Vector3，**没有 id、没有方向参数**；radius/intensity 是数字。
+    错误写法 `add_light("sun", Vector3(...), intensity=1.2)` 会把字符串当位置，编译期报"期望 Vector3"。
+    最多 4 盏灯。
 - `func _update(dt):` 每帧逻辑：
   - `persist x = 0` 跨帧持久（分数/速度/方向）；`var x = expr` 每帧重算
   - 实体读写：`player.position.x = player.position.x + ...`、`gem.color.r`
