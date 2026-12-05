@@ -124,6 +124,25 @@ class TestPipeline(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertTrue(any("行为证书" in e for e in r["errors"]), r["errors"])
 
+    def test_done_run_rejects_further_advance(self):
+        """已完成的 run 不能再交证书——否则往 done 后追加，破坏整链顺序。"""
+        rid = self._run_id()
+        r1 = self._pass_requirement(rid)
+        r2 = self._pass_creation(rid, r1["certificate"]["certificate_digest"])
+        src = 'scene "d":\n    quality draft'
+        r3 = self._pass_validation(rid, src)
+        self.assertTrue(r3["ok"])
+        r4 = self._pass_publishing(rid)
+        self.assertTrue(r4["done"])
+        extra = self._pass_publishing(rid)
+        self.assertFalse(extra["ok"])
+        self.assertTrue(extra["done"])
+        self.assertIn("已完成", extra["error"])
+        # 整链仍可复核，history 没被污染
+        v = P.verify(rid)
+        self.assertTrue(v["ok"], v)
+        self.assertEqual(v["checked"], 4)
+
     def test_mcp_dispatch(self):
         r = M.handle_tool("pipeline", {"action": "start", "goal": "MCP 流水线"})
         self.assertTrue(r["ok"], r)

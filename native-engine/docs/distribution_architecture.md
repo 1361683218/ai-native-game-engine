@@ -162,6 +162,17 @@ python3 tools/pipeline.py verify --run <id>
 `workflow/` 是运行时产物（run 状态），已加入 .gitignore，不提交。
 MCP `workstation` 与 `pipeline` 同属 `workflow` 工具组：前者做无状态单步教学，后者做有状态整链编排。
 
+**端到端验收**（`tools/pipeline_e2e.py`，v10.11）：不喂伪造证书，让真工具链走完整条链——
+`list_capabilities`（查真实能力）→ `gene_compose`（真 AGX 源码）→ `playability_check`（真 fitness）
+→ `publish_game`（真封印 + 冒烟 + agx-publish/1 证书）→ `pipeline.verify`（整链复核）。
+每步证书字段取自工具真实返回，上游 digest 真绑定；失败定位到具体工位。
+run_id 用 name 派生（同名重跑幂等回断点，异名独立 run），发布产物默认 private 不污染公开索引。
+
+```bash
+python3 tools/pipeline_e2e.py --name my_e2e
+python3 tests/test_pipeline_e2e.py   # 可重复验收
+```
+
 ## 三、游戏胶囊（解决兼容与作者权益）
 
 胶囊 = 内容哈希寻址的自包含包，四层：

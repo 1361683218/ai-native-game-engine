@@ -145,6 +145,13 @@ def advance(run_id: str, certificate: Any) -> dict[str, Any]:
     state = run.get("state")
     if state not in W.STATES:
         return _err(run_id, f"run 状态异常: {state}", next_step="pipeline(action='verify') 查整链")
+    if state == "done":
+        # 已完成的 run 不能继续交证书——否则会往 done 后重复追加证书、破坏整链顺序。
+        # 同 goal 重开是幂等回断点查看，不是重跑一条已完成的链。
+        return {"ok": False, "run_id": run_id, "state": "done", "done": True,
+                "error": "run 已完成，不能继续推进",
+                "next": f"pipeline(action='verify', run='{run_id}') 复核整链；"
+                        "要重跑请用新 goal 或显式 run_id"}
 
     # 格式校验复用 P3，语义不改；这里再叠真血缘绑定。
     normalized, errors = W.validate_certificate(state, certificate)
