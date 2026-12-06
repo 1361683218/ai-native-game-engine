@@ -23,6 +23,18 @@ pub struct ChatMsg {
 #[derive(Clone, PartialEq)]
 pub enum Role { User, Ai, System }
 
+/// 时间线里的一行：一个后台阶段的完整生命周期。
+#[derive(Clone)]
+pub struct StepLine {
+    pub id: String,
+    pub label: String,
+    pub state: StepState,
+    pub detail: String,
+    pub ms: u128,
+}
+#[derive(Clone, PartialEq)]
+pub enum StepState { Running, Ok, Err }
+
 /// 服务商预设：选择后自动填好接口地址与模型路由，用户只需填 Key。
 pub(crate) struct ProviderPreset {
     pub key: &'static str,
@@ -61,6 +73,12 @@ pub(crate) fn preset(key: &str) -> &'static ProviderPreset {
 /// 后台任务结果
 pub enum TaskResult {
     Log(String),
+    /// 过程可见：一个阶段的开始。UI 显示步骤时间线，不再只有"处理中…"。
+    StepStart { id: String, label: String },
+    /// 过程可见：阶段结束。ms 为耗时，ok 决定打勾还是打叉。
+    StepDone { id: String, label: String, ok: bool, detail: String, ms: u128 },
+    /// AI 流式输出的一小段原文（SSE delta），实时进对话区。
+    AiDelta(String),
     Generated(String),
     Compiled(Result<serde_json::Value, String>),
     VmDone(Result<serde_json::Value, String>),
@@ -86,6 +104,9 @@ pub struct StudioApp {
     step_error: Option<usize>,
     busy: bool,
     auto_chain: bool,
+    // 过程可见：步骤时间线（id/标签/状态/耗时/详情）+ AI 流式缓冲区
+    timeline: Vec<StepLine>,
+    ai_stream: String,
     preview: Option<egui::TextureHandle>,
     // 工程树缓存
     explorer_cache: Vec<(String, std::path::PathBuf)>,
@@ -124,6 +145,8 @@ impl StudioApp {
             step_error: None,
             busy: false,
             auto_chain: false,
+            timeline: Vec::new(),
+            ai_stream: String::new(),
             preview: None,
             explorer_cache: Vec::new(),
             dock,
@@ -159,10 +182,39 @@ impl StudioApp {
         while let Ok(r) = self.rx.try_recv() {
             match r {
                 TaskResult::Log(s) => self.log(s),
+                TaskResult::StepStart { id, label } => {
+                    // 同一阶段重跑：更新原行，不追加重复行。
+                    if let Some(line) = self.timeline.iter_mut().find(|l| l.id == id) {
+                        line.state = StepState::Running;
+                        line.detail.clear();
+                        line.ms = 0;
+                    } else {
+                        self.timeline.push(StepLine { id, label, state: StepState::Running,
+                                                     detail: String::new(), ms: 0 });
+                    }
+                    if self.timeline.len() > 24 { self.timeline.remove(0); }
+                }
+                TaskResult::StepDone { id, label, ok, detail, ms } => {
+                    if let Some(line) = self.timeline.iter_mut().find(|l| l.id == id) {
+                        line.state = if ok { StepState::Ok } else { StepState::Err };
+                        line.label = label;
+                        line.detail = detail;
+                        line.ms = ms;
+                    }
+                }
+                TaskResult::AiDelta(text) => {
+                    self.ai_stream.push_str(&text);
+                    // 限长：极端情况下模型输出失控不能撑爆 UI。
+                    if self.ai_stream.len() > 40_000 {
+                        self.ai_stream = self.ai_stream.chars().rev().take(20_000).collect::<String>()
+                            .chars().rev().collect();
+                    }
+                }
                 TaskResult::Generated(src) => {
                     self.source = src.clone();
                     self.step = 2;
                     self.busy = false;
+                    self.ai_stream.clear();  // 流式文本已落地为源码，不留半截缓冲
                     self.chat.push(ChatMsg { role: Role::Ai,
                         text: format!("已生成游戏代码（{} 字符）。「源码」面板可查看，下一步点「编译检查」。", src.len()) });
                 }
@@ -377,6 +429,40 @@ impl StudioApp {
         if ui.add_enabled(self.step >= 2 && !self.busy, egui::Button::new("一键：编译→验证→预览")).clicked() {
             self.auto_chain = true;
             self.compile();
+        }
+
+        // 过程可见：AI 正在写的原文 + 步骤时间线（WorkBuddy 式"看得见模型在干嘛"）
+        if !self.ai_stream.is_empty() {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.colored_label(egui::Color32::from_rgb(167,139,250), "✎ AI 正在写");
+                if self.busy { ui.spinner(); }
+                ui.label(egui::RichText::new(format!("{} 字符", self.ai_stream.len())).small().weak());
+            });
+            egui::ScrollArea::vertical().max_height(110.0).stick_to_bottom(true)
+                .show(ui, |ui| { ui.monospace(&self.ai_stream); });
+        }
+        if !self.timeline.is_empty() {
+            ui.separator();
+            ui.collapsing(format!("执行过程（{} 步）", self.timeline.len()), |ui| {
+                for line in &self.timeline {
+                    ui.horizontal(|ui| {
+                        let (mark, color) = match line.state {
+                            StepState::Running => ("◌", egui::Color32::from_rgb(56,189,248)),
+                            StepState::Ok => ("✓", egui::Color32::from_rgb(74,222,128)),
+                            StepState::Err => ("✗", egui::Color32::from_rgb(248,113,113)),
+                        };
+                        ui.colored_label(color, mark);
+                        ui.label(&line.label);
+                        if line.ms > 0 {
+                            ui.label(egui::RichText::new(format!("{}ms", line.ms)).small().weak());
+                        }
+                    });
+                    if !line.detail.is_empty() {
+                        ui.label(egui::RichText::new(format!("   {}", line.detail)).small().weak());
+                    }
+                }
+            });
         }
         if self.busy { ui.label(egui::RichText::new("● 处理中…").color(egui::Color32::from_rgb(56,189,248))); }
     }

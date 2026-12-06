@@ -16,6 +16,13 @@ fn drain(rx: &std::sync::mpsc::Receiver<TaskResult>) {
     while let Ok(r) = rx.try_recv() {
         match r {
             TaskResult::Log(s) => println!("  {}", s),
+            TaskResult::StepStart { .. } => {}
+            TaskResult::StepDone { label, ok, detail, ms, .. } => {
+                let mark = if ok { "✓" } else { "✗" };
+                println!("  {} {} ({}ms) {}", mark, label, ms, detail);
+            }
+            // CLI 不逐段刷屏（会淹没日志），只累计长度，结束时汇报。
+            TaskResult::AiDelta(_) => {}
             TaskResult::Compiled(Ok(_)) => println!("  ✓ 编译通过"),
             TaskResult::Compiled(Err(e)) => println!("  ✗ 编译失败: {}", e),
             TaskResult::VmDone(Ok(_)) => println!("  ✓ VM 跑通"),

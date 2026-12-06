@@ -23,6 +23,10 @@ class TestStudioCLI(unittest.TestCase):
         for marker in ("[1/4] AI 生成", "[2/4] 编译检查", "✓ 编译通过",
                        "[3/4] VM 逻辑验证", "✓ VM 跑通", "[4/4] 渲染预览", "✓ 预览"):
             self.assertIn(marker, r.stdout, f"缺少步骤: {marker}\n{r.stdout}")
+        # 过程可见：每个阶段都带耗时，用户不再只看到黑盒"处理中"。
+        import re
+        steps = re.findall(r"✓ (生成|编译|VM 验证|渲染预览|写入源码) \(\d+ms\)", r.stdout)
+        self.assertGreaterEqual(len(steps), 3, f"步骤时间线缺失: {r.stdout}")
         self.assertTrue((WORK / "test-flow.agx").exists())
         self.assertTrue((WORK / "preview.png").exists())
 

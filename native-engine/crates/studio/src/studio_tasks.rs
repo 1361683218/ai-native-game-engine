@@ -3,6 +3,7 @@
 
 use crate::studio_app::TaskResult;
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Sender;
@@ -145,59 +146,155 @@ pub fn generate(
     tx: Sender<TaskResult>, provider: String, base_url: String, model: String,
     api_key: String, name: String, prompt: String,
 ) {
-    let result = (|| -> Result<String, String> {
-        if provider == "mock" {
-            let mut src = include_str!("../../../games/collector.agx").to_string();
-            src = src.replacen("scene \"collector\":", &format!("scene \"{}\":", name), 1);
-            return Ok(src);
+    use std::time::Instant;
+
+    let step = |id: &str| {
+        let _ = tx.send(TaskResult::StepStart { id: id.into(), label: id.into() });
+        Instant::now()
+    };
+    let done = |id: &str, label: &str, ok: bool, detail: String, t0: Instant| {
+        let _ = tx.send(TaskResult::StepDone { id: id.into(), label: label.into(),
+            ok, detail, ms: t0.elapsed().as_millis() });
+    };
+
+    if provider == "mock" {
+        let t0 = step("生成");
+        let mut src = include_str!("../../../games/collector.agx").to_string();
+        src = src.replacen("scene \"collector\":", &format!("scene \"{}\":", name), 1);
+        done("生成", "生成（演示模板）", true, format!("{} 字符", src.len()), t0);
+        let _ = std::fs::write(work_dir().join(format!("{}.agx", name)), &src);
+        let _ = tx.send(TaskResult::Generated(src));
+        return;
+    }
+    if api_key.is_empty() {
+        let _ = tx.send(TaskResult::Log("[AI] ✗ 请先填 API Key（或选演示模式）".into()));
+        let _ = tx.send(TaskResult::Done);
+        return;
+    }
+
+    let url = if provider == "anthropic" {
+        format!("{}/messages", base_url.trim_end_matches('/'))
+    } else {
+        format!("{}/chat/completions", base_url.trim_end_matches('/'))
+    };
+    let sys = format!("{}\n用户需求：{}\n游戏名：{}", SYSTEM_PROMPT, prompt, name);
+    // OpenAI 兼容（DeepSeek 属于此类）走 SSE 流式；Anthropic 暂用一次性响应。
+    let stream = provider != "anthropic";
+    let body = if provider == "anthropic" {
+        json!({"model": model, "max_tokens": 4096, "system": sys,
+               "messages": [{"role":"user","content":"请输出 .agx 源码"}]})
+    } else {
+        json!({"model": model, "temperature": 0.7, "stream": stream,
+               "messages": [{"role":"system","content":sys},
+                            {"role":"user","content":"请输出 .agx 源码"}]})
+    };
+
+    let t_http = step("连接模型");
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(120)).build() {
+        Ok(c) => c,
+        Err(e) => {
+            done("连接模型", "连接模型", false, e.to_string(), t_http);
+            let _ = tx.send(TaskResult::Done);
+            return;
         }
-        if api_key.is_empty() { return Err("请先填 API Key（或选演示模式）".into()); }
-        let url = if provider == "anthropic" {
-            format!("{}/messages", base_url.trim_end_matches('/'))
-        } else {
-            format!("{}/chat/completions", base_url.trim_end_matches('/'))
-        };
-        let sys = format!("{}\n用户需求：{}\n游戏名：{}", SYSTEM_PROMPT, prompt, name);
-        let body = if provider == "anthropic" {
-            json!({"model": model, "max_tokens": 4096, "system": sys,
-                   "messages": [{"role":"user","content":"请输出 .agx 源码"}]})
-        } else {
-            json!({"model": model, "temperature": 0.7,
-                   "messages": [{"role":"system","content":sys},
-                                {"role":"user","content":"请输出 .agx 源码"}]})
-        };
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(120)).build()
-            .map_err(|e| format!("HTTP 客户端失败: {}", e))?;
-        let mut req = client.post(&url);
-        if provider == "anthropic" {
-            req = req.header("x-api-key", &api_key).header("anthropic-version", "2023-06-01");
-        } else {
-            req = req.header("authorization", format!("Bearer {}", api_key));
+    };
+    let mut req = client.post(&url);
+    if provider == "anthropic" {
+        req = req.header("x-api-key", &api_key).header("anthropic-version", "2023-06-01");
+    } else {
+        req = req.header("authorization", format!("Bearer {}", api_key));
+    }
+    let resp = match req.json(&body).send() {
+        Ok(r) => r,
+        Err(e) => {
+            done("连接模型", "连接模型", false, e.to_string(), t_http);
+            let _ = tx.send(TaskResult::Done);
+            return;
         }
-        let resp = req.json(&body).send().map_err(|e| format!("API 调用失败: {}", e))?;
-        let status = resp.status();
-        let text = resp.text().map_err(|e| format!("读取响应失败: {}", e))?;
-        if !status.is_success() { return Err(format!("API {} : {}", status, &text[..text.len().min(200)])); }
-        let data: Value = serde_json::from_str(&text).map_err(|e| format!("解析响应失败: {}", e))?;
-        let content = if provider == "anthropic" {
-            data.get("content").and_then(|c| c.as_array())
-                .and_then(|a| a.first()).and_then(|x| x.get("text")).and_then(|t| t.as_str())
-        } else {
-            data.pointer("/choices/0/message/content").and_then(|c| c.as_str())
-        }.ok_or_else(|| "响应里没有内容".to_string())?;
-        Ok(extract_agx(content))
-    })();
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let mut buf = String::new();
+        let _ = resp.take(400).read_to_string(&mut buf);
+        done("连接模型", "连接模型", false, format!("HTTP {} {}", status, buf), t_http);
+        let _ = tx.send(TaskResult::Done);
+        return;
+    }
+    done("连接模型", "连接模型", true, format!("HTTP {} · {}", status, model), t_http);
+
+    let t_gen = step("AI 生成代码");
+    let result = if stream { stream_agx(resp, &tx) } else { oneshot_agx(resp, provider) };
     match result {
-        Ok(src) => {
+        Ok((src, chunks)) => {
+            done("AI 生成代码", "AI 生成代码", true,
+                 format!("{} 字符 / {} 段流式输出", src.len(), chunks), t_gen);
+            let t_write = step("写入源码");
             let _ = std::fs::write(work_dir().join(format!("{}.agx", name)), &src);
+            done("写入源码", "写入源码", true, format!("{}.agx", name), t_write);
             let _ = tx.send(TaskResult::Generated(src));
         }
         Err(e) => {
+            done("AI 生成代码", "AI 生成代码", false, e.clone(), t_gen);
             let _ = tx.send(TaskResult::Log(format!("[AI] ✗ {}", e)));
             let _ = tx.send(TaskResult::Done);
         }
     }
+}
+
+/// 读 OpenAI 兼容的 SSE 流：每段 delta 立刻推给 UI，最后拼回完整文本。
+fn stream_agx(mut resp: reqwest::blocking::Response,
+              tx: &Sender<TaskResult>) -> Result<(String, usize), String> {
+    let mut raw = String::new();
+    let mut out = String::new();
+    let mut chunks = 0usize;
+    loop {
+        let mut buf = [0u8; 4096];
+        let n = resp.read(&mut buf).map_err(|e| format!("读取流失败: {}", e))?;
+        if n == 0 { break; }
+        raw.push_str(&String::from_utf8_lossy(&buf[..n]));
+        // 按行处理完整的 data: 行，残留留到下一轮。
+        while let Some(pos) = raw.find('\n') {
+            let line: String = raw.drain(..=pos).collect();
+            let line = line.trim();
+            if !line.starts_with("data:") { continue; }
+            let payload = line[5..].trim();
+            if payload == "[DONE]" { continue; }
+            let data: Value = match serde_json::from_str(payload) {
+                Ok(v) => v,
+                Err(_) => continue,  // 心跳/注释行，跳过
+            };
+            let delta = data.pointer("/choices/0/delta/content").and_then(|v| v.as_str())
+                .or_else(|| data.pointer("/choices/0/message/content").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            if delta.is_empty() { continue; }
+            chunks += 1;
+            out.push_str(delta);
+            let _ = tx.send(TaskResult::AiDelta(delta.to_string()));
+        }
+    }
+    if out.is_empty() {
+        // 服务端没给流式内容（可能忽略了 stream:true）——回退解析整段。
+        return oneshot_agx_text(&raw, "openai").map(|s| (s, 0));
+    }
+    Ok((extract_agx(&out), chunks))
+}
+
+fn oneshot_agx(resp: reqwest::blocking::Response, provider: String)
+    -> Result<(String, usize), String> {
+    let text = resp.text().map_err(|e| format!("读取响应失败: {}", e))?;
+    oneshot_agx_text(&text, &provider).map(|s| (s, 0))
+}
+
+fn oneshot_agx_text(text: &str, provider: &str) -> Result<String, String> {
+    let data: Value = serde_json::from_str(text).map_err(|e| format!("解析响应失败: {}", e))?;
+    let content = if provider == "anthropic" {
+        data.get("content").and_then(|c| c.as_array())
+            .and_then(|a| a.first()).and_then(|x| x.get("text")).and_then(|t| t.as_str())
+    } else {
+        data.pointer("/choices/0/message/content").and_then(|c| c.as_str())
+    }.ok_or_else(|| "响应里没有内容".to_string())?;
+    Ok(extract_agx(content))
 }
 
 fn run_cmd(cmd: &mut Command) -> Result<Value, String> {
@@ -210,46 +307,96 @@ fn run_cmd(cmd: &mut Command) -> Result<Value, String> {
 }
 
 pub fn compile(tx: Sender<TaskResult>, source: String) {
+    use std::time::Instant;
+    let _ = tx.send(TaskResult::StepStart { id: "编译".into(), label: "编译".into() });
+    let t0 = Instant::now();
     let p = work_dir().join("current.agx");
     let _ = std::fs::write(&p, &source);
     let r = run_cmd(Command::new(agxc()).arg(&p));
+    let ms = t0.elapsed().as_millis();
     match r {
-        Ok(v) if v.get("ok") == Some(&json!(true)) => { let _ = tx.send(TaskResult::Compiled(Ok(v))); }
-        Ok(v) => { let _ = tx.send(TaskResult::Compiled(Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("编译失败").to_string()))); }
-        Err(e) => { let _ = tx.send(TaskResult::Compiled(Err(e))); }
+        Ok(v) if v.get("ok") == Some(&json!(true)) => {
+            let n = v.pointer("/scene/entities").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+            let _ = tx.send(TaskResult::StepDone { id: "编译".into(), label: "编译".into(),
+                ok: true, detail: format!("{} 个实体", n), ms });
+            let _ = tx.send(TaskResult::Compiled(Ok(v)));
+        }
+        Ok(v) => {
+            let e = v.get("error").and_then(|x| x.as_str()).unwrap_or("编译失败").to_string();
+            let _ = tx.send(TaskResult::StepDone { id: "编译".into(), label: "编译".into(),
+                ok: false, detail: e.clone(), ms });
+            let _ = tx.send(TaskResult::Compiled(Err(e)));
+        }
+        Err(e) => {
+            let _ = tx.send(TaskResult::StepDone { id: "编译".into(), label: "编译".into(),
+                ok: false, detail: e.clone(), ms });
+            let _ = tx.send(TaskResult::Compiled(Err(e)));
+        }
     }
 }
 
 pub fn vm(tx: Sender<TaskResult>, source: String, frames: usize) {
+    use std::time::Instant;
+    let _ = tx.send(TaskResult::StepStart { id: "VM 验证".into(), label: "VM 验证".into() });
+    let t0 = Instant::now();
     let p = work_dir().join("current.agx");
     let _ = std::fs::write(&p, &source);
     let r = run_cmd(Command::new(agxc()).arg("--vm").arg(&p)
         .arg("--frames").arg(frames.to_string()).arg("--dt").arg("0.1"));
+    let ms = t0.elapsed().as_millis();
     match r {
-        Ok(v) if v.get("ok") == Some(&json!(true)) => { let _ = tx.send(TaskResult::VmDone(Ok(v))); }
-        Ok(v) => { let _ = tx.send(TaskResult::VmDone(Err(v.get("error").and_then(|x| x.as_str()).unwrap_or("VM 失败").to_string()))); }
-        Err(e) => { let _ = tx.send(TaskResult::VmDone(Err(e))); }
+        Ok(v) if v.get("ok") == Some(&json!(true)) => {
+            let f = v.get("frames").and_then(|x| x.as_u64()).unwrap_or(0);
+            let _ = tx.send(TaskResult::StepDone { id: "VM 验证".into(), label: "VM 验证".into(),
+                ok: true, detail: format!("{} 帧", f), ms });
+            let _ = tx.send(TaskResult::VmDone(Ok(v)));
+        }
+        Ok(v) => {
+            let e = v.get("error").and_then(|x| x.as_str()).unwrap_or("VM 失败").to_string();
+            let _ = tx.send(TaskResult::StepDone { id: "VM 验证".into(), label: "VM 验证".into(),
+                ok: false, detail: e.clone(), ms });
+            let _ = tx.send(TaskResult::VmDone(Err(e)));
+        }
+        Err(e) => {
+            let _ = tx.send(TaskResult::StepDone { id: "VM 验证".into(), label: "VM 验证".into(),
+                ok: false, detail: e.clone(), ms });
+            let _ = tx.send(TaskResult::VmDone(Err(e)));
+        }
     }
 }
 
 pub fn preview(tx: Sender<TaskResult>, source: String, frames: usize) {
+    use std::time::Instant;
+    let _ = tx.send(TaskResult::StepStart { id: "渲染预览".into(), label: "渲染预览".into() });
+    let t0 = Instant::now();
     let p = work_dir().join("current.agx");
     let _ = std::fs::write(&p, &source);
     let png = work_dir().join("preview.png");
     let out = Command::new(engine()).arg(&png).arg(&p).arg("1.0")
         .arg("--frames").arg(frames.to_string())
         .current_dir(root()).output();
+    let ms = t0.elapsed().as_millis();
     match out {
-        Ok(o) if o.status.success() => { let _ = tx.send(TaskResult::Preview(Ok(png))); }
+        Ok(o) if o.status.success() => {
+            let _ = tx.send(TaskResult::StepDone { id: "渲染预览".into(), label: "渲染预览".into(),
+                ok: true, detail: format!("{} 帧", frames), ms });
+            let _ = tx.send(TaskResult::Preview(Ok(png)));
+        }
         Ok(o) => {
             // 安全截断：stdout 可能为空（错误在 stderr），直接 [..200] 会 panic
             let so = String::from_utf8_lossy(&o.stdout);
             let se = String::from_utf8_lossy(&o.stderr);
             let msg = if so.trim().is_empty() { se } else { so };
             let msg: String = msg.chars().take(200).collect();
+            let _ = tx.send(TaskResult::StepDone { id: "渲染预览".into(), label: "渲染预览".into(),
+                ok: false, detail: msg.clone(), ms });
             let _ = tx.send(TaskResult::Preview(Err(format!("渲染失败: {}", msg))));
         }
-        Err(e) => { let _ = tx.send(TaskResult::Preview(Err(e.to_string()))); }
+        Err(e) => {
+            let _ = tx.send(TaskResult::StepDone { id: "渲染预览".into(), label: "渲染预览".into(),
+                ok: false, detail: e.to_string(), ms });
+            let _ = tx.send(TaskResult::Preview(Err(e.to_string())));
+        }
     }
 }
 
