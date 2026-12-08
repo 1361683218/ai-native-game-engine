@@ -1,0 +1,178 @@
+{
+  "schema": "agx-contracts/1",
+  "note": "轻量游戏契约库。参照 VibeGame 的 contracts/index.md：orchestrator 在任务开始时按 when 选 Pattern，写进生成上下文；下游模型不许自己发明同类做法。anti_patterns 来自真实翻车案例（如 HUD 文案写 PRESS R 但代码认 input_space）。",
+  "patterns": [
+    {
+      "id": "hud-score",
+      "name": "分数与状态 HUD",
+      "when": "游戏有分数、血量、剩余数量等需要玩家看到的数值",
+      "rules": [
+        "每个要显示的数值用 hud_text，标签写清楚含义（SCORE / HP / LEFT）",
+        "HUD 文本每帧在 _update 末尾统一刷新，用 hud_clear() 开头避免残影",
+        "坐标是归一化 0..1，左上角是 (0.02, 0.02)，别用像素值"
+      ],
+      "anti_patterns": [
+        "只在 _ready 写一次 HUD，分数变了不刷新",
+        "把分数写进 state_set 状态名里当显示"
+      ],
+      "checks": [
+        "hud_text 是否在 _update 里被调用（不是只在 _ready）",
+        "HUD 标签与实际变化的变量是否一一对应"
+      ],
+      "keywords": [
+        "分数",
+        "score",
+        "血量",
+        "生命",
+        "血条",
+        "剩余",
+        "显示",
+        "HUD",
+        "计数",
+        "得分"
+      ]
+    },
+    {
+      "id": "restart-key",
+      "name": "重开按键一致性",
+      "when": "游戏有胜负状态、提示玩家按键重开",
+      "rules": [
+        "提示文本里写的按键必须和代码里实际判断的 input_* 完全一致",
+        "只写一种按键：要 R 就判断 input_r，要空格就判断 input_space，不要二者混用",
+        "重开时把所有持久状态复原：score/alive/实体位置/可见性/state_set(\"playing\")"
+      ],
+      "anti_patterns": [
+        "HUD 写 PRESS R TO RESTART 但代码判断 input_space —— 真实翻车案例",
+        "重开只重置分数，忘了 show_all 把隐藏的砖块/敌人放回来"
+      ],
+      "checks": [
+        "逐字比对 HUD 提示里的按键名与 input_* 判断的按键名",
+        "重开分支是否恢复所有 persist 变量与被隐藏实体"
+      ],
+      "keywords": [
+        "重开",
+        "重新开始",
+        "再来",
+        "restart",
+        "按r",
+        "按 r",
+        "按空格",
+        "按键重开",
+        "重置",
+        "重玩",
+        "R键",
+        "空格键"
+      ]
+    },
+    {
+      "id": "pickup-score",
+      "name": "拾取与得分",
+      "when": "玩家碰撞收集金币/宝石/道具并得分",
+      "rules": [
+        "用 overlap(\"玩家\", \"物件\") 判定，返回 1 才算碰到",
+        "得分与物件消失要在同一个 if 里原子完成，避免重复计分",
+        "消失用 hide_all(id) 移出场外（y=-100），引擎实体数编译期固定，不能真删",
+        "拾取要 audio_play(\"coin\") 给即时反馈"
+      ],
+      "anti_patterns": [
+        "用 dist 判定但阈值写死为 0，实际永远碰不到",
+        "物件隐藏后没做标记，每帧重复 overlap 导致分数暴涨"
+      ],
+      "checks": [
+        "消失的物件是否有防重复计分机制",
+        "拾取是否带音效反馈"
+      ],
+      "keywords": [
+        "收集",
+        "拾取",
+        "捡",
+        "金币",
+        "宝石",
+        "道具",
+        "吃",
+        "碰到得分"
+      ]
+    },
+    {
+      "id": "win-lose-state",
+      "name": "胜负状态机",
+      "when": "游戏有通关或失败条件",
+      "rules": [
+        "用 state_set(\"menu\"/\"playing\"/\"win\"/\"lost\") 管理阶段，不用一堆散落的 if 标志",
+        "_update 首帧用 persist started=0 + if started==0 初始化一次",
+        "胜负判定只在 playing 状态里做，避免胜负后继续计分",
+        "胜负时给明确反馈：HUD 大字 + 音效 + 镜头/实体变化"
+      ],
+      "anti_patterns": [
+        "胜利后球还在动、分数还在涨",
+        "win 和 lost 同时为真（判定条件重叠）"
+      ],
+      "checks": [
+        "胜负判定是否被 state_is(\"playing\") 包住",
+        "胜负后是否有可见反馈（HUD/音效/镜头）"
+      ],
+      "keywords": [
+        "胜利",
+        "失败",
+        "通关",
+        "输了",
+        "赢了",
+        "game over",
+        "胜负",
+        "菜单",
+        "状态",
+        "关卡结束",
+        "结束"
+      ]
+    },
+    {
+      "id": "boundary-bounce",
+      "name": "边界反弹",
+      "when": "球/弹丸在场地边界反弹",
+      "rules": [
+        "碰到边界先把位置 clamp 回边界内，再翻转速度分量——顺序不能反",
+        "反弹要 audio_play(\"hit\") 给听觉反馈",
+        "挡板反弹要按击球点偏移改变 vx，让球有角度变化"
+      ],
+      "anti_patterns": [
+        "只翻转速度不 clamp 位置，球卡在墙外反复翻转",
+        "挡板反弹永远同一角度，玩家无法控制"
+      ],
+      "checks": [
+        "每个边界是否都做了 clamp + 翻转",
+        "挡板反弹是否根据击球点改变横向速度"
+      ],
+      "keywords": [
+        "反弹",
+        "弹",
+        "球",
+        "边界",
+        "墙",
+        "碰撞反弹"
+      ]
+    },
+    {
+      "id": "deterministic-random",
+      "name": "确定性随机",
+      "when": "游戏有刷怪、掉落、随机位置",
+      "rules": [
+        "_ready 里 random_seed(固定值) 设一次种子",
+        "_update 里用 rand() / rand_range() / rand_int()，不要手搓坐标表伪随机"
+      ],
+      "anti_patterns": [
+        "用 time 当随机数导致同样的输入每次结果不同，无法复现 bug"
+      ],
+      "checks": [
+        "是否调用 random_seed 且只在 _ready 里",
+        "随机值是否来自 rand 系列函数"
+      ],
+      "keywords": [
+        "随机",
+        "刷怪",
+        "掉落",
+        "概率",
+        "rand"
+      ]
+    }
+  ]
+}

@@ -177,7 +177,13 @@ pub fn generate(
     } else {
         format!("{}/chat/completions", base_url.trim_end_matches('/'))
     };
-    let sys = format!("{}\n用户需求：{}\n游戏名：{}", SYSTEM_PROMPT, prompt, name);
+    // 契约驱动：按需求选 Pattern，写进 system prompt。模型照规则写，不自由发挥。
+    let contracts = crate::studio_contracts::select(&prompt);
+    let contract_prompt = crate::studio_contracts::as_generation_prompt(&contracts);
+    let _ = tx.send(TaskResult::Log(format!("[契约] 本次选中 {} 条：{}",
+        contracts.len(),
+        contracts.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "))));
+    let sys = format!("{}\n{}\n用户需求：{}\n游戏名：{}", SYSTEM_PROMPT, contract_prompt, prompt, name);
     // OpenAI 兼容（DeepSeek 属于此类）走 SSE 流式；Anthropic 暂用一次性响应。
     let stream = provider != "anthropic";
     let body = if provider == "anthropic" {
@@ -232,6 +238,37 @@ pub fn generate(
             let t_write = step("写入源码");
             let _ = std::fs::write(work_dir().join(format!("{}.agx", name)), &src);
             done("写入源码", "写入源码", true, format!("{}.agx", name), t_write);
+
+            // 对抗评审：第二个请求，盲评。实现和评审分离——生成器不知道评审规则，
+            // 评审器不知道源码是谁写的。这一步能拦住"HUD 写 PRESS R、代码认 space"这类错。
+            if !contracts.is_empty() && !api_key.is_empty() {
+                let t_review = step("对抗评审");
+                let verdict = review(&base_url, &model, &api_key, &contracts, &src);
+                match &verdict {
+                    Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                        done("对抗评审", "对抗评审", true, "契约全部通过".into(), t_review);
+                    }
+                    Ok(v) => {
+                        let issues = v.get("issues").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                        done("对抗评审", "对抗评审", false,
+                             format!("发现 {} 个问题（见对话区）", issues), t_review);
+                        if let Some(arr) = v.get("issues").and_then(|x| x.as_array()) {
+                            for issue in arr {
+                                let problem = issue.get("problem").and_then(|x| x.as_str()).unwrap_or("未知问题");
+                                let fix = issue.get("fix").and_then(|x| x.as_str()).unwrap_or("");
+                                let cid = issue.get("contract").and_then(|x| x.as_str()).unwrap_or("");
+                                let _ = tx.send(TaskResult::Log(format!(
+                                    "[评审] ✗ [{}] {} → 建议：{}", cid, problem, fix)));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        // 评审失败不阻断交付，但要诚实告知——不能假装评过了。
+                        done("对抗评审", "对抗评审", false, e.clone(), t_review);
+                        let _ = tx.send(TaskResult::Log(format!("[评审] ⚠ 评审未完成：{}", e)));
+                    }
+                }
+            }
             let _ = tx.send(TaskResult::Generated(src));
         }
         Err(e) => {
@@ -278,6 +315,37 @@ fn stream_agx(mut resp: reqwest::blocking::Response,
         return oneshot_agx_text(&raw, "openai").map(|s| (s, 0));
     }
     Ok((extract_agx(&out), chunks))
+}
+
+/// 对抗评审：独立的第二个请求，只给源码 + 契约验收清单，不给生成上下文。
+/// 返回解析后的 JSON（ok / issues），失败原因原样回传，不假装评过。
+fn review(
+    base_url: &str, model: &str, api_key: &str,
+    contracts: &[crate::studio_contracts::Contract], source: &str,
+) -> Result<Value, String> {
+    let sys = crate::studio_contracts::as_review_prompt(contracts, source);
+    let body = json!({"model": model, "temperature": 0.0,
+        "messages": [{"role":"system","content":sys},
+                     {"role":"user","content":"按契约评审，输出 JSON"}]});
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(90)).build()
+        .map_err(|e| format!("HTTP 客户端失败: {}", e))?;
+    let text = client.post(&url)
+        .header("authorization", format!("Bearer {}", api_key))
+        .json(&body).send()
+        .map_err(|e| format!("评审请求失败: {}", e))?
+        .text().map_err(|e| format!("读取评审响应失败: {}", e))?;
+    let data: Value = serde_json::from_str(&text).map_err(|e| format!("评审响应解析失败: {}", e))?;
+    let raw = data.pointer("/choices/0/message/content").and_then(|v| v.as_str())
+        .ok_or_else(|| "评审响应没有内容".to_string())?
+        .trim();
+    // 模型可能裹 ```json，剥掉再解析。
+    let raw = raw.trim_start_matches("```json").trim_start_matches("```")
+        .trim_end_matches("```").trim();
+    let verdict: Value = serde_json::from_str(raw)
+        .map_err(|e| format!("评审不是合法 JSON: {}", e))?;
+    Ok(verdict)
 }
 
 fn oneshot_agx(resp: reqwest::blocking::Response, provider: String)

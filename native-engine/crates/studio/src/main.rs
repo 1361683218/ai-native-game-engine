@@ -6,8 +6,22 @@ mod studio_app;
 mod studio_tasks;
 mod studio_cli;
 mod studio_guide;
+mod studio_contracts;
 
 fn main() -> eframe::Result<()> {
+    // 契约库自检：打印选择结果与反例覆盖，不启 GUI（验收/调试用）
+    if std::env::args().any(|a| a == "--contracts-check") {
+        let cases = ["按 R 键重新开始", "按空格重开", "收集金币显示分数", "球撞墙反弹"];
+        let mut fail = 0;
+        for p in cases {
+            let picked = studio_contracts::select(p);
+            let ids: Vec<&str> = picked.iter().map(|c| c.id.as_str()).collect();
+            println!("{} → {}", p, ids.join(", "));
+            if p.contains("重") && !ids.contains(&"restart-key") { fail += 1; }
+        }
+        println!("契约总数 {}，失败 {}", studio_contracts::all().len(), fail);
+        std::process::exit(if fail == 0 { 0 } else { 1 });
+    }
     // CLI 模式：无 GUI 环境一步步做游戏（CI / 远程 / AI 调用）
     if std::env::args().any(|a| a == "--cli") {
         studio_cli::run();

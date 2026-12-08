@@ -45,6 +45,14 @@ class TestStudioCLI(unittest.TestCase):
         self.assertGreater(d["trace"][-1]["vars"].get("score", 0), 0,
                            "生成的游戏按 D 应能得分")
 
+    def test_contracts_select_synonyms(self):
+        """契约库：换说法也要选中对应 Pattern（漏选会导致评审查不到按键一致性）。"""
+        r = subprocess.run([str(STUDIO), "--contracts-check"], cwd=ROOT,
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("按空格重开 → restart-key", r.stdout)
+        self.assertIn("失败 0", r.stdout)
+
     def test_cli_requires_prompt(self):
         r = subprocess.run([str(STUDIO), "--cli"], cwd=ROOT, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(r.returncode, 0)
