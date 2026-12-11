@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -188,6 +190,100 @@ class TestLongTask(unittest.TestCase):
         r = L.audit("t13")
         self.assertTrue(r["ok"])
         self.assertNotIn("stall", L.status("t13"))
+
+
+    def _wait_plan(self, wait, target: str = "artifact.txt"):
+        return [{
+            "id": "s1", "title": "交付", "contract": "文件含 DONE",
+            "wait": [wait],
+            "checks": [{"id": "c1", "kind": "text_contains", "path": target, "text": "DONE"}],
+        }]
+
+    def test_14_pending_wait_blocks_brief(self):
+        """前置条件没到就不发简报——发出去等于让执行器对着没准备好的环境烧 token。"""
+        L.start("等文件", plan=self._wait_plan(
+            {"id": "w1", "kind": "file_exists", "path": "ci_done.flag"}), run_id="w1")
+        b = L.brief("w1")
+        self.assertFalse(b["ok"])
+        self.assertFalse(b["ready"])
+        self.assertIn("不唤醒执行器", b["error"])
+        self.assertEqual(b["waiting_on"][0]["id"], "w1")
+        self.assertIn("wait", b["next"])
+
+    def test_15_wait_ready_unblocks_brief(self):
+        L.start("等文件", plan=self._wait_plan(
+            {"id": "w1", "kind": "file_exists", "path": "ci_done.flag"}), run_id="w2")
+        self.assertFalse(L.wait("w2")["ready"])
+        (L.ROOT / "ci_done.flag").write_text("ok", encoding="utf-8")
+        w = L.wait("w2")
+        self.assertTrue(w["ready"])
+        self.assertEqual(w["cost"], "只读环境判定，0 token")
+        self.assertTrue(L.brief("w2")["ok"])
+
+    def test_16_start_reports_created_even_if_not_ready(self):
+        """任务确实建成了，只是还不能开工——不能报成 start 失败。"""
+        r = L.start("等文件", plan=self._wait_plan(
+            {"id": "w1", "kind": "file_exists", "path": "nope.flag"}), run_id="w3")
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(r["created"])
+        self.assertFalse(r["ready"])
+        self.assertIsNotNone(L._load("w3"), "任务文件必须真的落盘")
+
+    def test_17_wait_is_read_only_and_repeatable(self):
+        """watcher 反复调用不改任何状态——轮询不能有副作用。"""
+        L.start("等文件", plan=self._wait_plan(
+            {"id": "w1", "kind": "file_exists", "path": "nope.flag"}), run_id="w4")
+        before = json.dumps(L._load("w4"), ensure_ascii=False, sort_keys=True)
+        for _ in range(5):
+            self.assertFalse(L.wait("w4")["ready"])
+        after = json.dumps(L._load("w4"), ensure_ascii=False, sort_keys=True)
+        self.assertEqual(before, after, "wait 必须只读，不能改任务状态")
+
+    def test_18_wait_kinds(self):
+        (L.ROOT / "ready.txt").write_text("build ok\n", encoding="utf-8")
+        (L.ROOT / "old.txt").write_text("x", encoding="utf-8")
+        os.utime(L.ROOT / "old.txt", (time.time() - 60, time.time() - 60))
+        cases = [
+            ({"id": "a", "kind": "file_exists", "path": "ready.txt"}, True),
+            ({"id": "b", "kind": "file_exists", "path": "absent.txt"}, False),
+            ({"id": "c", "kind": "file_missing", "path": "absent.txt"}, True),
+            ({"id": "d", "kind": "file_missing", "path": "ready.txt"}, False),
+            ({"id": "e", "kind": "text_appears", "path": "ready.txt", "text": "ok"}, True),
+            ({"id": "f", "kind": "text_appears", "path": "ready.txt", "text": "FAIL"}, False),
+            ({"id": "g", "kind": "file_stable", "path": "old.txt", "quiet_seconds": 5}, True),
+            ({"id": "h", "kind": "file_stable", "path": "ready.txt", "quiet_seconds": 3600}, False),
+            ({"id": "i", "kind": "process_gone", "pid": 999999}, True),
+            ({"id": "j", "kind": "process_gone", "pid": os.getpid()}, False),
+        ]
+        for wait, want in cases:
+            got = L._eval_wait(wait)["ok"]
+            self.assertEqual(got, want, f"{wait['kind']} {wait.get('path', wait.get('pid'))} "
+                                        f"期望 {want} 实际 {got}")
+
+    def test_19_invalid_wait_rejected_at_start(self):
+        for bad in ({"id": "w1", "kind": "file_exists", "path": "/etc/passwd"},
+                    {"id": "w1", "kind": "unknown_kind", "path": "x.txt"},
+                    {"id": "w1", "kind": "file_exists"}):
+            r = L.start("x", plan=self._wait_plan(bad), run_id="w5")
+            self.assertFalse(r["ok"], f"非法 wait 应被拒: {bad}")
+
+    def test_20_wait_advances_with_rounds(self):
+        """wait 盯的是当前轮——推进后要看下一轮的条件。"""
+        plan = [
+            {"id": "a", "wait": [{"id": "w1", "kind": "file_exists", "path": "a.ready"}],
+             "checks": [{"id": "c1", "kind": "nonempty_file", "path": "a.txt", "min_bytes": 1}]},
+            {"id": "b", "wait": [{"id": "w2", "kind": "file_exists", "path": "b.ready"}],
+             "checks": [{"id": "c2", "kind": "nonempty_file", "path": "b.txt", "min_bytes": 1}]},
+        ]
+        L.start("两轮等待", plan=plan, run_id="w6")
+        (L.ROOT / "a.ready").write_text("1", encoding="utf-8")
+        (L.ROOT / "a.txt").write_text("x", encoding="utf-8")
+        self.assertTrue(L.wait("w6")["ready"])
+        L.audit("w6")
+        w = L.wait("w6")
+        self.assertFalse(w["ready"], "第二轮的条件还没到")
+        self.assertEqual(w["subtask"], "b")
+        self.assertEqual(w["waiting_on"][0]["id"], "w2")
 
 
 if __name__ == "__main__":

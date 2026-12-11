@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,11 @@ CHECK_KINDS = ("file_sha12", "json_field", "text_contains", "nonempty_file")
 # 环境事实完全一样，说明执行器在原地打转——继续跑只是烧 token。连续 3 次就暂停，
 # 交给人判断是 plan 定错了还是环境有问题。
 STALL_LIMIT = 3
+
+# 等待机制：watcher 是纯程序，不调模型、不发 token，只盯环境状态。
+# 条件不满足就不唤醒执行器——让 Agent 干等是纯烧钱。
+# 与 checks 的区别：wait 是"能不能开始"（前置），checks 是"做完没有"（验收）。
+WAIT_KINDS = ("file_exists", "file_missing", "file_stable", "text_appears", "process_gone")
 
 # stdio 体验：AI 从 MCP 只拿到 JSON，没有文档可翻。错误响应必须带可照抄的
 # 完整调用（含真实参数名），省略号 next 会让 AI 猜参数——这是裸错误的变种。
@@ -151,6 +157,73 @@ def _eval_check(check: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _eval_wait(wait: dict[str, Any]) -> dict[str, Any]:
+    """只读判定一条等待条件。满足即 ready，可以唤醒执行器。
+
+    全部是环境事实判定，不调模型、不发 token、不改任何东西。
+    """
+    kind = wait.get("kind")
+    out: dict[str, Any] = {"id": wait.get("id", ""), "kind": kind, "ok": False,
+                           "trusted": "read-only environment fact"}
+    if kind == "process_gone":
+        # 探测进程存活不产生副作用：signal 0 只做存在性检查。
+        try:
+            pid = int(wait.get("pid", 0))
+        except (TypeError, ValueError):
+            out["error"] = "pid 必须是整数"
+            return out
+        if pid <= 0:
+            out["error"] = "pid 必须是正整数"
+            return out
+        try:
+            os.kill(pid, 0)
+            out.update(expected="进程已退出", observed=f"pid {pid} 仍在运行", ok=False)
+        except ProcessLookupError:
+            out.update(expected="进程已退出", observed=f"pid {pid} 已不存在", ok=True)
+        except PermissionError:
+            # 进程存在但不属于当前用户——算仍在运行，不能误判成已退出。
+            out.update(expected="进程已退出", observed=f"pid {pid} 存在（无权限探测）", ok=False)
+        except OSError as exc:
+            out["error"] = f"OSError: {exc}"
+        return out
+
+    path = _safe_path(wait.get("path"))
+    if path is None:
+        out["error"] = "path 必须是仓库内相对路径，拒绝绝对路径与 .."
+        return out
+    try:
+        if kind == "file_exists":
+            out.update(expected="文件存在", observed=path.exists(), ok=path.exists())
+        elif kind == "file_missing":
+            out.update(expected="文件不存在", observed=not path.exists(),
+                       ok=not path.exists())
+        elif kind == "file_stable":
+            # 单次只读可判定：文件已存在、非空、且 quiet_seconds 秒内没被写过。
+            # 边界：判断不了"恰好停了 N 秒但还在写"，只能判"已经安静了 N 秒"。
+            quiet = float(wait.get("quiet_seconds", 5))
+            if not path.exists():
+                out.update(expected=f"文件存在且 {quiet}s 未变动", observed="文件不存在", ok=False)
+            else:
+                st = path.stat()
+                idle = time.time() - st.st_mtime
+                ready = st.st_size > 0 and idle >= quiet
+                out.update(expected=f"非空且 {quiet}s 未变动",
+                           observed=f"{st.st_size} 字节，{idle:.1f}s 未变动", ok=ready)
+        elif kind == "text_appears":
+            needle = wait.get("text")
+            if not path.exists():
+                out.update(expected=needle, observed="文件不存在", ok=False)
+            else:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                hit = bool(needle and needle in text)
+                out.update(expected=needle, observed=hit, ok=hit)
+        else:
+            out["error"] = f"未知等待类型: {kind}（可用 {', '.join(WAIT_KINDS)}）"
+    except (OSError, ValueError, TypeError) as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
 def _validate_plan(plan: Any) -> tuple[list[dict[str, Any]], list[str]]:
     if not isinstance(plan, list) or not plan:
         return [], ["plan 必须是非空数组"]
@@ -182,8 +255,34 @@ def _validate_plan(plan: Any) -> tuple[list[dict[str, Any]], list[str]]:
                 errors.append(f"{sid}.{cid} kind 非法: {check.get('kind')}")
             if _safe_path(check.get("path")) is None:
                 errors.append(f"{sid}.{cid} path 必须是仓库内相对路径")
+
+        # wait 可选：前置等待条件，watcher 只读判定，不满足就不唤醒执行器。
+        waits = step.get("wait")
+        clean_waits: list[dict[str, Any]] = []
+        if waits is not None:
+            if not isinstance(waits, list):
+                errors.append(f"{sid} wait 必须是数组")
+            else:
+                wids: set[str] = set()
+                for j, w in enumerate(waits):
+                    if not isinstance(w, dict):
+                        errors.append(f"{sid}.wait[{j}] 不是对象")
+                        continue
+                    wid = str(w.get("id", f"w{j + 1}"))
+                    if wid in wids:
+                        errors.append(f"{sid} 等待条件 id 重复: {wid}")
+                    wids.add(wid)
+                    if w.get("kind") not in WAIT_KINDS:
+                        errors.append(f"{sid}.{wid} 等待 kind 非法: {w.get('kind')}"
+                                      f"（可用 {', '.join(WAIT_KINDS)}）")
+                    # process_gone 看 pid，其余都要仓库内相对路径。
+                    if w.get("kind") != "process_gone" and _safe_path(w.get("path")) is None:
+                        errors.append(f"{sid}.{wid} path 必须是仓库内相对路径")
+                    clean_waits.append(w)
+
         clean.append({"id": sid, "title": str(step.get("title", sid)),
-                      "contract": str(step.get("contract", "")), "checks": checks})
+                      "contract": str(step.get("contract", "")), "checks": checks,
+                      "wait": clean_waits})
     return clean, errors
 
 
@@ -204,7 +303,58 @@ def start(goal: str, *, plan: Any = None, run_id: str | None = None) -> dict[str
         "history": [], "failures": [],
     }
     _write(task)
-    return brief(rid)
+    b = brief(rid)
+    if b.get("ok"):
+        return b
+    # 任务已建成功，只是前置等待条件还没到——不能报成"建任务失败"。
+    if b.get("ready") is False:
+        return {"ok": True, "run_id": rid, "created": True, "ready": False,
+                "goal": goal.strip(), "total_rounds": len(clean),
+                "waiting_on": b.get("waiting_on", []),
+                "note": "任务已创建；前置等待条件未满足，执行器暂不唤醒",
+                "next": f"longtask(action='wait', run='{rid}') 盯条件，"
+                        f"ready=true 再 longtask(action='brief', run='{rid}')"}
+    return b
+
+
+def wait(run_id: str) -> dict[str, Any]:
+    """watcher：只读判定当前子任务的前置等待条件，不调模型、不发 token。
+
+    ready=False 时不该唤醒执行器——让它干等是纯烧 token。
+    本函数不改任何状态，可以被外部反复调用（轮询也零 token 成本）。
+    """
+    task = _load(run_id)
+    if task is None:
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
+    if task.get("state") == "stalled":
+        return _stalled_err(run_id, task)
+    idx = int(task.get("round", 0))
+    plan = task.get("plan", [])
+    if idx >= len(plan):
+        return {"ok": True, "run_id": run_id, "ready": True, "done": True,
+                "next": f"longtask(action='verify', run='{run_id}')"}
+    step = plan[idx]
+    waits = step.get("wait") or []
+    if not waits:
+        return {"ok": True, "run_id": run_id, "ready": True, "round": idx + 1,
+                "subtask": step["id"], "waiting_on": [],
+                "note": "该子任务没有前置等待条件，可直接开工",
+                "next": f"longtask(action='brief', run='{run_id}')"}
+    results = [_eval_wait(w) for w in waits]
+    pending = [r for r in results if not r.get("ok")]
+    ready = not pending
+    return {
+        "ok": True, "run_id": run_id, "ready": ready,
+        "round": idx + 1, "subtask": step["id"],
+        "results": results,
+        "waiting_on": [{"id": r["id"], "kind": r["kind"],
+                        "observed": r.get("observed"), "error": r.get("error")}
+                       for r in pending],
+        "cost": "只读环境判定，0 token",
+        "next": (f"longtask(action='brief', run='{run_id}') 条件已满足，可以唤醒执行器"
+                 if ready else
+                 f"还别唤醒执行器；等条件满足后再 longtask(action='wait', run='{run_id}')"),
+    }
 
 
 def brief(run_id: str) -> dict[str, Any]:
@@ -227,6 +377,25 @@ def brief(run_id: str) -> dict[str, Any]:
         return _err(run_id, "轮次超出计划",
                     next_step=f"longtask(action='verify', run='{run_id}') 复核")
     step = plan[idx]
+
+    # 前置等待条件没满足就不发简报——简报是给执行器看的，条件没到就发等于让
+    # 它对着没准备好的环境开工，纯烧 token。
+    waits = step.get("wait") or []
+    if waits:
+        pending = [r for r in (_eval_wait(w) for w in waits) if not r.get("ok")]
+        if pending:
+            return {
+                "ok": False, "run_id": run_id, "ready": False,
+                "round": idx + 1, "subtask": step["id"],
+                "error": "前置等待条件未满足，不唤醒执行器",
+                "waiting_on": [{"id": r["id"], "kind": r["kind"],
+                                "observed": r.get("observed"), "error": r.get("error")}
+                               for r in pending],
+                "cost": "只读环境判定，0 token",
+                "next": f"等条件满足后 longtask(action='wait', run='{run_id}')，"
+                        f"ready=true 再 longtask(action='brief', run='{run_id}')",
+            }
+
     return {
         "ok": True, "run_id": run_id, "goal": task.get("goal"),
         "round": idx + 1, "total_rounds": len(plan),
@@ -420,8 +589,8 @@ def verify(run_id: str) -> dict[str, Any]:
 
 def _cli() -> None:
     ap = argparse.ArgumentParser(description="MEA 长任务模式：管理 - 执行 - 审计分离")
-    ap.add_argument("action",
-                    choices=["start", "brief", "audit", "status", "verify", "resume"])
+    ap.add_argument("action", choices=["start", "brief", "audit", "status", "verify",
+                                      "resume", "wait"])
     ap.add_argument("--goal", help="start 用：长任务目标")
     ap.add_argument("--plan", help="start 用：计划 JSON 字符串或 @文件路径")
     ap.add_argument("--run", help="run_id")
@@ -448,6 +617,8 @@ def _cli() -> None:
         r = status(args.run or "")
     elif args.action == "resume":
         r = resume(args.run or "", reason=args.reason)
+    elif args.action == "wait":
+        r = wait(args.run or "")
     else:
         r = verify(args.run or "")
     print(json.dumps(r, ensure_ascii=False, indent=2))

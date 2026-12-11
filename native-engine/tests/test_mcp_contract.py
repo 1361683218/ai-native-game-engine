@@ -61,6 +61,31 @@ class TestMCPSchemaContract(unittest.TestCase):
                  if not t.get("description", "").strip()]
         self.assertFalse(empty, f"工具缺 description: {empty}")
 
+    def test_action_enums_are_complete(self):
+        """基线只锁参数名，不锁 enum 值——但 AI 正是靠 enum 知道能调哪些动作。
+
+        少了 enum 项 AI 根本不会尝试那个动作，等于能力没声明出去。这里把
+        几个多动作工具的 enum 钉死，删动作必须显式改测试。
+        """
+        expected = {
+            "longtask": {"start", "brief", "audit", "status", "verify", "resume", "wait"},
+        }
+        by_name = {t["name"]: t for t in mcp_server.TOOLS}
+        for tool, actions in expected.items():
+            self.assertIn(tool, by_name, f"工具 {tool} 不存在")
+            props = by_name[tool].get("parameters", {}).get("properties", {})
+            got = set(props.get("action", {}).get("enum", []))
+            missing = actions - got
+            self.assertFalse(missing, f"{tool}.action 少了 {sorted(missing)}"
+                                     f"——AI 靠 enum 发现能力，少了就不会调")
+
+    def test_dispatch_covers_every_action_enum(self):
+        """声明了 enum 就必须真的有分发分支，否则 AI 调了拿到一句'不认识'。"""
+        import longtask as _lt
+        for action in ("start", "brief", "audit", "status", "verify", "resume", "wait"):
+            self.assertTrue(hasattr(_lt, action),
+                            f"longtask 模块缺 {action}()，enum 声明了却没实现")
+
 
 if __name__ == "__main__":
     unittest.main()
