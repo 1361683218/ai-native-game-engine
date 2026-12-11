@@ -41,6 +41,11 @@ SCHEMA = "agx-longtask/1"
 TASK_DIR = ROOT / "longtask"
 CHECK_KINDS = ("file_sha12", "json_field", "text_contains", "nonempty_file")
 
+# 卡住判定（照 opencode 的外循环纪律）：同一子任务连续多次验收失败、且失败的
+# 环境事实完全一样，说明执行器在原地打转——继续跑只是烧 token。连续 3 次就暂停，
+# 交给人判断是 plan 定错了还是环境有问题。
+STALL_LIMIT = 3
+
 # stdio 体验：AI 从 MCP 只拿到 JSON，没有文档可翻。错误响应必须带可照抄的
 # 完整调用（含真实参数名），省略号 next 会让 AI 猜参数——这是裸错误的变种。
 START_EXAMPLE: dict[str, Any] = {
@@ -74,6 +79,18 @@ def _write(task: dict[str, Any]) -> None:
     task["updated_at"] = int(time.time())
     _task_path(task["run_id"]).write_text(
         json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _fail_fingerprint(results: list[dict[str, Any]]) -> str:
+    """失败指纹：只认审计器自己重算出来的环境事实。
+
+    只取失败项的 (check id, observed)。执行器自报不参与——否则执行器换种说法
+    就能伪装成"新问题"，卡住判定就永远不触发。
+    """
+    failed = sorted((r.get("id", ""), json.dumps(r.get("observed"), ensure_ascii=False,
+                                                 sort_keys=True))
+                    for r in results if not r.get("ok"))
+    return C.sha256_text(json.dumps(failed, ensure_ascii=False))[:12]
 
 
 def _err(run_id: str, msg: str, *, next_step: str = "",
@@ -199,6 +216,8 @@ def brief(run_id: str) -> dict[str, Any]:
     task = _load(run_id)
     if task is None:
         return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
+    if task.get("state") == "stalled":
+        return _stalled_err(run_id, task)
     if task.get("state") == "done":
         return {"ok": True, "run_id": run_id, "done": True,
                 "next": f"longtask(action='verify', run='{run_id}') 漂移复核"}
@@ -220,6 +239,20 @@ def brief(run_id: str) -> dict[str, Any]:
     }
 
 
+def _stalled_err(run_id: str, task: dict[str, Any]) -> dict[str, Any]:
+    """已暂停的任务不该再被驱动——要继续必须人工 resume 并说明理由。"""
+    stall = task.get("stall", {})
+    return {
+        "ok": False, "run_id": run_id, "stalled": True,
+        "error": "任务已因连续同样失败而暂停，不能继续审计",
+        "stall": {"count": stall.get("count"), "limit": STALL_LIMIT,
+                  "fingerprint": stall.get("fingerprint"),
+                  "rounds": stall.get("rounds", [])},
+        "next": (f"先查清是 plan 定错了还是环境有问题：longtask(action='status', run='{run_id}')；"
+                 f"确认后 longtask(action='resume', run='{run_id}', reason='<为什么现在能继续>')"),
+    }
+
+
 def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
     """审计轮次：只读重算当前子任务的验收条件，全过才推进。
 
@@ -228,6 +261,8 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
     task = _load(run_id)
     if task is None:
         return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
+    if task.get("state") == "stalled":
+        return _stalled_err(run_id, task)
     if task.get("state") == "done":
         return {"ok": False, "run_id": run_id, "done": True,
                 "error": "task 已完成，不能继续审计",
@@ -243,19 +278,44 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
     passed = all(r.get("ok") for r in results)
 
     if not passed:
+        fp = _fail_fingerprint(results)
+        stall = task.setdefault("stall", {"count": 0, "fingerprint": "", "rounds": []})
+        # 指纹相同 = 环境事实一点没变 = 执行器在原地打转。
+        if stall.get("fingerprint") == fp:
+            stall["count"] = int(stall.get("count", 0)) + 1
+        else:
+            stall["fingerprint"] = fp
+            stall["count"] = 1
+        stall.setdefault("rounds", []).append(idx + 1)
+        stalled = stall["count"] >= STALL_LIMIT
         task.setdefault("failures", []).append({
             "round": idx + 1, "subtask": step["id"], "results": results,
-            "report_digest": report_digest, "at": int(time.time())})
+            "report_digest": report_digest, "fingerprint": fp, "at": int(time.time())})
+        if stalled:
+            task["state"] = "stalled"
         _write(task)
-        return {
+
+        out = {
             "ok": False, "run_id": run_id, "round": idx + 1, "subtask": step["id"],
             "error": "验收未通过，状态未推进",
             "report_trusted": False, "report_digest": report_digest,
             "results": results,
+            "stall": {"count": stall["count"], "limit": STALL_LIMIT,
+                      "fingerprint": fp, "stalled": stalled},
             "fix_hints": [f"按 {r['id']} 的 expected/observed 修正环境后重跑 audit；"
                           "不要改 plan 里的验收条件" for r in results if not r.get("ok")],
-            "next": f"修正后 longtask(action='audit', run='{run_id}')",
         }
+        if stalled:
+            out["error"] = (f"连续 {stall['count']} 次验收失败且环境事实完全相同，"
+                            "已暂停——继续跑只是烧 token")
+            out["next"] = (f"先查清是 plan 定错了还是环境有问题："
+                           f"longtask(action='status', run='{run_id}')；"
+                           f"确认后 longtask(action='resume', run='{run_id}', "
+                           f"reason='<为什么现在能继续>')")
+        else:
+            out["next"] = (f"修正后 longtask(action='audit', run='{run_id}')"
+                           f"（同样失败再 {STALL_LIMIT - stall['count']} 次会暂停）")
+        return out
 
     # 全过：只写审计器自己重算出来的事实，执行器自报不进 verified。
     for r in results:
@@ -266,6 +326,8 @@ def audit(run_id: str, *, report: str = "") -> dict[str, Any]:
         "report_digest": report_digest, "report_trusted": False, "at": int(time.time())})
     task["round"] = idx + 1
     task["failures"] = [f for f in task.get("failures", []) if f.get("round") != idx + 1]
+    # 推进成功就清空卡住计数——卡住是针对"当前这一轮反复失败"，不是历史总账。
+    task.pop("stall", None)
     done = task["round"] >= len(plan)
     if done:
         task["state"] = "done"
@@ -284,14 +346,49 @@ def status(run_id: str) -> dict[str, Any]:
     task = _load(run_id)
     if task is None:
         return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
-    return {
-        "ok": True, "run_id": run_id, "goal": task.get("goal"), "state": task.get("state"),
+    state = task.get("state")
+    out: dict[str, Any] = {
+        "ok": True, "run_id": run_id, "goal": task.get("goal"), "state": state,
         "round": task.get("round"), "total_rounds": len(task.get("plan", [])),
         "verified_count": len(task.get("verified", {})),
         "last_failure": (task.get("failures") or [None])[-1],
-        "next": (f"longtask(action='verify', run='{run_id}')" if task.get("state") == "done"
-                 else f"longtask(action='brief', run='{run_id}')"),
     }
+    if task.get("stall"):
+        out["stall"] = task["stall"]
+    if state == "stalled":
+        out["next"] = (f"已暂停；查清原因后 longtask(action='resume', run='{run_id}', "
+                       f"reason='<为什么现在能继续>')")
+    elif state == "done":
+        out["next"] = f"longtask(action='verify', run='{run_id}')"
+    else:
+        out["next"] = f"longtask(action='brief', run='{run_id}')"
+    return out
+
+
+def resume(run_id: str, *, reason: str = "") -> dict[str, Any]:
+    """人工解除卡住。必须写理由——理由会留痕，避免无脑点继续。
+
+    resume 只清卡住计数，不改任何验收条件，也不替执行器补任何事实。
+    """
+    task = _load(run_id)
+    if task is None:
+        return _err(run_id, "task 不存在", next_step=IOC_START, example=START_EXAMPLE)
+    if task.get("state") != "stalled":
+        return _err(run_id, f"任务没有处于暂停状态（当前 {task.get('state')}）",
+                    next_step=f"longtask(action='status', run='{run_id}')")
+    if not reason.strip():
+        return _err(run_id, "resume 必须写 reason",
+                    next_step=f"longtask(action='resume', run='{run_id}', "
+                              f"reason='<为什么现在能继续：改了 plan / 修了环境 / 确认是误判>')")
+    task.setdefault("resumes", []).append({
+        "reason": reason.strip(), "stall": task.get("stall"), "at": int(time.time())})
+    task.pop("stall", None)
+    task["state"] = "active"
+    _write(task)
+    return {"ok": True, "run_id": run_id, "state": "active",
+            "resumed_reason": reason.strip(),
+            "note": "卡住计数已清空；验收条件未改，审计照旧只读重算",
+            "next": f"longtask(action='brief', run='{run_id}') 重新取简报"}
 
 
 def verify(run_id: str) -> dict[str, Any]:
@@ -323,11 +420,13 @@ def verify(run_id: str) -> dict[str, Any]:
 
 def _cli() -> None:
     ap = argparse.ArgumentParser(description="MEA 长任务模式：管理 - 执行 - 审计分离")
-    ap.add_argument("action", choices=["start", "brief", "audit", "status", "verify"])
+    ap.add_argument("action",
+                    choices=["start", "brief", "audit", "status", "verify", "resume"])
     ap.add_argument("--goal", help="start 用：长任务目标")
     ap.add_argument("--plan", help="start 用：计划 JSON 字符串或 @文件路径")
     ap.add_argument("--run", help="run_id")
     ap.add_argument("--report", default="", help="audit 用：执行器自报（只留 digest，不当事实）")
+    ap.add_argument("--reason", default="", help="resume 用：为什么现在能继续（必填）")
     args = ap.parse_args()
 
     if args.action == "start":
@@ -347,6 +446,8 @@ def _cli() -> None:
         r = audit(args.run or "", report=args.report)
     elif args.action == "status":
         r = status(args.run or "")
+    elif args.action == "resume":
+        r = resume(args.run or "", reason=args.reason)
     else:
         r = verify(args.run or "")
     print(json.dumps(r, ensure_ascii=False, indent=2))

@@ -113,5 +113,82 @@ class TestLongTask(unittest.TestCase):
         self.assertEqual(b["subtask"]["id"], "b")
 
 
+    def test_08_repeated_identical_failure_stalls(self):
+        """连续 3 次同样失败（环境事实一模一样）→ 暂停，不再空转烧 token。"""
+        L.start("做一件事", plan=self._plan(), run_id="t8")
+        r1 = L.audit("t8", report="我改了")
+        self.assertFalse(r1["ok"])
+        self.assertEqual(r1["stall"]["count"], 1)
+        self.assertFalse(r1["stall"]["stalled"])
+
+        r2 = L.audit("t8", report="我真的改了")
+        self.assertEqual(r2["stall"]["count"], 2)
+        self.assertFalse(r2["stall"]["stalled"])
+        self.assertIn("再 1 次会暂停", r2["next"])
+
+        r3 = L.audit("t8", report="这次肯定行")
+        self.assertEqual(r3["stall"]["count"], 3)
+        self.assertTrue(r3["stall"]["stalled"])
+        self.assertIn("已暂停", r3["error"])
+        self.assertIn("resume", r3["next"])
+        self.assertEqual(L.status("t8")["state"], "stalled")
+
+    def test_09_stalled_task_refuses_further_driving(self):
+        """暂停后 brief/audit 都必须拒绝，否则卡住判定形同虚设。"""
+        L.start("做一件事", plan=self._plan(), run_id="t9")
+        for _ in range(L.STALL_LIMIT):
+            L.audit("t9")
+        for r in (L.brief("t9"), L.audit("t9")):
+            self.assertFalse(r["ok"])
+            self.assertTrue(r.get("stalled"))
+            self.assertIn("resume", r["next"])
+
+    def test_10_changed_environment_resets_stall_count(self):
+        """环境事实变了就不是"原地打转"——计数要重置，不能拿旧账暂停人。"""
+        L.start("做一件事", plan=self._plan(), run_id="t10")
+        L.audit("t10")
+        L.audit("t10")
+        (L.ROOT / "artifact.txt").write_text("x", encoding="utf-8")  # 变了但仍不合格
+        r = L.audit("t10")
+        self.assertEqual(r["stall"]["count"], 1, "环境变了要重新计数")
+
+    def test_11_resume_requires_reason_and_keeps_checks(self):
+        """resume 必须写理由留痕，且不能顺手改验收条件。"""
+        L.start("做一件事", plan=self._plan(), run_id="t11")
+        for _ in range(L.STALL_LIMIT):
+            L.audit("t11")
+        before = L._load("t11")["plan"]
+
+        r = L.resume("t11")
+        self.assertFalse(r["ok"], "没写理由不许 resume")
+        self.assertIn("reason=", r["next"])
+        self.assertEqual(L.status("t11")["state"], "stalled")
+
+        r2 = L.resume("t11", reason="plan 里的路径写错了，已改环境")
+        self.assertTrue(r2["ok"])
+        self.assertEqual(L.status("t11")["state"], "active")
+        self.assertNotIn("stall", L.status("t11"))
+        self.assertEqual(L._load("t11")["plan"], before, "resume 不能改验收条件")
+        self.assertEqual(len(L._load("t11")["resumes"]), 1)
+
+    def test_12_stall_fingerprint_ignores_self_report(self):
+        """指纹只认环境事实——执行器换个说法不能伪装成"新问题"绕过暂停。"""
+        L.start("做一件事", plan=self._plan(), run_id="t12")
+        a = L.audit("t12", report="说法一")
+        b = L.audit("t12", report="完全不同的说法二")
+        self.assertEqual(a["stall"]["fingerprint"], b["stall"]["fingerprint"])
+        self.assertEqual(b["stall"]["count"], 2)
+
+    def test_13_passing_audit_clears_stall(self):
+        """推进成功就清空卡住计数——卡住针对当前轮反复失败，不是历史总账。"""
+        L.start("做一件事", plan=self._plan(), run_id="t13")
+        L.audit("t13")
+        L.audit("t13")
+        (L.ROOT / "artifact.txt").write_text("real DONE\n", encoding="utf-8")
+        r = L.audit("t13")
+        self.assertTrue(r["ok"])
+        self.assertNotIn("stall", L.status("t13"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -484,16 +484,21 @@ TOOLS = [
                         "start 建任务（plan 写死每轮子任务的只读验收条件），brief 给执行器一份自包含短简报"
                         "（只有目标+已验证事实+当前子任务，不带历史轨迹，可在全新上下文开工），"
                         "audit 只读重算验收条件——执行器自报只存 digest 绝不写进状态，全过才推进轮次，"
+                        "同一子任务连续 3 次失败且环境事实完全相同会暂停（防原地打转烧 token），"
+                        "resume 需人工写理由才解除；"
                         "verify 重算历史条件做漂移检测。边界：只证明环境符合 plan 写死的条件，"
                         "不证明游戏好玩/代码正确/产物安全。"),
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["start", "brief", "audit", "status", "verify"],
-                       "description": "start=建任务；brief=取执行简报；audit=审计当前轮；status=查进度；verify=漂移检测"},
+            "action": {"type": "string",
+                       "enum": ["start", "brief", "audit", "status", "verify", "resume"],
+                       "description": "start=建任务；brief=取执行简报；audit=审计当前轮；status=查进度；"
+                                      "verify=漂移检测；resume=解除卡住暂停（必须写 reason）"},
             "goal": {"type": "string", "description": "start 用：长任务目标"},
             "plan": {"type": "array", "description": "start 用：子任务数组，每项含 id/title/contract/checks；"
                                                    "checks 的 kind 为 file_sha12/json_field/text_contains/nonempty_file，path 为仓库内相对路径"},
             "run": {"type": "string", "description": "run_id；start 可省略（按 goal 哈希生成）"},
             "report": {"type": "string", "description": "audit 用：执行器自报，只留 digest 不当事实"},
+            "reason": {"type": "string", "description": "resume 用：为什么现在能继续（必填，会留痕）"},
         }, "required": ["action"]},
     },
     {
@@ -2941,7 +2946,11 @@ def handle_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return _longtask.status(str(args.get("run", "")))
         if action == "verify":
             return _longtask.verify(str(args.get("run", "")))
-        return {"ok": False, "error": "action 只能是 start / brief / audit / status / verify"}
+        if action == "resume":
+            return _longtask.resume(str(args.get("run", "")), reason=str(args.get("reason", "")))
+        return {"ok": False,
+                "error": "action 只能是 start / brief / audit / status / verify / resume",
+                "next": "longtask(action='status', run='<run_id>') 先看当前状态"}
 
     if name == "publish_game":
         # P2 发布工位：创作峰到游玩峰的唯一交接入口。

@@ -184,6 +184,7 @@
       "action",
       "goal",
       "plan",
+      "reason",
       "report",
       "run"
     ],
