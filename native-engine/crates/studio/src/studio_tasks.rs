@@ -260,6 +260,24 @@ pub fn generate(
                                 let _ = tx.send(TaskResult::Log(format!(
                                     "[评审] ✗ [{}] {} → 建议：{}", cid, problem, fix)));
                             }
+                            // 结构化落盘：评审问题不自动进契约库（会污染），
+                            // 先留证据，人工确认后 contract_evolve(promote) 才生效。
+                            let review_path = work_dir().join("last_review.json");
+                            let record = json!({
+                                "schema": "agx-review/1",
+                                "game": name,
+                                "model": model,
+                                "at": std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs()).unwrap_or(0),
+                                "verdict": v,
+                            });
+                            if std::fs::write(&review_path,
+                                serde_json::to_string_pretty(&record).unwrap_or_default()).is_ok() {
+                                let _ = tx.send(TaskResult::Log(format!(
+                                    "[评审] 证据已存 {}；确认问题真实后可用 python3 tools/contract_evolve.py record --issues @{} 回流契约",
+                                    review_path.display(), review_path.display())));
+                            }
                         }
                     }
                     Err(e) => {
